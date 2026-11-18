@@ -130,22 +130,20 @@ class NativeHooks(unittest.TestCase):
         actual = game_table.load(ROOT / 'game/table.yaml')
         self.assertLessEqual(stubs.block_end(actual), actual['constants']['stub_end'])
         self.assertEqual(actual['constants']['dynamic_hook_slots'], 7)
-        self.assertEqual(len(actual['code_sites']), 58)
-        # The combined table recovers three unused legacy slots. With the LoadMap
-        # and package-store routes, the lone particle routes and the material
-        # setters, restoring the eighth slot exceeds the admitted region by 24
-        # bytes without moving the native shared entry, return entry, or start
-        # of the padding.
+        self.assertEqual(len(actual['code_sites']), 60)
+        # Restoring an unused legacy slot must exceed the admitted region without
+        # moving the native shared entry, return entry, or start of the padding.
         restored = copy.deepcopy(actual)
         restored['constants']['dynamic_hook_slots'] = 8
         constants = actual['constants']
         available = constants['stub_end'] - constants['stub_base']
+        required = stubs.block_end(actual) - constants['stub_base'] + 64
         with self.assertRaisesRegex(ValueError,
-                                    f'need {available + 24:#x} bytes; the spare space has {available:#x}'):
+                                    f'need {required:#x} bytes; the spare space has {available:#x}'):
             stubs.block_end(restored)
         self.assertEqual(stubs.native_layout(restored), stubs.native_layout(actual))
         self.assertEqual(restored['dynamic_hook_base'], actual['dynamic_hook_base'])
-        self.assertEqual(restored['dynamic_hook_base'] + 64 * 8 - constants['stub_end'], 24)
+        self.assertEqual(restored['dynamic_hook_base'] + 64 * 8 - constants['stub_end'], required - available)
         different = copy.deepcopy(actual)
         different['constants']['dynamic_hook_slots'] -= 1
         self.assertNotEqual(stubs.patch_hash(actual), stubs.patch_hash(different))

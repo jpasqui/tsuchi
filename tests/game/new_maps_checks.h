@@ -5,8 +5,10 @@
 
 struct Atlas {
     std::string log;                      // what the game's menu and its story were asked, in order
-    std::map<uint64_t, uint64_t> records; // the story's records of areas, by the name of an area's level
+    std::map<std::pair<uint64_t, uint64_t>, uint64_t> records; // the story and the area's level name
     uint64_t flags = 0, rows = 0;         // the story's flags, and memory the menu's rows stand in
+    uint64_t watched_camp = 0;
+    uint8_t camp_seen_at_setup = 0;
     int grown = 0;
     uint64_t hidden_table = 0, hidden_row = 0, refused_table = 0, refused_row = 0, tracked_table = 0, tracked_row = 0;
     int hide_at = 0, found = 0, refused = 0, tracked = 0;
@@ -41,18 +43,18 @@ void game_scene_grow(void* array) {
     ++atlas.grown;
 }
 uint64_t game_story_flags(void*) { return atlas.flags; }
-void* game_story_find_area(void*, void* name) {
-    const auto found = atlas.records.find(fake::get<uint64_t>(reinterpret_cast<uint64_t>(name)));
+void* game_story_find_area(void* story, void* name) {
+    const auto found = atlas.records.find({reinterpret_cast<uint64_t>(story), fake::get<uint64_t>(reinterpret_cast<uint64_t>(name))});
     return reinterpret_cast<void*>(found == atlas.records.end() ? 0 : found->second);
 }
 int32_t story_bases_given = -1;
-void game_story_add_area(void*, void* name, int32_t bases) {
+void game_story_add_area(void* story, void* name, int32_t bases) {
     story_bases_given = bases;
-    atlas.records[fake::get<uint64_t>(reinterpret_cast<uint64_t>(name))] = fake::memory(0x10);
+    atlas.records[{reinterpret_cast<uint64_t>(story), fake::get<uint64_t>(reinterpret_cast<uint64_t>(name))}] = fake::memory(0x10);
     atlas.log += "add:" + text_of_name(fake::get<uint64_t>(reinterpret_cast<uint64_t>(name))) + " ";
 }
-bool game_story_link_area(void*, void* name, uint64_t zero) {
-    atlas.log += "link:" + text_of_name(fake::get<uint64_t>(reinterpret_cast<uint64_t>(name))) + (zero ? "? " : " ");
+bool game_story_link_area(void*, void* name, uint64_t hero) {
+    atlas.log += "link:" + text_of_name(fake::get<uint64_t>(reinterpret_cast<uint64_t>(name))) + (hero ? " (Olimar) " : " ");
     return true;
 }
 void* game_explore_row(void*, int32_t index) { return reinterpret_cast<void*>(atlas.rows + uint64_t(index)); }
@@ -62,6 +64,7 @@ void game_explore_row_label(void* row, void* text) {
 }
 // The game's own set-up of its menu of areas: it builds a row for each number in its list.
 uint64_t game_explore_setup(uint64_t) {
+    if (atlas.watched_camp) atlas.camp_seen_at_setup = fake::get<uint8_t>(atlas.watched_camp);
     const uint64_t at = fake::main_image() + t::data::explore_areas, data = fake::get<uint64_t>(at + t::array::data);
     atlas.log += "rows:";
     for (int32_t i = 0; i < fake::get<int32_t>(at + t::array::count); ++i) atlas.log += (i ? "," : "") + std::to_string(fake::get<int32_t>(data + 4 * uint64_t(i)));
@@ -71,6 +74,70 @@ uint64_t game_explore_setup(uint64_t) {
 uint64_t game_explore_destruct(uint64_t) {
     atlas.log += "end ";
     return 0;
+}
+
+void game_local_battle_fill(void* widget) {
+    const uint64_t header = reinterpret_cast<uint64_t>(widget) + t::local_battle_stage_menu::names;
+    fake::put<int32_t>(header + t::array::count, 1);
+}
+
+void local_battle_stages() {
+    auto* framework = tsuchi::mod_create("tsuchi.self.battle-stages");
+    auto* first = tsuchi::mod_create("battle-stage.first");
+    auto* second = tsuchi::mod_create("battle-stage.second");
+    const auto& slot = t::slot::local_battle_stage_fill;
+    const uint64_t main = fake::main_image();
+    const uint64_t entry = main + slot.table + slot.offset;
+    const uint64_t stock_target = reinterpret_cast<uint64_t>(&game_local_battle_fill);
+    const uint64_t stock_offset = slot.stock;
+    fake::put(entry, stock_target);
+    fake::code().push_back(stock_target);
+    t::cells[slot.stock.index] = stock_target - main;
+    thunks::ai_entry = true; // the one-pointer ABI
+    CHECK(tsuchi::ensure_local_battle_stage_menu(framework) == TSUCHI_OK);
+    thunks::ai_entry = false;
+    t::cells[slot.stock.index] = stock_offset;
+
+    const Name stock{1, 0}, custom{2, 0}, other{2, 1};
+    CHECK(tsuchi::register_local_battle_stage(first, stock) == TSUCHI_OK);
+    CHECK(tsuchi::register_local_battle_stage(first, custom) == TSUCHI_OK);
+    CHECK(tsuchi::register_local_battle_stage(first, custom) == TSUCHI_OK);
+    CHECK(tsuchi::register_local_battle_stage(second, custom) == TSUCHI_BUSY);
+    CHECK(tsuchi::register_local_battle_stage(second, other) == TSUCHI_OK);
+
+    const uint64_t menu = fake::memory(0x90), header = menu + t::local_battle_stage_menu::names;
+    const uint64_t original = reinterpret_cast<uint64_t>(engine_memory(sizeof(Name)));
+    fake::put(original, stock);
+    fake::put(header + t::array::data, original);
+    fake::put<int32_t>(header + t::array::max, 1);
+    const auto game_fills = [&] {
+        reinterpret_cast<thunks::AiEntry>(fake::get<uint64_t>(entry))(reinterpret_cast<void*>(menu));
+    };
+    const auto count = [&] { return fake::get<int32_t>(header + t::array::count); };
+    const auto data = [&] { return fake::get<uint64_t>(header + t::array::data); };
+
+    fake::put<uint8_t>(menu + t::local_battle_stage_menu::mode, 1);
+    game_fills();
+    CHECK(count() == 1 && data() == original);
+    fake::put<uint8_t>(menu + t::local_battle_stage_menu::mode, 0);
+    fake::engine().out_of_memory = true;
+    game_fills();
+    CHECK(count() == 1 && data() == original);
+    fake::engine().out_of_memory = false;
+    game_fills();
+    CHECK(count() == 3 && data() != original && !readable(original, sizeof(Name)));
+    CHECK(fake::get<Name>(data()).index == stock.index);
+    CHECK(fake::get<Name>(data() + sizeof(Name)).index == custom.index);
+    CHECK(fake::get<Name>(data() + sizeof(Name) * 2).number == other.number);
+
+    const uint64_t grown = data();
+    tsuchi::mod_stop(first);
+    game_fills();
+    CHECK(count() == 2 && data() == grown && fake::get<Name>(data() + sizeof(Name)).number == other.number);
+    tsuchi::mod_stop(second);
+    game_fills();
+    CHECK(count() == 1 && data() == grown);
+    release_engine_memory(reinterpret_cast<void*>(grown));
 }
 
 // A count beside the list keeps what it shows as a text: a pointer to its string. The game's own way of giving it
@@ -89,6 +156,7 @@ void game_count_set(void* block, void* text) {
 
 
 void mapping() {
+    local_battle_stages();
     array_lengths(); // what the list of areas shows for a map is built on lists in rows that are made longer
     const TSUCHI_StoryService& tale = *tsuchi::host.story;
     const uint64_t main = fake::main_image();
@@ -396,8 +464,8 @@ void mapping() {
     // The menu ends: the panel has its own size, and the list is the game's again.
     game_ends(menu);
     CHECK(log_is("end ") && list_is_the_games());
-    // Opened again, the story has its record already. A menu for a night expedition and one in Olimar's Shipwreck
-    // Tale list the game's own areas, and so does any menu the framework could not give its zoom values.
+    // Opened again, the story has its record already. Night and Olimar keep the stock list because this map
+    // has opted into daytime only. A menu that refuses its zoom values also keeps its own list.
     const uint64_t again = menu_of(), by_night = menu_of(true), olimars = menu_of(false, true), without = menu_of();
     game_opens(again);
     CHECK(log_is("rows:1,2,3,10,4,6 "));
@@ -793,11 +861,89 @@ void mapping() {
     // What is left is the framework's own: two rows of the radar's table that name no scene, and one area's name in the table of totals.
     CHECK(tsuchi::table_changes() == changes_before + 3 && tsuchi::table_lengths() == lengths_before);
 
-    // What the game will not take blocks the mod as it starts, and leaves the rows as the framework made them.
     absent("nm.shown"), absent("nm.radar");
     disk.files.erase(record_at);
     restart_records(record_at);
     const std::string five = R"("builds": [{"world": "/A/Area005_P", "scene": "/A/SD_Area005"}])";
+
+    // Olimar's menu borrows the same list and prepares the campaign's own area record.
+    const uint64_t hero_picture = fake::memory(so::size);
+    path_in(hero_picture, u"/G/Hero.Hero");
+    for (const char16_t* row : {u"Hero_Area001", u"Hero_Area002", u"Hero_Area003", u"Hero_Area010"})
+        list_in(row_in(slides, row), hero_picture, 1);
+    declare("nm.hero", "{\"one\": {\"name\": \"Hero\", " + five + ", \"olimar\": true, \"preview\": \"/A/T.T\", \"totals\": {\"treasures\": 3}}}");
+    declare("nm.day", R"({"one": {"name": "Day Only", "builds": [{"world": "/B/Area007_P", "scene": "/B/SD_Area007"}], "olimar": false}})");
+    run();
+    CHECK(problem("nm.hero") == "<running>" && problem("nm.day") == "<running>");
+    CHECK(pictures_of("Hero_Area005") == "[1] /A/T.T" && pictures_of("Hero_Area001") == "[1] /G/Hero.Hero" &&
+          pictures_of("Hero_Area007") == "<none> <none>");
+
+    const uint64_t hero_story = fake::object(u"HeroStoryOfMaps", w.component_class, 0x80);
+    const uint64_t hero_snapshot = fake::object(u"HeroSnapshot", w.component_class, 0x80);
+    const uint64_t hero_bases = fake::memory(10 * t::area_bases::size);
+    list_in(hero_story + t::story_save::area_bases, hero_bases, 10);
+    const uint64_t hero_menu = menu_of(false, true);
+    fake::put(hero_menu + t::explore_menu::story, hero_story);
+    fake::put<uint8_t>(hero_menu + t::hero_explore::snapshot_flag, 1);
+    const SmallMap hero_small_map = small_map_in(hero_menu);
+    const auto story_area = row_name(u"Area005_P");
+    const uint8_t day_base = uint8_t(base_state(5));
+    const auto counts_before_hero = tsuchi::new_map_counts().counts_written;
+    // His first menu, opened from the hub, lists his story before the game plays it: the menu's own story gets the record.
+    const auto old_snapshot = fake::get<uint64_t>(running.instance + t::hero_explore::snapshot_in_instance);
+    fake::put(running.instance + t::hero_explore::snapshot_in_instance, hero_snapshot);
+    game_opens(hero_menu), game_ends(hero_menu);
+    CHECK(atlas.log.find("add:Area005_P link:Area005_P (Olimar) ") != std::string::npos &&
+          atlas.log.find("rows:1,2,3,10,4,6,5 ") != std::string::npos && atlas.records.count({hero_story, story_area}) == 1 &&
+          fake::get<uint8_t>(hero_bases + 5 * t::area_bases::size + t::hero_explore::camp_seen) == 0);
+    atlas.log.clear();
+
+    atlas.flags = t::constant::story_of_olimar;
+    fake::put(running.instance + t::game_instance::story_save, hero_story);
+    const uint64_t stale_hero_menu = menu_of(false, true);
+    game_opens(stale_hero_menu), game_ends(stale_hero_menu);
+    CHECK(log_is("rows:1,2,3,10,4,6 end ") && base_state(5) == day_base);
+
+    const uint64_t seen = hero_bases + 5 * t::area_bases::size + t::hero_explore::camp_seen;
+    atlas.watched_camp = seen;
+    game_opens(hero_menu);
+    atlas.watched_camp = 0;
+    CHECK(atlas.log.find("add:Area005_P") == std::string::npos && atlas.log.find("link:Area005_P (Olimar) ") != std::string::npos &&
+          atlas.log.find("rows:1,2,3,10,4,6,5 label6=Hero ") != std::string::npos &&
+          atlas.records.count({hero_story, story_area}) == 1 && atlas.records.count({hero_story, row_name(u"Area007_P")}) == 0);
+    CHECK(atlas.camp_seen_at_setup == 1 && fake::get<uint8_t>(seen) == 0 && atlas.records.count({hero_snapshot, story_area}) == 0);
+    CHECK(pictures_of("Hero_Area004") == "[0] <none>" && pictures_of("Hero_Area006") == "[0] <none>" &&
+          pictures_of("Hero_Area001") == "[1] /G/Hero.Hero" && pictures_of("Hero_Area010") == "[1] /G/Hero.Hero");
+    CHECK(fake::get<uint8_t>(hero_bases + 5 * t::area_bases::size + t::area_bases::first_state) == t::constant::base_open &&
+          base_state(5) == day_base && cell(types, "Area005", "AreaType") == "6");
+    atlas.log.clear();
+    on_row(hero_menu, 6);
+    CHECK(log_is("") && count_in(hero_small_map.counts[1]) == "0/???" &&
+          tsuchi::new_map_counts().counts_written == counts_before_hero);
+    game_ends(hero_menu);
+    CHECK(log_is("pivot:0.5,0 scale:1,1 end ") && list_is_the_games() && cell(types, "Area005", "AreaType") == "255");
+    // The game plays his tale on a story it makes after his first menu: as the map's world begins, that story gets the record.
+    const uint64_t played_story = fake::object(u"HeroPlayed", w.component_class, 0x80);
+    list_in(played_story + t::story_save::area_bases, fake::memory(10 * t::area_bases::size), 10);
+    fake::put(running.instance + t::game_instance::story_save, played_story);
+    const uint64_t world_before_hero = fake::get<uint64_t>(main + t::data::world), hero_field = fake::object(u"HeroField", w.component_class, 0x40);
+    fake::put(hero_field + t::world::level_name, fake::name(u"Area005_P"));
+    fake::put(main + t::data::world, hero_field);
+    steps(1);
+    CHECK(atlas.records.count({played_story, story_area}) == 1 && atlas.log.find("link:Area005_P (Olimar) ") != std::string::npos);
+    fake::put(main + t::data::world, world_before_hero);
+    steps(1);
+    atlas.log.clear();
+    atlas.flags = 0;
+    fake::put(running.instance + t::game_instance::story_save, story);
+    fake::put(running.instance + t::hero_explore::snapshot_in_instance, old_snapshot);
+    tsuchi::forget_mods();
+    CHECK(pictures_of("Hero_Area005") == "[0] <none>" && pictures_of("Hero_Area001") == "[1] /G/Hero.Hero");
+    absent("nm.hero"), absent("nm.day");
+    disk.files.erase(record_at);
+    restart_records(record_at);
+
+    // What the game will not take blocks the mod as it starts, and leaves the rows as the framework made them.
     declare("nm.lost", "{\"one\": {\"name\": \"N\", " + five + ", \"pikmin\": [\"blue\"], \"preview\": \"/A/No.No\"}}");
     run();
     CHECK(problem("nm.lost") == "mod.json: \"new_maps\": one: its preview could not be loaded: /A/No.No" && types_of("Area005") == empty_types && pictures_of("Area005") == "[0] <none>");

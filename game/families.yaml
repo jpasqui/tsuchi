@@ -27,6 +27,31 @@ optional:
   - tables.character_remap_words
   - tables.character_remap_registers
   - functions.actor_sleep_decision   # suspend.cpp asks t::bound: without it a held actor keeps the sleep it had
+  - structs.night_preset_cache
+  - structs.native_sparse_hash
+  - structs.night_preset_pair
+  - structs.night_preset_row
+  - structs.night_preset_color
+  - structs.night_area_info
+  - structs.night_stage_pair
+  - structs.hero_explore
+  - functions.night_preset_find
+  - functions.night_preset_alloc_slot
+  - functions.night_preset_free_slot
+  - functions.night_preset_construct
+  - functions.night_preset_copy
+  - functions.night_preset_destroy
+  - functions.story_set_night_area_unlocked
+  - slots.local_battle_stage_fill
+  - structs.local_battle_stage_menu
+  - structs.hub_dandori_cave
+  - structs.hub_dandori_floor
+  - structs.hub_dandori_ui_row
+  - structs.hub_dandori_scene
+  - slots.hub_dandori_battle_list
+  - slots.hub_dandori_challenge_list
+  - code_sites.hub_dandori_cave_lookup
+  - code_sites.hub_dandori_ui_lookup
   - functions.pikmin_deco_stored
   - functions.pikmin_deco_field
   - structs.spawn_request.decoration
@@ -276,7 +301,7 @@ families:
   mod_choices:
     files: [game/mod_choices_game.cpp]
   new_maps:
-    files: [game/new_maps.cpp]
+    files: [game/new_maps.cpp, game/new_stages.cpp, game/local_battle_stages.cpp, game/hub_dandori_stages.cpp, game/night_presets.cpp]
   presenter:
     # Only the presentation calls: the step and presented events come from core/frame.cpp on every build.
     calls: [time.presentation, time.hold_presentation, time.release_presentation, time.pose_presentation,

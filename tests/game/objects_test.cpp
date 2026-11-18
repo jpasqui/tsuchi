@@ -29,6 +29,7 @@
 #include "hidden.h"
 #include "holds.h"
 #include "life_events.h"
+#include "local_battle_stages.h"
 #include "materials.h"
 #include "map_ai.h"
 #include "map_navigation.h"

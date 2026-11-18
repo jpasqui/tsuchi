@@ -333,7 +333,7 @@ constants:
   end_play_removed: 6               # the reason the engine gives for an actor leaving play because its level is taken out of the world
   max_name_units: 21
   code_size: 0x4000
-  stub_base: 0x37F8        # eight more bytes for the initial-map call; after the final synthetic save target at 0x37E0
+  stub_base: 0x37E8        # after the final synthetic save target at 0x37E0
   stub_end: 0x3DA0           # includes Settings Refresh/reopen, the lone particle routes and the material setters; synthetic file functions follow
   template_flags: 0x30              # set on an object that is a pattern for others: a class's default object, or an archetype
   default_object_flag: 0x10         # set on a class's default object
@@ -974,6 +974,24 @@ structs:
   flow_stage:
     size: 0x40
     fields: {child: 0x8, name: 0x10, stopped: 0x20, status: 0x24, pending: 0x28}
+  night_preset_cache:
+    fields: {manager_in_instance: 0x40, rows_in_manager: 0x18}
+  native_sparse_hash:
+    fields: {max_slots: 0x4, max_bits: 0x14, inline_bucket: 0x38, heap_buckets: 0x40, bucket_count: 0x48}
+  night_preset_pair:
+    size: 0xD0
+    fields: {row: 0x8, next: 0xC8, bucket: 0xCC}
+  night_preset_row:
+    size: 0xC0
+    fields: {camp: 0x4, points: 0x8, first_player: 0x10, second_player: 0x68}
+  night_preset_color:
+    size: 0x18
+    fields: {leaves: 0x4, next: 0x10, bucket: 0x14}
+  night_area_info:
+    fields: {unlocked: 0x9, stages: 0x10}
+  night_stage_pair:
+    size: 0x24
+    fields: {unlocked: 0x8, next: 0x1C, bucket: 0x20}
   game_instance:
     fields: {scene_manager: 0x18, pause_manager: 0x20, config_save: 0x28, story_save: 0x30, controllers: 0x38, fade: 0x40, saves: 0x28,
              academy_save: absent, title_extra: 0x40}
@@ -1036,6 +1054,22 @@ structs:
     fields: {parent: 0x40, world: 0x48, counts: 0x50}
   explore_menu:
     fields: {story: 0x60, night: 0x68, hero: 0x69, panel: 0x70, selected: 0x78}
+  hero_explore:
+    fields: {snapshot_in_instance: 0x10, snapshot_flag: 0x6A, camp_seen: 0x7}
+  local_battle_stage_menu:
+    fields: {names: 0x58, mode: 0x70}
+  hub_dandori_cave:
+    size: 0x118
+    fields: {scene: 0x8, number: 0x10, rule: 0xD0, unlocked: 0xD1, total_floors: 0xF0,
+             floor_number: 0xF4, floors: 0x100}
+  hub_dandori_floor:
+    size: 0xA8
+    fields: {cave: 0x0, name: 0x8, scene: 0x10, totals: 0x18}
+  hub_dandori_ui_row:
+    size: 0xB8
+    fields: {fixed_number: 0x74}
+  hub_dandori_scene:
+    fields: {variable_level: 0x68, counts_value: 0x28, context_cave: 0xB0}
   pause_manager:
     size: 0x20
     fields: {counters: 0x18, active: 0xC}
@@ -1828,6 +1862,13 @@ functions:
   story_find_area: {address: 0x3960, returns: pointer, args: [pointer, pointer]}
   story_add_area: {address: 0x3980, returns: void, args: [pointer, pointer, i32]}
   story_link_area: {address: 0x39A0, returns: bool, args: [pointer, pointer, u64]}
+  night_preset_find: {address: 0x1080, returns: pointer, args: [pointer, u64, i32]}
+  night_preset_alloc_slot: {address: 0x10A0, returns: i32, args: [pointer]}
+  night_preset_free_slot: {address: 0x10C0, returns: void, args: [pointer, i32]}
+  night_preset_construct: {address: 0x10E0, returns: void, args: [pointer, pointer]}
+  night_preset_copy: {address: 0x1100, returns: bool, args: [pointer, pointer, const_pointer, i32]}
+  night_preset_destroy: {address: 0x1120, returns: void, args: [pointer]}
+  story_set_night_area_unlocked: {address: 0x1140, returns: void, args: [pointer, const_pointer, bool, bool]}
   explore_row: {address: 0x39C0, returns: pointer, args: [pointer, i32]}
   explore_row_label: {address: 0x39E0, returns: void, args: [pointer, pointer]}
   generator_destroy: {address: 0x3FE0, returns: void, args: [pointer]}
@@ -2122,6 +2163,9 @@ slots:
   engine_tick: {table: 0x3940, offset: 0x10, stock: 0x1300}
   explore_setup: {table: 0x3680, offset: 0x10, stock: 0x36C0}
   explore_destruct: {table: 0x3680, offset: 0x18, stock: 0x36D0}
+  local_battle_stage_fill: {table: 0x3680, offset: 0x20, stock: 0x36A0, args: [pointer]}
+  hub_dandori_battle_list: {table: 0x3680, offset: 0x28, stock: 0x36A0, args: [pointer]}
+  hub_dandori_challenge_list: {table: 0x3680, offset: 0x30, stock: 0x36A0, args: [pointer]}
   throw_list_update: {table: 0x36E0, offset: 0x8, stock: 0x36F0, args: [pointer]}
   redraw_viewports: {table: 0x4300, offset: 0x10, stock: 0x4340, args: [pointer, bool]}
   view_point: {table: 0x4300, offset: 0x18, stock: 0x4380, args: [pointer, pointer, i32]}
@@ -2197,6 +2241,9 @@ route_frames:
   dialog_setup_call: {request: 24}
 
 code_sites:
+  # These compile the hub adapters for the stand-in without installing native routes.
+  hub_dandori_cave_lookup: {same_as: map_initial_flush, returns: u64, args: [u64, const_pointer]}
+  hub_dandori_ui_lookup: {same_as: map_initial_flush, returns: u64, args: [u64, const_pointer]}
   map_initial_flush: {address: 0x33A0, instruction: 0x94000004, call: true, args: [u64, u32]} # incoming LoadMap only; original at 0x33B0
   ui_settings_refresh: {address: 0x33E0, instruction: 0xD10343FF, args: [pointer]}
   ui_settings_reopen: {address: 0x33F0, instruction: 0xF81C0FF7, args: [pointer]}

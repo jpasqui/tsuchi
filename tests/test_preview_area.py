@@ -20,7 +20,8 @@ class PreviewArea(unittest.TestCase):
                    *[item for directory in dirs for item in ['-I', directory]],
                    *[BASE/name for name in ['names.cpp', 'objects.cpp', 'reflect.cpp', 'engine_call.cpp']],
                    *[CORE/name for name in ['registry.cpp', 'ids.cpp', 'text.cpp', 'texts.cpp', 'json.cpp']],
-                   GAME/'flow.cpp', GAME/'records.cpp', ROOT/'tests/game/preview_area_test.cpp', '-o', binary]
+                   GAME/'flow.cpp', GAME/'records.cpp', GAME/'night_presets.cpp',
+                   ROOT/'tests/game/preview_area_test.cpp', '-o', binary]
         command += ['-Xlinker', '/OPT:REF'] if sys.platform == 'win32' else ['-Wl,--gc-sections']
         run(command)
         for mode in ['reservation', 'admission', 'generations', 'callbacks', 'validation']:

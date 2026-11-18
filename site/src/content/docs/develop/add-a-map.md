@@ -4,7 +4,7 @@ description: Add an area with its own progress and travel destination.
 ---
 
 :::caution[WIP]
-New maps haven't been tested in the game yet.
+Check each new destination in the game version you target before you publish it.
 :::
 
 Before you start, [create your mod](/develop/first-mod/), then make your area's files with
@@ -12,14 +12,10 @@ Kadan or your own tools. You'll need a scene asset, first base, ground, placemen
 and navigation in the game's formats. Build lighting and navigation for your area before
 exporting it, and include the rebuilt data in your mod.
 
-In Kadan, add the area's maps, assets, or folders to your mod's selection on the **Mods**
-page, then review what ships and the assets it needs. Kadan shows which area slots are
-taken while you choose your builds. Use Unreal's actor tools for scenery and gameplay
-objects. When you export, Kadan writes the saved gameplay objects as placement lists and
-AI files. Each list starts with an empty *mark row*, which lets Tsuchi add the list to a
-save only once. The export includes your own assets and your map, table, and content
-changes, leaves game assets out, and waits until the area's lighting is built. Your cooked
-files go in your mod's [container](/develop/publish/#container), next to `mod.json`.
+Use Unreal's actor tools for scenery and gameplay objects. Kadan's editor export attaches
+creator levels to an imported game map. For an independent destination, cook your world and
+scene as separate assets and declare them in `new_maps`. Put the cooked files in your
+mod's [container](/develop/publish/#container), next to `mod.json`.
 
 ## Manifest
 
@@ -79,6 +75,39 @@ Make sure your scene's `ActorPlacedNumAsset` counts match its placements, as the
 uses that asset for placement totals and completion. The manifest's `totals` can fill a
 missing total shown as `???` in the area list, but won't change placement counts,
 collected records, or completion percentages.
+
+## Other expedition menus
+
+The Olimar and Night Expedition entries are available on game version 1.1.1.
+
+Set `"explore": false` for a world meant only for Night Expeditions or Olimar. It
+keeps the area out of daytime Explore and `story.travel`.
+
+Set `"olimar": true` to offer the area in the travel menu of Olimar's Shipwreck Tale,
+including the first menu after the player picks a starting day. Supply a first base and Hero placements in the cooked world or through a `maps`
+entry with `"mode": "olimar"`. Use Hero placement counts for the scene the game loads.
+Check that the player can take off, land, and deliver a ship part while the native
+Olimar campaign is running.
+
+Add `night` to offer one to three Night Expeditions. Tsuchi reads them in list order.
+Each starts at the area's first base. This declaration adds one expedition.
+
+```json
+"night": [{
+  "preset": "/Game/Mods/terrain_course/DT_CourseNights.DT_CourseNights",
+  "row": "FirstNight",
+  "difficulty": 1
+}]
+```
+
+Cook `DT_CourseNights` with the same row type as `DT_PresetPikmin`. Set
+`NightStartCampId` to `0`, give the expedition a point maximum in `MaxNightPoint`,
+and include all ten stock color keys in both starting Pikmin maps. Set `difficulty`
+from 0 to 5 for the menu. Supply Lumiknolls and the rest of the night's placements in
+the world or through a `maps` entry with `"mode": "night"`. Check the correct camp,
+starting Pikmin, timer, objective, and result for each night.
+Set `camp_name` to name the first camp in the picker. The default is the area's name.
+The game includes unlocked mod expeditions in its night-point total for story quests.
 
 ## Removal
 

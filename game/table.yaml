@@ -1130,6 +1130,24 @@ structs:
     fields: {child: 0x60, name: 0x78,
              stopped: 0x48, status: 0x4C,  # a stage runs while it is not stopped and its status is 1
              pending: 0xB0}                # a stage waiting to become its child
+  night_preset_cache:
+    fields: {manager_in_instance: 0x320, rows_in_manager: 0x198}
+  native_sparse_hash:
+    fields: {max_slots: 0xC, max_bits: 0x2C, inline_bucket: 0x38, heap_buckets: 0x40, bucket_count: 0x48}
+  night_preset_pair:
+    size: 0xC0
+    fields: {row: 0x8, next: 0xB8, bucket: 0xBC}
+  night_preset_row:
+    size: 0xB0
+    fields: {camp: 0x8, points: 0xC, first_player: 0x10, second_player: 0x60}
+  night_preset_color:
+    size: 0x18
+    fields: {leaves: 0x4, next: 0x10, bucket: 0x14}
+  night_area_info:
+    fields: {unlocked: 0x7E, stages: 0x140}
+  night_stage_pair:
+    size: 0x20
+    fields: {unlocked: 0x4, next: 0x18, bucket: 0x1C}
   game_instance:
     fields: {scene_manager: 0x1B0, config_save: 0x1F0, story_save: 0x1F8, controllers: 0x2E8, pause_manager: 0x538,
              fade: 0x450,                # the fade manager that outlasts a level: its fade to black is the loading screen
@@ -1174,9 +1192,27 @@ structs:
              hero: 0x551,             # nonzero in Olimar's Shipwreck Tale
              panel: 0x6C8,            # the panel that holds its rows
              selected: 0x708}         # the place in the list of the row the player is on
+  hero_explore:
+    fields: {snapshot_in_instance: 0x238, # GameInstance's separate Olimar story save
+             snapshot_flag: 0x553,       # the menu uses that save's new-area markers
+             camp_seen: 0x1}             # within one area's base states, beside the first camp's state
   pause_manager:
     size: 0x58
     fields: {counters: 0x20, active: 0x34}            # the kinds of thing that are paused now, one bit each
+  local_battle_stage_menu:
+    fields: {names: 0x5F8, mode: 0x6D8}              # selectable scene names, mode zero for title-screen battles
+  hub_dandori_cave:
+    size: 0x118
+    fields: {scene: 0x8, number: 0x10, rule: 0xD0, unlocked: 0xD1, total_floors: 0xF0,
+             floor_number: 0xF4, floors: 0x100}
+  hub_dandori_floor:
+    size: 0xA8
+    fields: {cave: 0x0, name: 0x8, scene: 0x10, totals: 0x18}
+  hub_dandori_ui_row:
+    size: 0xB8
+    fields: {fixed_number: 0x74}
+  hub_dandori_scene:
+    fields: {variable_level: 0x68, counts_value: 0x28, context_cave: 0xB0}
   streaming_level:
     fields: {state: 0xB8, policy: 0xBA, loaded: 0x128, pending_unload: 0x130}
   engine_level:
@@ -2010,6 +2046,13 @@ functions:
   story_find_area: {address: 0x20D2E50, returns: pointer, args: [pointer, pointer]}      # the story, the name of an area's level -> its record of the area, or null
   story_add_area: {address: 0x20FE930, returns: void, args: [pointer, pointer, i32]}     # the story, the name of an area's level, its bases: a new record
   story_link_area: {address: 0x2108160, returns: bool, args: [pointer, pointer, u64]}    # the story, the name, 0: the record is tied to the area's scene
+  night_preset_find: {address: 0x1FFDE00, returns: pointer, args: [pointer, u64, i32]}
+  night_preset_alloc_slot: {address: 0xC16550, returns: i32, args: [pointer]}
+  night_preset_free_slot: {address: 0x202BE60, returns: void, args: [pointer, i32]}
+  night_preset_construct: {address: 0x33A2450, returns: void, args: [pointer, pointer]}
+  night_preset_copy: {address: 0x33A2800, returns: bool, args: [pointer, pointer, const_pointer, i32]}
+  night_preset_destroy: {address: 0x2026A40, returns: void, args: [pointer]}
+  story_set_night_area_unlocked: {address: 0x20FF170, returns: void, args: [pointer, const_pointer, bool, bool]}
   explore_row: {address: 0x228AA90, returns: pointer, args: [pointer, i32]}              # the menu's panel, a place -> the row there
   explore_row_label: {address: 0x21CE600, returns: void, args: [pointer, pointer]}       # a row, a text: the name it shows
   generator_destroy: {address: 0x1C038C0, returns: void, args: [pointer]}                  # owned generator storage only; actors are destroyed separately
@@ -2230,6 +2273,9 @@ slots:
   # The menu the player chooses an area in: (menu) builds its rows from the list of areas, and (menu) ends it.
   explore_setup: {table: 0x8A1E8A8, offset: 0x5A0, stock: 0x23DE370}
   explore_destruct: {table: 0x8A1E8A8, offset: 0x358, stock: 0x23DD7B0}
+  local_battle_stage_fill: {table: 0x8A0D290, offset: 0x608, stock: 0x230F9F0, args: [pointer]}
+  hub_dandori_battle_list: {table: 0x8A0D290, offset: 0x618, stock: 0x23196F0, args: [pointer]}
+  hub_dandori_challenge_list: {table: 0x8A0D940, offset: 0x618, stock: 0x23196F0, args: [pointer]}
   # The throw list beside L and R on the story's HUD: (widget) builds its entries and selects one.
   throw_list_update: {table: 0x8A3E2A8, offset: 0x598, stock: 0x2557270, args: [pointer]}
   # The engine's drawing of its viewports, once for each picture: (engine, show the picture).
@@ -2395,6 +2441,8 @@ code_sites:
   carry_credit: {address: 0x1ED7D00, instruction: 0xD10603FF, returns: i32, args: [bool, pointer, i32, u32, pointer, pointer]}
 
   ui_settings_action: {address: 0x246FE90, instruction: 0xD10643FF, returns: bool, args: [pointer, u32]}
+  hub_dandori_cave_lookup: {address: 0x02101A30, instruction: 0xB950000A, returns: u64, args: [u64, const_pointer]}
+  hub_dandori_ui_lookup: {address: 0x01DE9500, instruction: 0xB94D8008, returns: u64, args: [u64, const_pointer]}
 conditional_sites:
   throw_color_admission: {address: 0x2557EE4, instruction: 0x7100443F, next_instruction: 0x540085AA, register: 1, threshold: 17, admit: [19, 21]}
 

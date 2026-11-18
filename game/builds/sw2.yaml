@@ -1049,6 +1049,14 @@ structs:
       stopped: 72
       status: 76
       pending: 176
+  night_preset_cache: {fields: {manager_in_instance: absent, rows_in_manager: absent}}
+  native_sparse_hash: {fields: {max_slots: absent, max_bits: absent, inline_bucket: absent, heap_buckets: absent, bucket_count: absent}}
+  night_preset_pair: {size: absent, fields: {row: absent, next: absent, bucket: absent}}
+  night_preset_row: {size: absent, fields: {camp: absent, points: absent, first_player: absent, second_player: absent}}
+  night_preset_color: {size: absent, fields: {leaves: absent, next: absent, bucket: absent}}
+  night_area_info: {fields: {unlocked: absent, stages: absent}}
+  hero_explore: {fields: {snapshot_in_instance: absent, snapshot_flag: absent, camp_seen: absent}}
+  night_stage_pair: {size: absent, fields: {unlocked: absent, next: absent, bucket: absent}}
   game_instance:
     fields:
       scene_manager: 432
@@ -1136,6 +1144,20 @@ structs:
       hero: 1361
       panel: 1736
       selected: 1800
+  local_battle_stage_menu:
+    fields: {names: absent, mode: absent}
+  hub_dandori_cave:
+    size: absent
+    fields: {scene: absent, number: absent, rule: absent, unlocked: absent, total_floors: absent,
+             floor_number: absent, floors: absent}
+  hub_dandori_floor:
+    size: absent
+    fields: {cave: absent, name: absent, scene: absent, totals: absent}
+  hub_dandori_ui_row:
+    size: absent
+    fields: {fixed_number: absent}
+  hub_dandori_scene:
+    fields: {variable_level: absent, counts_value: absent, context_cave: absent}
   pause_manager:
     size: 88
     fields:
@@ -2255,6 +2277,13 @@ functions:
   story_find_area: 11976880
   story_add_area: 8182976
   story_link_area: 11993808
+  night_preset_find: absent
+  night_preset_alloc_slot: absent
+  night_preset_free_slot: absent
+  night_preset_construct: absent
+  night_preset_copy: absent
+  night_preset_destroy: absent
+  story_set_night_area_unlocked: absent
   explore_row: 16443360
   explore_row_label: 10516368
   generator_destroy: 10824384
@@ -2419,6 +2448,12 @@ slots:
     table: 123990736
     offset: 864
     stock: 13945184
+  local_battle_stage_fill:
+    table: absent
+    offset: 0
+    stock: 0
+  hub_dandori_battle_list: {table: absent, offset: 0, stock: 0}
+  hub_dandori_challenge_list: {table: absent, offset: 0, stock: 0}
   throw_list_update:
     table: 124193080
     offset: 1440
@@ -2791,6 +2826,8 @@ slot_groups:
     - 65992864
     - 66451040
 code_sites:
+  hub_dandori_cave_lookup: absent
+  hub_dandori_ui_lookup: absent
   map_initial_flush:
     address: 8906552
     instruction: 2550134890
