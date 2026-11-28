@@ -201,15 +201,31 @@ void ready_records() {
             fill_record(stages[i], type, record);
 }
 
+// Added caves' rows of the cave table, which the game looks up by the cave's key as it does a hub stage's.
+struct CaveRow {
+    TSUCHI_Mod* mod = nullptr;
+    game::Name key{};
+    uint64_t ui_row = 0;
+};
+constexpr uint32_t kMaxCaveRows = 64;
+CaveRow cave_rows[kMaxCaveRows]{};
+uint32_t cave_row_count = 0;
+const Kind kCaveRow{"new_caves.ui_row"};
+void retire_cave_row(void* context, uint64_t) { static_cast<CaveRow*>(context)->mod = nullptr; }
+
 uint64_t ui_lookup(uint64_t manager, const void* key) {
     const uint64_t stock = ui_before(manager, key);
-    if (stock || !stage_count || !key || !on_game_thread() || manager != ui_manager()) return stock;
+    if (stock || (!stage_count && !cave_row_count) || !key || !on_game_thread() || manager != ui_manager()) return stock;
     const uint64_t wanted = packed(*static_cast<const game::Name*>(key));
     for (uint32_t i = 0; i < stage_count; ++i) {
         const Stage& stage = stages[i];
         if ((wanted == packed(stage.world_key) || wanted == packed(stage.key)) && usable(stage))
             return stage.ui_row;
     }
+    for (uint32_t i = 0; i < cave_row_count; ++i)
+        if (packed(cave_rows[i].key) == wanted && cave_rows[i].mod && mod_usable(cave_rows[i].mod) &&
+            game::readable(cave_rows[i].ui_row, t::hub_dandori_ui_row::size))
+            return cave_rows[i].ui_row;
     return 0;
 }
 
@@ -346,6 +362,24 @@ TSUCHI_Result ensure_hub_dandori_stage_menu(TSUCHI_Mod* framework) {
         return result;
     }
     hooks_owner = framework;
+    return TSUCHI_OK;
+}
+
+TSUCHI_Result register_cave_ui_row(TSUCHI_Mod* mod, game::Name key, uint64_t ui_row) {
+    if (!mod_usable(mod) || !key.index || !ui_row || !game::readable(ui_row, t::hub_dandori_ui_row::size)) return TSUCHI_INVALID;
+    if (!challenge_list_before) return TSUCHI_NOT_READY;
+    CaveRow* reuse = nullptr;
+    for (uint32_t i = 0; i < cave_row_count; ++i)
+        if (packed(cave_rows[i].key) == packed(key)) {
+            if (cave_rows[i].mod && cave_rows[i].mod != mod && mod_usable(cave_rows[i].mod)) return TSUCHI_BUSY;
+            reuse = &cave_rows[i];
+        }
+    if (!reuse && cave_row_count == kMaxCaveRows) return TSUCHI_CAPACITY;
+    CaveRow& row = reuse ? *reuse : cave_rows[cave_row_count];
+    const TSUCHI_Result result = own(mod, kCaveRow, packed(key), retire_cave_row, &row, true);
+    if (result != TSUCHI_OK) return result;
+    if (!reuse) ++cave_row_count;
+    row.key = key, row.ui_row = ui_row, row.mod = mod;
     return TSUCHI_OK;
 }
 

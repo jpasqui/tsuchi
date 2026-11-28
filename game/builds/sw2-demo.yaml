@@ -895,6 +895,7 @@ structs:
       face_messages: absent
       actor_access: absent
       announcer: 760
+      cave_infos: absent
   face_message_manager: {fields: {labels: absent, label_buckets: absent}}
   ui_actor_access: {fields: {captain: absent}}
   announcer:

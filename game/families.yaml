@@ -318,7 +318,7 @@ families:
   mod_choices:
     files: [game/mod_choices_game.cpp]
   new_maps:
-    files: [game/new_maps.cpp, game/package_names.cpp, game/new_stages.cpp, game/local_battle_stages.cpp, game/hub_dandori_stages.cpp, game/night_presets.cpp]
+    files: [game/new_maps.cpp, game/package_names.cpp, game/new_stages.cpp, game/new_caves.cpp, game/local_battle_stages.cpp, game/hub_dandori_stages.cpp, game/night_presets.cpp]
   presenter:
     # Only the presentation calls: the step and presented events come from core/frame.cpp on every build.
     calls: [time.presentation, time.hold_presentation, time.release_presentation, time.pose_presentation,

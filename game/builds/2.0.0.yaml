@@ -895,6 +895,7 @@ structs:
       face_messages: 2992
       actor_access: 944
       announcer: 752
+      cave_infos: absent
   face_message_manager: {fields: {labels: 0x30, label_buckets: 0x68}}
   ui_actor_access: {fields: {captain: 0x30}}
   announcer:

@@ -868,7 +868,8 @@ structs:
   dialog_widget:
     fields: {text: 0x50, kind: 0x60}
   ui_manager:
-    fields: {announcer: 0x48, actor_access: 0x58, open_dialog: 0x70, face_messages: 0x78, academy_courses: absent, academy_training_courses: absent, academy_data: absent}
+    fields: {announcer: 0x48, actor_access: 0x58, open_dialog: 0x70, face_messages: 0x78, academy_courses: absent, academy_training_courses: absent, academy_data: absent,
+             cave_infos: 0x100}
   face_message_manager:
     fields: {labels: 0x30, label_buckets: 0x68}
   ui_actor_access:

@@ -946,7 +946,8 @@ structs:
              face_messages: 0xBB0,     # FaceMessageMgr: the crew's radio messages, by the names of its table's rows
              academy_courses: absent, academy_training_courses: absent,  # Switch 2 Edition: a sparse_array of academy_course_entry, the Academy's copy of
                                        # each exam period's row of its course table, made once as the game starts
-             academy_data: absent}     # pointer to the Academy's data asset
+             academy_data: absent,     # pointer to the Academy's data asset
+             cave_infos: 0xD78}       # the rows of DT_UICaveInfo by cave key, copied at its start: a TMap of name to row
   academy_data:                     # the Academy's data asset: its tables and limits
     fields: {test_courses: absent, training_courses: absent} # soft pointers to the course tables
   face_message_manager:             # FaceMessageMgr

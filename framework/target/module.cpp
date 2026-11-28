@@ -26,6 +26,7 @@
 #include "ground_contact.h"
 #include "names.h"
 #include "new_maps.h"
+#include "new_caves.h"
 #include "new_stages.h"
 #include "native_routes.h"
 #include "objects.h"
@@ -375,6 +376,7 @@ extern "C" void tsuchi_initialize() {
     if (serves(t::family::new_maps)) {
         new_maps_start(self);
         new_stages_start(self);
+        new_caves_start(self);
     }
     if (serves(t::family::maps)) map_ai_start(self);
     if (serves(t::family::maps)) map_changes_start(self);

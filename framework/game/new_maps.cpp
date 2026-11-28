@@ -2274,6 +2274,80 @@ TSUCHI_Result give_stage_scenes(TSUCHI_Mod *owner, const char *key, const char *
     return TSUCHI_OK;
 }
 
+TSUCHI_Result give_cave_scenes(TSUCHI_Mod *owner, const char *key, const char *scene_path, const char *const *floor_paths,
+                              const char *const *worlds, uint32_t floors, uint64_t *objects) {
+    constexpr uint32_t kMost = 17; // a cave's scene and sixteen floors
+    const uint64_t keeper = scene_keeper();
+    if (!keeper || !t::bound(t::fn::scene_array_grow)) return TSUCHI_NOT_READY;
+    if (!floors || floors + 1 > kMost) return TSUCHI_INVALID;
+    const uint32_t count = floors + 1;
+    struct Name {
+        char text[game::kNameBytes];
+    } names[kMost];
+    const char *paths[kMost];
+    const size_t length = strlen(key);
+    if (length + sizeof "SD__F00" > sizeof names[0].text) return TSUCHI_INVALID;
+    memcpy(names[0].text, "SD_", 3), memcpy(names[0].text + 3, key, length + 1);
+    paths[0] = scene_path;
+    for (uint32_t i = 1; i < count; ++i) {
+        char *at = names[i].text;
+        memcpy(at, names[0].text, length + 3);
+        at += length + 3;
+        *at++ = '_', *at++ = 'F', *at++ = char('0' + (i - 1) / 10), *at++ = char('0' + (i - 1) % 10), *at = 0;
+        paths[i] = floor_paths[i - 1];
+    }
+    TSUCHI_Object handles[kMost]{};
+    for (uint32_t i = 0; i < count; ++i) {
+        const TSUCHI_Result loaded = host.asset->load(owner, paths[i], &handles[i]);
+        if (loaded != TSUCHI_OK) return loaded;
+        objects[i] = game::from_handle(handles[i].id);
+        if (!objects[i] || !game::is_a(objects[i], scene_class) || !game::name_is(game::name_of(objects[i]), names[i].text)) return TSUCHI_INVALID;
+    }
+    // The cave hangs from SD_Cave, as a hub stage does, and each floor from the cave, opening its own world.
+    const uint64_t root = game::read_or<uint64_t>(objects[0] + t::scene_data::parent);
+    if (!root || !game::live(root) || !game::is_a(root, scene_class) || !game::name_is(game::name_of(root), "SD_Cave")) return TSUCHI_INVALID;
+    for (uint32_t i = 1; i < count; ++i) {
+        const uint64_t tally = game::read_or<uint64_t>(objects[i] + t::scene_data::counts);
+        if (game::read_or<uint64_t>(objects[i] + t::scene_data::parent) != objects[0] || !scene_opens(objects[i], worlds[i - 1]) ||
+            !tally || !game::live(tally) || !game::is_a(tally, counts_class))
+            return TSUCHI_INVALID;
+        game::Place variable;
+        game::Value selector;
+        if (game::find_place(game::type_of(objects[i]), objects[i], "bVariableOpenLevel", variable) != TSUCHI_OK ||
+            game::read_value(variable, selector) != TSUCHI_OK || selector.kind != game::ValueKind::boolean || selector.boolean)
+            return TSUCHI_INVALID;
+    }
+    SceneList list = scene_list(keeper);
+    if (!list.sound) return TSUCHI_NOT_READY;
+    bool found[kMost]{};
+    for (int32_t i = 0; i < list.count; ++i) {
+        const uint64_t other = game::read_or<uint64_t>(list.data + 8ull * uint64_t(i));
+        if (!other || !game::live(other)) continue;
+        for (uint32_t j = 0; j < count; ++j) {
+            if (!game::name_is(game::name_of(other), names[j].text)) continue;
+            if (other != objects[j]) return TSUCHI_BUSY;
+            found[j] = true;
+        }
+    }
+    int32_t need = 0;
+    for (uint32_t i = 0; i < count; ++i) need += int32_t(!found[i]);
+    if (int32_t(t::constant::max_scenes) - list.count < need) return TSUCHI_CAPACITY;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (found[i]) continue;
+        TSUCHI_Object pinned{};
+        const TSUCHI_Result held = host.asset->load(self, paths[i], &pinned);
+        if (held != TSUCHI_OK || pinned.id != handles[i].id) return TSUCHI_NOT_READY;
+    }
+    if (!mod_usable(owner) || scene_keeper() != keeper) return TSUCHI_NOT_READY;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (found[i]) continue;
+        Line why;
+        const Given appended = append_scene(keeper, scene_list(keeper), objects[i], why);
+        if (appended != Given::done) return appended == Given::waiting ? TSUCHI_NOT_READY : TSUCHI_INVALID;
+    }
+    return TSUCHI_OK;
+}
+
 TSUCHI_Result reserve_preview_area(uint64_t key, uint32_t* area) {
     if (!area) return TSUCHI_INVALID;
     *area = 0;

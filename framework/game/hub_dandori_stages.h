@@ -19,6 +19,10 @@ TSUCHI_Result register_hub_dandori_stage(TSUCHI_Mod* mod, const char* id, const 
                                         game::Name key, game::Name floor_key, game::Name world_key,
                                         uint64_t cave_scene, uint64_t floor_scene, uint64_t ui_row, bool unlocked = false);
 
+// An added cave's row of the cave table (UICaveInfoTable), which the game finds by the cave's key once a stock lookup
+// misses, while the mod runs. Needs ensure_hub_dandori_stage_menu first.
+TSUCHI_Result register_cave_ui_row(TSUCHI_Mod* mod, game::Name key, uint64_t ui_row);
+
 // For story.play_stage: the running stage with this ID (`<mod>:<stage>`), its cave record made ready in `story`,
 // the key of the floor scene the journey opens (its name without `SD_`) and the journey's mode. TSUCHI_NOT_FOUND for no running stage of that ID,
 // TSUCHI_NOT_READY while its area has no record in the story, TSUCHI_UNSUPPORTED on a build without the start.

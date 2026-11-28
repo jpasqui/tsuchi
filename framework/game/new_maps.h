@@ -33,6 +33,12 @@ TSUCHI_Result story_area_level(const char* id, char level[10]);
 TSUCHI_Result give_stage_scenes(TSUCHI_Mod* owner, const char* key, const char* stock_parent, const char* scene_path,
                                const char* floor_path, const char* world, uint64_t& scene, uint64_t& floor);
 
+// Validates and pins a cave's scene, SD_<key>, and its floors, SD_<key>_F00 and on: the cave's parent is SD_Cave, each
+// floor's parent is the cave, and floor n opens worlds[n] with fixed level selection. `objects` gets the cave's scene
+// and then each floor's, floors + 1 of them.
+TSUCHI_Result give_cave_scenes(TSUCHI_Mod* owner, const char* key, const char* scene_path, const char* const* floor_paths,
+                              const char* const* worlds, uint32_t floors, uint64_t* objects);
+
 // Internal transient preview claims. They never enter the allocation record or
 // the area menu. A claim with admitted native references lasts for the process.
 TSUCHI_Result reserve_preview_area(uint64_t key, uint32_t* area);
