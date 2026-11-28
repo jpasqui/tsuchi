@@ -93,7 +93,13 @@ inline void test_ui_form_layout() {
         mutate(layout);
         expect_rejected(layout);
     };
-    reject([](Layout& layout) { layout.count = 0; });
+    Layout heading_only;
+    heading_only.count = 0;
+    heading_only.category[1] = heading_only.heading[1];
+    float heading_height = 0, heading_total = 0;
+    assert(tsuchi::ui_form_layout(heading_only.category.data(), heading_only.heading.data(),
+        nullptr, nullptr, 0, 0, &heading_height, heading_total));
+    assert(heading_height == heading_only.category[1] && heading_total == heading_height);
     reject([](Layout& layout) { layout.count = tsuchi::kUiFormLayoutRows + 1; });
     reject([](Layout& layout) { layout.category[0] = std::numeric_limits<float>::quiet_NaN(); });
     reject([](Layout& layout) { layout.heading[6] = std::numeric_limits<float>::infinity(); });

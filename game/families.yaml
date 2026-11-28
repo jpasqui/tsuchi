@@ -27,6 +27,11 @@ optional:
   - tables.character_remap_words
   - tables.character_remap_registers
   - functions.actor_sleep_decision   # suspend.cpp asks t::bound: without it a held actor keeps the sleep it had
+  - structs.async_loader              # package_names.cpp: without these a map keeps its built number
+  - structs.async_package
+  - functions.package_summary_step
+  - slots.package_load
+  - slots.package_exists          # without it a renamed map's sublevels do not stream in
   - structs.night_preset_cache
   - structs.native_sparse_hash
   - structs.night_preset_pair
@@ -52,6 +57,18 @@ optional:
   - slots.hub_dandori_challenge_list
   - code_sites.hub_dandori_cave_lookup
   - code_sites.hub_dandori_ui_lookup
+  - data.stage_menu_message_table      # hub_dandori_stages.cpp: without these story.play_stage is unsupported
+  - structs.stage_menu_message
+  - structs.stage_menu_message_table
+  - structs.travel_request.mode
+  - functions.stage_menu_answer
+  - structs.game_instance.quest_manager  # quest_rows.cpp: without these a quest row a manifest adds is refused
+  - structs.quest_manager
+  - structs.quest_row_entry
+  - structs.quest_row
+  - functions.quest_rows_put
+  - functions.quest_rows_remove
+  - functions.ui_mod_list_selector_arrows   # Switch 2 combines it with selector styling
   - functions.pikmin_deco_stored
   - functions.pikmin_deco_field
   - structs.spawn_request.decoration
@@ -215,7 +232,7 @@ families:
     files: [game/creatures_backend.cpp]
   datatable:
     services: [datatable]
-    files: [game/tables_backend.cpp]
+    files: [game/tables_backend.cpp, game/quest_rows.cpp]
   dialog:
     services: [dialog]
     files: [game/dialogs_backend.cpp]
@@ -301,7 +318,7 @@ families:
   mod_choices:
     files: [game/mod_choices_game.cpp]
   new_maps:
-    files: [game/new_maps.cpp, game/new_stages.cpp, game/local_battle_stages.cpp, game/hub_dandori_stages.cpp, game/night_presets.cpp]
+    files: [game/new_maps.cpp, game/package_names.cpp, game/new_stages.cpp, game/local_battle_stages.cpp, game/hub_dandori_stages.cpp, game/night_presets.cpp]
   presenter:
     # Only the presentation calls: the step and presented events come from core/frame.cpp on every build.
     calls: [time.presentation, time.hold_presentation, time.release_presentation, time.pose_presentation,

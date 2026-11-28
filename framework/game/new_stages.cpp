@@ -21,10 +21,19 @@
 namespace tsuchi {
 namespace {
 
+// The area whose story record holds an added hub stage: the hub.
+constexpr char kStageArea[] = "Area500_P";
+
 TSUCHI_Mod* framework = nullptr;
 constexpr size_t kStageKeyBytes = 64;
 constexpr char kTitleNameTable[] = "/Game/Carrot4/Core/UI/DT_UIConvertAreaNameData.DT_UIConvertAreaNameData";
 constexpr char kTitleAliasField[] = "ConvertLabelID";
+// What a stage's panel shows beside its name (DESIGN.md, "What a highlighted area or stage says"): a description,
+// text under `<world or title key>_Info`, and three pictures, a row of this table under the world's name or the key.
+constexpr char kDescriptionSpace[] = "DDBUI", kDescriptionSuffix[] = "_Info";
+constexpr char kPicturesTable[] = "/Game/Carrot4/Core/UI/DT_UICaveInfoItem_1024_512_Table.DT_UICaveInfoItem_1024_512_Table";
+constexpr char kPicturesFrom[] = "DDB_AI001_P";
+constexpr uint32_t kPictures = 3, kDescriptionUnits = 600;
 game::ClassRef data_table_class{"DataTable"};
 game::ClassRef script_struct_class{"ScriptStruct"};
 const Kind stage_preset_kind{"new_stages.preset"};
@@ -118,13 +127,34 @@ bool well_formed(const Json& section, Text& problem) {
         char key[kStageKeyBytes];
         if (!stage_key(*entry, kind->prefix, key))
             return stage_problem(problem, *entry, "the scene must use the stage kind's prefix and the floor must add _F00");
-        if (!valid_path(entry->find("world"), content_path::Names::package) || entry->count != (kind == &local_battle ? 6u : 7u))
+        const Json* unlocked = entry->find("unlocked");
+        if (unlocked && unlocked->kind != Json::Kind::boolean) return stage_problem(problem, *entry, "\"unlocked\" is true or false");
+        const Json* description = entry->find("description");
+        if (description && (kind == &challenge || !text_value(description) || !game::utf8_to_units(description->text, nullptr, 0, units) ||
+                            units > kDescriptionUnits))
+            return stage_problem(problem, *entry, "\"description\" is the text under a battle's name, up to 600 characters; Jin's list shows none");
+        const Json* pictures = entry->find("pictures");
+        if (pictures) {
+            bool right = pictures->kind == Json::Kind::list && pictures->count >= 1 && pictures->count <= kPictures;
+            for (const Json* picture = right ? pictures->first : nullptr; picture && right; picture = picture->next)
+                right = valid_path(picture, content_path::Names::object);
+            if (!right) return stage_problem(problem, *entry, "\"pictures\" lists one to three textures by their object paths");
+        }
+        const uint32_t keys = (kind == &local_battle ? 6u : entry->find("area") ? 8u : 7u) + (unlocked ? 1u : 0u) + (description ? 1u : 0u) +
+                              (pictures ? 1u : 0u);
+        if (!valid_path(entry->find("world"), content_path::Names::package) || entry->count != keys)
             return stage_problem(problem, *entry, "give the stage kind, name, scene and floor object paths, and a world package path");
         if (!row_reference(entry->find("preset")))
             return stage_problem(problem, *entry, "give the starting Pikmin table's object path and row under \"preset\"");
         if (kind == &local_battle) continue;
         if (!row_reference(entry->find("ui")))
             return stage_problem(problem, *entry, "give a cooked UI table's object path and row under \"ui\"");
+        // The list of areas shows an area's caves with room for as many as the game's areas have, and writes past
+        // that room for more. A hub stage's record is in the hub's area, which that list never shows.
+        const Json* area = entry->find("area");
+        if (area && (!text_value(area) || strcmp(area->text, kStageArea)))
+            return stage_problem(problem, *entry,
+                                 "\"area\" is \"Area500_P\", the hub, or left out: the list of areas has no room for more caves in another area");
     }
     return true;
 }
@@ -187,6 +217,37 @@ TSUCHI_Result title_name(TSUCHI_Mod* mod, const char* key, const char* name) {
     return host.text->override(mod, "MapName", key, name);
 }
 
+// The stage's description, under the key its list reads it by.
+TSUCHI_Result stage_description(TSUCHI_Mod* mod, const char* key, const Json& description) {
+    char label[game::kNameBytes];
+    const size_t length = strlen(key);
+    if (length + sizeof kDescriptionSuffix > sizeof label) return TSUCHI_INVALID;
+    memcpy(label, key, length), memcpy(label + length, kDescriptionSuffix, sizeof kDescriptionSuffix);
+    return host.text->override(mod, kDescriptionSpace, label, description.text);
+}
+
+// The stage's pictures: a row of the framework's under the key, made once as a copy of a stock stage's, whose three
+// pictures are the mod's. One or two pictures fill the three in turn.
+TSUCHI_Result stage_pictures(TSUCHI_Mod* mod, const char* key, const Json& pictures) {
+    TSUCHI_Object table{};
+    TSUCHI_Result result = host.asset->load(framework, kPicturesTable, &table);
+    if (result != TSUCHI_OK) return result;
+    char there[8];
+    uint64_t needed = 0;
+    result = host.datatable->get_text(framework, table, key, "ImageTexture1", there, sizeof there, &needed);
+    if (result == TSUCHI_NOT_FOUND) result = host.datatable->add_row(framework, table, key, kPicturesFrom);
+    else if (result == TSUCHI_CAPACITY) result = TSUCHI_OK;
+    if (result != TSUCHI_OK) return result;
+    const Json* picture = pictures.first;
+    for (uint32_t i = 0; i < kPictures && result == TSUCHI_OK; ++i) {
+        char field[] = "ImageTexture1";
+        field[sizeof field - 2] = char('1' + i);
+        result = host.datatable->override_text(mod, table, key, field, picture->text);
+        picture = picture->next ? picture->next : pictures.first;
+    }
+    return result;
+}
+
 TSUCHI_Result begin(TSUCHI_Mod* mod, const Json& section, Text& problem) {
     if (!night_presets_supported()) {
         problem.set("\"new_stages\": this game build cannot add stage presets");
@@ -207,6 +268,8 @@ TSUCHI_Result begin(TSUCHI_Mod* mod, const Json& section, Text& problem) {
         const char* world = entry->find("world")->text;
         const char* world_leaf = world_name(world);
         const char* floor_path = entry->find("floor")->text;
+        const Json* unlocked = entry->find("unlocked");
+        const bool starts_unlocked = unlocked && unlocked->boolean; // DESIGN.md, "Unlocked from the start"
         game::Name name{}, floor_key{}, world_key{};
         TSUCHI_Result result = game::name_from_utf8(key, name);
         uint64_t scene = 0, floor = 0, ui_row = 0;
@@ -218,15 +281,29 @@ TSUCHI_Result begin(TSUCHI_Mod* mod, const Json& section, Text& problem) {
         if (result == TSUCHI_OK) {
             if (&kind == &local_battle) {
                 result = title_name(mod, key, entry->find("name")->text);
-                if (result == TSUCHI_OK) result = register_local_battle_stage(mod, name);
+                if (result == TSUCHI_OK) result = register_local_battle_stage(mod, name, starts_unlocked);
             } else {
                 result = game::name_from_utf8(world_leaf, world_key);
                 if (result == TSUCHI_OK) result = host.text->override(mod, "MapName", world_leaf, entry->find("name")->text);
-                if (result == TSUCHI_OK) result = register_hub_dandori_stage(mod, &kind == &hub_battle, name, floor_key, world_key, scene, floor, ui_row);
+                if (result == TSUCHI_OK)
+                    result = register_hub_dandori_stage(mod, entry->name, kStageArea, &kind == &hub_battle, name,
+                                                        floor_key, world_key, scene, floor, ui_row, starts_unlocked);
             }
         }
         if (result != TSUCHI_OK) {
             stage_problem(problem, *entry, "the game could not admit the stage's scenes, display name, or menu entry");
+            return result;
+        }
+        // The list reads a title battle's description and pictures by its key, and a hub stage's by its world.
+        const char* shown_as = &kind == &local_battle ? key : world_leaf;
+        if (const Json* description = entry->find("description")) result = stage_description(mod, shown_as, *description);
+        if (result != TSUCHI_OK) {
+            stage_problem(problem, *entry, "the game would not take its description");
+            return result;
+        }
+        if (const Json* pictures = entry->find("pictures")) result = stage_pictures(mod, shown_as, *pictures);
+        if (result != TSUCHI_OK) {
+            stage_problem(problem, *entry, "the game would not take its pictures");
             return result;
         }
     }

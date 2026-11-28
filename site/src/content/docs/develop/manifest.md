@@ -84,7 +84,7 @@ reads settings only at startup should explain that a game restart applies change
 | `tables` | Changes to the game's data tables. See [Change a table](/develop/change-tables/). |
 | `text` | Replacement text. See [Change text](/develop/change-text/). |
 | `maps` | Ground, scenery edits, navigation, placements, changes to the game's own placements, and AI for existing worlds. See [Change a map](/develop/change-a-map/) and [Add placements](/develop/add-placements/). |
-| `new_maps` | New areas and their builds, pictures, radar, and totals. See [Add a map](/develop/add-a-map/). |
+| `new_maps` | New areas and their files, pictures, radar, and totals. See [Add a map](/develop/add-a-map/). |
 | `new_stages` | New Dandori Battle and Dandori Challenge destinations. See [Add a Dandori stage](/develop/add-a-dandori-stage/). |
 | `content` | New treasure series, treasures, creatures, and Pikmin types. See [Add a treasure](/develop/add-a-treasure/) and [Add a creature](/develop/add-a-creature/). |
 | `shaders` | A binary set of compiled game shaders. See [Add shader sets](/develop/add-shaders/). |

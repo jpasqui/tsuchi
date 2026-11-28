@@ -119,6 +119,8 @@ bool container_mounted_for(const char* id);
 bool container_mounted_from(const char* prefix);
 bool container_folder_matches(const char* id, const char* folder);
 uint64_t container_choices_revision();
+// Whether the container the framework mounted at the start for the mod of this ID holds the package of this identity.
+bool container_holds(const char* id, uint64_t package);
 // Writes to the log of each mod that was blocked as it started, with its container mounted, that the
 // container stays mounted. Called once, after the mods have started.
 void tell_containers_left_mounted();

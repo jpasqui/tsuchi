@@ -177,7 +177,7 @@ def validate_fixed_ranges(writes, tablepath, build=None):
         if build:
             own = yaml.safe_load((Path(tablepath).parent / 'builds' / (build + '.yaml')).read_text(encoding='utf-8'))
             table = {'constants': own['constants'], 'patch_space': own.get('patch_space') or [],
-                     **{group: own.get(group, {}) for group in ('code_sites', 'native_routes', 'conditional_sites')}}
+                     **{group: own.get(group, {}) for group in ('code_sites', 'native_routes', 'conditional_sites', 'word_patches')}}
         constants = table['constants']
         first, end = constants['stub_base'], constants['stub_end']
         if type(first) is not int or type(end) is not int or not 0 <= first <= end:
@@ -185,7 +185,7 @@ def validate_fixed_ranges(writes, tablepath, build=None):
         protected = [(first, end, 'stub reservation')]
         for address, size in table.get('patch_space') or []:
             protected.append((address, address + size, 'patch space'))
-        for group in ('code_sites', 'native_routes', 'conditional_sites'):
+        for group in ('code_sites', 'native_routes', 'conditional_sites', 'word_patches'):
             for name, site in table.get(group, {}).items():
                 # A route at the same place as another (same_as) has none of its own.
                 if site == 'absent' or (isinstance(site, dict) and 'same_as' in site):

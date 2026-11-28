@@ -987,13 +987,14 @@ class Generated(unittest.TestCase):
         run([program])
 
     def test_added_hub_dandori_stages(self):
-        """The hub adapters preserve stock entries and keep each slot's active cave record stable."""
+        """An added hub stage gets an uncleared record in the story, the list shows it once the game clears it, and
+        story.play_stage answers the journey's request for the list as Start does (against the stand-in)."""
         fixture = self.fixture()
         program = BUILD / f'hub_dandori_stages_test{EXE}'
         run([shutil.which('clang++'), *CXX, '-I', GEN / 'include', '-I', fixture / 'framework',
              '-I', GEN / 'framework', '-I', BASE, '-I', CORE, '-I', GAME, '-I', ROOT / 'tests' / 'base',
-             BASE / 'names.cpp', BASE / 'objects.cpp', BASE / 'reflect.cpp', CORE / 'registry.cpp',
-             ROOT / 'tests' / 'game' / 'hub_dandori_stages_test.cpp', '-o', program])
+             BASE / 'names.cpp', BASE / 'objects.cpp', BASE / 'reflect.cpp', CORE / 'registry.cpp', CORE / 'ids.cpp',
+             GAME / 'pikmin_native.cpp', ROOT / 'tests' / 'game' / 'hub_dandori_stages_test.cpp', '-o', program])
         run([program])
 
     def test_added_pikmin_save_storage(self):
@@ -1139,9 +1140,14 @@ class Generated(unittest.TestCase):
             word = 0x14000000 | (((site['entry'] - site['address']) >> 2) & 0x03FFFFFF)
             self.assertEqual(changed[site['address']], word.to_bytes(4, 'little'))
             self.assertNotIn(site['address'] + 4, changed)
+        # An instruction the patch replaces outright is its replacement, and is no part of the block.
+        for site in table.get('word_patches', {}).values():
+            if not site.get('absent'):
+                self.assertEqual(changed[site['address']], site['replacement'].to_bytes(4, 'little'))
         sites = {*[s['address'] for s in table['code_sites'].values()],
                  *[s['address'] for s in table.get('conditional_sites', {}).values()],
-                 *[s['address'] for s in table.get('native_routes', {}).values()]}
+                 *[s['address'] for s in table.get('native_routes', {}).values()],
+                 *[s['address'] for s in table.get('word_patches', {}).values()]}
         block = [a for a in changed if a not in sites]
         base = table['constants']['stub_base']
         self.assertEqual(min(block), base)

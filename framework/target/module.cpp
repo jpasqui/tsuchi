@@ -283,6 +283,7 @@ extern "C" void tsuchi_initialize() {
     if (serves(t::family::packages)) { packages_set_clock(https_platform::unix_seconds); packages_start(); }
     if (serves(t::family::mod_choices)) mod_choices_start();
     ui_start();
+    if (serves(t::family::new_maps)) new_maps_section(); // before "tables", whose values can be a map's number
     declared_start();
     if (serves(t::family::maps)) maps_start();
     else add_manifest_key_off("maps", t::families[t::family::maps]);

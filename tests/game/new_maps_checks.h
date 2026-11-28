@@ -58,6 +58,13 @@ bool game_story_link_area(void*, void* name, uint64_t hero) {
     return true;
 }
 void* game_explore_row(void*, int32_t index) { return reinterpret_cast<void*>(atlas.rows + uint64_t(index)); }
+// The game's scrolling list: what it was told, in the order it was told.
+std::string scroll_calls;
+void game_scroll_count(void* list, int32_t rows) {
+    scroll_calls += "window" + std::to_string(fake::get<int32_t>(reinterpret_cast<uint64_t>(list) + t::ui_mod_list_scroll::window)) +
+                    " rows" + std::to_string(rows) + " ";
+}
+void game_scroll_bar(void*) { scroll_calls += "bar "; }
 void game_explore_row_label(void* row, void* text) {
     const std::u16string label = announced.made[fake::get<uint64_t>(reinterpret_cast<uint64_t>(text)) - 1];
     atlas.log += "label" + std::to_string(reinterpret_cast<uint64_t>(row) - atlas.rows) + "=" + std::string(label.begin(), label.end()) + " ";
@@ -76,12 +83,83 @@ uint64_t game_explore_destruct(uint64_t) {
     return 0;
 }
 
-void game_local_battle_fill(void* widget) {
-    const uint64_t header = reinterpret_cast<uint64_t>(widget) + t::local_battle_stage_menu::names;
-    fake::put<int32_t>(header + t::array::count, 1);
+constexpr uint32_t kLocalPairBytes = 20, kLocalValueOffset = 8;
+uint64_t local_battle_config, local_battle_table;
+
+TSUCHI_Result game_local_battle_asset(TSUCHI_Mod*, const char* path, TSUCHI_Object* result) {
+    if (std::strcmp(path, "/Game/Carrot4/Core/Cave/DT_DDBLocalLevelTable.DT_DDBLocalLevelTable")) return TSUCHI_NOT_FOUND;
+    *result = TSUCHI_Object{to_handle(local_battle_table)};
+    return result->id ? TSUCHI_OK : TSUCHI_NOT_FOUND;
 }
 
-void local_battle_stages() {
+void game_local_battle_add(void* map, void*, const void* key, const void* value) {
+    const uint64_t header = reinterpret_cast<uint64_t>(map);
+    const int32_t count = fake::get<int32_t>(header + t::row_list::slot_count);
+    if (count >= 4) return;
+    const uint64_t pair = fake::get<uint64_t>(header + t::row_list::slots) + uint64_t(count) * kLocalPairBytes;
+    std::memcpy(reinterpret_cast<void*>(pair), key, sizeof(Name));
+    std::memcpy(reinterpret_cast<void*>(pair + kLocalValueOffset), value, 1);
+    fake::put<int32_t>(header + t::row_list::slot_count, count + 1);
+    fake::put<int32_t>(header + t::row_list::bit_count, count + 1);
+    fake::put<uint32_t>(header + t::row_list::used_bits, (uint32_t(1) << (count + 1)) - 1);
+}
+
+void game_local_battle_fill(void* widget) {
+    int32_t visible = 0;
+    for (const auto& [row, data] : sheets.rows) {
+        if (row.first != local_battle_table) continue;
+        const Name scene = fake::get<Name>(data);
+        uint8_t unlocked = 0;
+        if (scene.index && tsuchi::native_map_get(local_battle_config, "LocalmatchGameInfo.LocalmatchAreaInfos",
+                                              &scene, sizeof scene, &unlocked, sizeof unlocked) == TSUCHI_OK)
+            visible += unlocked;
+    }
+    const uint64_t header = reinterpret_cast<uint64_t>(widget) + t::local_battle_stage_menu::names;
+    fake::put<int32_t>(header + t::array::count, visible);
+}
+
+void local_battle_stages(uint64_t table_class, uint64_t table_functions) {
+    // The stand-in's name limit is shorter than the stock asset path.
+    static const tsuchi::asset::Backend assets{game_local_battle_asset, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    tsuchi::asset::set_backend(&assets);
+    const uint64_t row_type = fake::engine_object(u"BattleRow", w.root);
+    fake::field(row_type, u"LevelName", u"NameProperty", 0, 8);
+    local_battle_table = fake::object(u"DT_DDBLocalLevelTable", table_class, 0x60);
+    fake::put(local_battle_table, table_functions);
+    fake::put(local_battle_table + t::data_table::row_struct, row_type);
+    const uint64_t donor = fake::memory(kRowBytes);
+    Name stock{}, custom{}, other{};
+    CHECK(name_from_utf8("CaveLVS000", stock) == TSUCHI_OK);
+    CHECK(name_from_utf8("CaveLVS_Custom", custom) == TSUCHI_OK);
+    CHECK(name_from_utf8("CaveLVS_Other", other) == TSUCHI_OK);
+    fake::put(donor, stock);
+    sheets.rows[{local_battle_table, row_name(u"stage1")}] = donor;
+
+    const uint64_t record_type = fake::engine_object(u"LocalmatchAreaInfo", w.root);
+    fake::put<int32_t>(record_type + t::struct_type::bytes, 1);
+    fake::put<int32_t>(record_type + t::struct_type::alignment, 1);
+    const uint64_t info_type = fake::object(u"LocalmatchGameInfo", w.root);
+    const uint64_t config_type = fake::object(u"ConfigSave", w.root);
+    fake::field(config_type, u"LocalmatchGameInfo", u"StructProperty", 0x50, 0x48, info_type);
+    const uint64_t field = fake::field(info_type, u"LocalmatchAreaInfos", u"MapProperty", 0, t::native_map::size);
+    const uint64_t map_property = fake::memory(0xb0);
+    std::memcpy(reinterpret_cast<void*>(map_property), reinterpret_cast<void*>(field), t::property::size);
+    fake::put(info_type + t::struct_type::properties, map_property);
+    fake::put(map_property + t::map_property::key, fake::loose_field(u"NameProperty", 8));
+    fake::put(map_property + t::map_property::value, fake::loose_field(u"StructProperty", 1, record_type));
+    fake::put<uint32_t>(map_property + t::map_property::stride, kLocalPairBytes);
+    fake::put<uint32_t>(map_property + t::map_property::value_offset, kLocalValueOffset);
+    local_battle_config = fake::object(u"BattleConfig", config_type, 0x100);
+    const uint64_t map = local_battle_config + 0x50, entries = fake::memory(4 * kLocalPairBytes);
+    fake::put(map + t::row_list::slots, entries);
+    const uint8_t unlocked = 1;
+    game_local_battle_add(reinterpret_cast<void*>(map), nullptr, &stock, &unlocked);
+    const uint64_t save_config = running.instance + t::game_instance::config_save;
+    const uint64_t old_config = fake::get<uint64_t>(save_config);
+    fake::put(save_config, local_battle_config);
+    const auto old_add = t::fn::add_map_pair;
+    t::fn::add_map_pair = game_local_battle_add;
+
     auto* framework = tsuchi::mod_create("tsuchi.self.battle-stages");
     auto* first = tsuchi::mod_create("battle-stage.first");
     auto* second = tsuchi::mod_create("battle-stage.second");
@@ -98,46 +176,51 @@ void local_battle_stages() {
     thunks::ai_entry = false;
     t::cells[slot.stock.index] = stock_offset;
 
-    const Name stock{1, 0}, custom{2, 0}, other{2, 1};
-    CHECK(tsuchi::register_local_battle_stage(first, stock) == TSUCHI_OK);
     CHECK(tsuchi::register_local_battle_stage(first, custom) == TSUCHI_OK);
     CHECK(tsuchi::register_local_battle_stage(first, custom) == TSUCHI_OK);
     CHECK(tsuchi::register_local_battle_stage(second, custom) == TSUCHI_BUSY);
     CHECK(tsuchi::register_local_battle_stage(second, other) == TSUCHI_OK);
 
     const uint64_t menu = fake::memory(0x90), header = menu + t::local_battle_stage_menu::names;
-    const uint64_t original = reinterpret_cast<uint64_t>(engine_memory(sizeof(Name)));
-    fake::put(original, stock);
-    fake::put(header + t::array::data, original);
-    fake::put<int32_t>(header + t::array::max, 1);
     const auto game_fills = [&] {
         reinterpret_cast<thunks::AiEntry>(fake::get<uint64_t>(entry))(reinterpret_cast<void*>(menu));
     };
     const auto count = [&] { return fake::get<int32_t>(header + t::array::count); };
-    const auto data = [&] { return fake::get<uint64_t>(header + t::array::data); };
+    const auto records = [&] { return fake::get<int32_t>(map + t::row_list::slot_count); };
 
     fake::put<uint8_t>(menu + t::local_battle_stage_menu::mode, 1);
     game_fills();
-    CHECK(count() == 1 && data() == original);
+    CHECK(count() == 1 && records() == 1);
     fake::put<uint8_t>(menu + t::local_battle_stage_menu::mode, 0);
-    fake::engine().out_of_memory = true;
     game_fills();
-    CHECK(count() == 1 && data() == original);
-    fake::engine().out_of_memory = false;
+    CHECK(count() == 1 && records() == 3);
+    CHECK(fake::get<Name>(entries + kLocalPairBytes).index == custom.index);
+    CHECK(fake::get<Name>(entries + 2 * kLocalPairBytes).index == other.index);
+    fake::put(entries + kLocalPairBytes + kLocalValueOffset, unlocked); // game's match result
     game_fills();
-    CHECK(count() == 3 && data() != original && !readable(original, sizeof(Name)));
-    CHECK(fake::get<Name>(data()).index == stock.index);
-    CHECK(fake::get<Name>(data() + sizeof(Name)).index == custom.index);
-    CHECK(fake::get<Name>(data() + sizeof(Name) * 2).number == other.number);
-
-    const uint64_t grown = data();
+    CHECK(count() == 2 && records() == 3);
     tsuchi::mod_stop(first);
     game_fills();
-    CHECK(count() == 2 && data() == grown && fake::get<Name>(data() + sizeof(Name)).number == other.number);
-    tsuchi::mod_stop(second);
+    CHECK(count() == 1 && records() == 3);
+    auto* reinstalled = tsuchi::mod_create("battle-stage.reinstalled");
+    CHECK(tsuchi::register_local_battle_stage(reinstalled, custom) == TSUCHI_OK);
     game_fills();
-    CHECK(count() == 1 && data() == grown);
-    release_engine_memory(reinterpret_cast<void*>(grown));
+    CHECK(count() == 2 && records() == 3);
+    // A stage that starts unlocked: the config record made for it is unlocked, so the list shows it with no win.
+    Name opened{};
+    CHECK(name_from_utf8("CaveLVS_Opened", opened) == TSUCHI_OK);
+    auto* third = tsuchi::mod_create("battle-stage.third");
+    CHECK(tsuchi::register_local_battle_stage(third, opened, true) == TSUCHI_OK);
+    game_fills();
+    CHECK(count() == 3 && records() == 4 && fake::get<Name>(entries + 3 * kLocalPairBytes).index == opened.index &&
+          fake::get<uint8_t>(entries + 3 * kLocalPairBytes + kLocalValueOffset) == 1);
+    tsuchi::mod_stop(third);
+    tsuchi::mod_stop(reinstalled);
+    tsuchi::mod_stop(second);
+    tsuchi::mod_stop(framework);
+    t::fn::add_map_pair = old_add;
+    fake::put(save_config, old_config);
+    tsuchi::assets_start();
 }
 
 // A count beside the list keeps what it shows as a text: a pointer to its string. The game's own way of giving it
@@ -156,7 +239,6 @@ void game_count_set(void* block, void* text) {
 
 
 void mapping() {
-    local_battle_stages();
     array_lengths(); // what the list of areas shows for a map is built on lists in rows that are made longer
     const TSUCHI_StoryService& tale = *tsuchi::host.story;
     const uint64_t main = fake::main_image();
@@ -187,19 +269,15 @@ void mapping() {
         if (std::find(made.begin(), made.end(), id) == made.end()) made.push_back(id);
     };
     const auto absent = [&](const std::string& id) { disk.files.erase(mods_at + id + "/mod.json"); };
-    // A map's builds: its level and its scene for each number, in a folder of one letter. The made-up game stores
-    // names of up to 21 units, so a scene goes by its package's path, which is the shorter way to write it.
-    const auto builds = [](char folder, std::initializer_list<int> areas) {
-        std::string text;
-        for (int area : areas) {
-            char one[128];
-            std::snprintf(one, sizeof one, "%s{\"world\": \"/%c/Area%03d_P\", \"scene\": \"/%c/SD_Area%03d\"}", text.empty() ? "" : ", ", folder, area, folder, area);
-            text += one;
-        }
-        return "[" + text + "]";
+    // A map's level and its scene, built for a number, in a folder of one letter. The made-up game stores names of up
+    // to 21 units, so a scene goes by its package's path, which is the shorter way to write it.
+    const auto built = [](char folder, int area) {
+        char one[128];
+        std::snprintf(one, sizeof one, "\"world\": \"/%c/Area%03d_P\", \"scene\": \"/%c/SD_Area%03d\"", folder, area, folder, area);
+        return std::string(one);
     };
-    const auto one_map = [&](const std::string& id, char folder, std::initializer_list<int> areas, const std::string& name = "Course") {
-        declare(id, "{\"one\": {\"name\": \"" + name + "\", \"builds\": " + builds(folder, areas) + "}}");
+    const auto one_map = [&](const std::string& id, char folder, int area, const std::string& name = "Course") {
+        declare(id, "{\"one\": {\"name\": \"" + name + "\", " + built(folder, area) + "}}");
     };
 
     // ---- The made-up game's side -------------------------------------------------------------------
@@ -228,8 +306,8 @@ void mapping() {
         return scene;
     };
     std::map<char, uint64_t> fives; // each folder's scene for area 5
-    for (char folder : {'A', 'B', 'C', 'D', 'E'})
-        for (int area : {5, 7, 8, 9}) {
+    for (char folder : {'A', 'B', 'C', 'D', 'E', 'F'})
+        for (int area : {5, 7, 8, 9, 13}) {
             const uint64_t scene = scene_for(folder, area);
             if (area == 5) fives[folder] = scene;
         }
@@ -246,6 +324,7 @@ void mapping() {
     fake::field(base_row_type, u"BaseCampId", u"IntProperty", 0x4, 4), fake::field(base_row_type, u"ToLevelName", u"NameProperty", 0x8, 8);
     fake::put(table_functions + t::data_table_table::add_row, &game_add_table_row), fake::put(table_functions + t::data_table_table::remove_row, &game_remove_table_row);
     fake::put(table_functions + t::data_table_table::add_row_internal, &game_add_table_row_internal);
+    local_battle_stages(find_class(table_ref), table_functions);
     const uint64_t bases = fake::object(u"DT_AreaBaseCampTransition", find_class(table_ref), 0x60), first_base = fake::memory(kRowBytes);
     fake::put(bases, table_functions), fake::put(bases + t::data_table::row_struct, base_row_type);
     fake::put<int32_t>(first_base + 0x4, 7), fake::put(first_base + 0x8, row_name(u"Area001_P"));
@@ -285,6 +364,19 @@ void mapping() {
     const uint64_t set_pivot = fake::function(panel_type, function_type, u"SetRenderTransformPivot", 8, 4, [&](uint64_t, uint64_t arguments) { two("pivot", arguments); });
     const uint64_t set_scale = fake::function(panel_type, function_type, u"SetRenderScale", 8, 4, [&](uint64_t, uint64_t arguments) { two("scale", arguments); });
     fake::flag(fake::field(set_pivot, u"Pivot", u"StructProperty", 0, 8, pair_type), kArgument), fake::flag(fake::field(set_scale, u"Scale", u"StructProperty", 0, 8, pair_type), kArgument);
+    // A list longer than its panel scrolls: the panel is moved by whole rows, 50 units apart.
+    static std::string moves; // where the panel was moved to, apart from the log the other checks read
+    const uint64_t set_move = fake::function(panel_type, function_type, u"SetRenderTranslation", 8, 4, [&](uint64_t, uint64_t arguments) {
+        char line[48];
+        std::snprintf(line, sizeof line, "%.3g,%.3g ", fake::get<float>(arguments), fake::get<float>(arguments + 4));
+        moves += line;
+    });
+    fake::flag(fake::field(set_move, u"Translation", u"StructProperty", 0, 8, pair_type), kArgument);
+    const uint64_t desired = fake::function(panel_type, function_type, u"GetDesiredSize", 8, 4, [&](uint64_t, uint64_t arguments) {
+        fake::put<float>(arguments, 300.0f), fake::put<float>(arguments + 4, 400.0f); // eight rows
+    });
+    fake::flag(fake::field(desired, u"ReturnValue", u"StructProperty", 0, 8, pair_type),
+               t::constant::property_param | t::constant::property_out | t::constant::property_return);
     const auto menu_of = [&](bool night = false, bool hero = false) {
         const uint64_t menu = fake::engine_object(u"Menu", menu_type, 0x100), panel = fake::engine_object(u"Panel", panel_type);
         fake::put(menu + t::explore_menu::story, story), fake::put(menu + t::explore_menu::panel, panel);
@@ -304,6 +396,13 @@ void mapping() {
     const uint64_t setup_entry = main + t::slot::explore_setup.table + t::slot::explore_setup.offset, destruct_entry = main + t::slot::explore_destruct.table + t::slot::explore_destruct.offset;
     fake::put(setup_entry, &game_explore_setup), fake::put(destruct_entry, &game_explore_destruct);
     for (auto function : {reinterpret_cast<uint64_t>(&game_explore_setup), reinterpret_cast<uint64_t>(&game_explore_destruct)}) fake::code().push_back(function);
+    // The loader's call that starts a load, with the game's own function in it: a map given another number than the
+    // one it is built for has its files renamed, which wraps it.
+    const uint64_t load_entry = main + t::slot::package_load.table + t::slot::package_load.offset;
+    fake::put(load_entry, main + t::slot::package_load.stock), fake::code().push_back(main + t::slot::package_load.stock);
+    const uint64_t exists_entry = main + t::slot::package_exists.table + t::slot::package_exists.offset;
+    fake::put(exists_entry, main + t::slot::package_exists.stock), fake::code().push_back(main + t::slot::package_exists.stock);
+    t::fn::package_summary_step = [](void*, void*, int32_t) -> int32_t { return 0; };
     const auto game_opens = [&](uint64_t menu) { thunks::call(fake::get<uint64_t>(setup_entry), menu); };
     const auto game_ends = [&](uint64_t menu) { thunks::call(fake::get<uint64_t>(destruct_entry), menu); };
     const auto list_is_the_games = [&] { return fake::get<uint64_t>(areas_at + t::array::data) == own_areas && fake::get<int32_t>(areas_at + t::array::count) == 6 && fake::get<int32_t>(areas_at + t::array::max) == 6; };
@@ -323,42 +422,42 @@ void mapping() {
 
     // ---- A part that is written wrongly blocks its mod as the manifest is read ------------------------
     {
-        const std::string good = "\"builds\": " + builds('A', {5});
+        const std::string good = built('A', 5);
         declare("nm.list", "[]");
         declare("nm.name", "{\"Bad Name\": {\"name\": \"N\", " + good + "}}");
         declare("nm.plain", "{\"one\": 5}");
         declare("nm.key", "{\"one\": {\"name\": \"N\", " + good + ", \"slot\": 5}}");
         declare("nm.unnamed", "{\"one\": {" + good + "}}");
         declare("nm.nobuild", "{\"one\": {\"name\": \"N\", \"builds\": []}}");
-        declare("nm.five", "{\"one\": {\"name\": \"N\", \"builds\": " + builds('A', {5, 7, 8, 9, 5}) + "}}");
-        declare("nm.taken", "{\"one\": {\"name\": \"N\", \"builds\": " + builds('A', {6}) + "}}");
-        declare("nm.other", R"({"one": {"name": "N", "builds": [{"world": "/A/Area005_P", "scene": "/A/SD_Area007"}]}})");
-        declare("nm.object", R"({"one": {"name": "N", "builds": [{"world": "/A/Area005_P", "scene": "/A/SD_Area005.SD_Area007"}]}})");
-        declare("nm.twice", R"({"one": {"name": "N", "builds": [{"world": "/A/Area005_P", "scene": "/A/SD_Area005"}, {"world": "/B/Area005_P", "scene": "/B/SD_Area005"}]}})");
-        declare("nm.more", R"({"one": {"name": "N", "builds": [{"world": "/A/Area005_P", "scene": "/A/SD_Area005", "slot": 5}]}})");
+        declare("nm.five", "{\"one\": {\"name\": \"N\", \"world\": \"/A/Area005_P\"}}");
+        declare("nm.taken", "{\"one\": {\"name\": \"N\", " + built('A', 6) + "}}");
+        declare("nm.other", R"({"one": {"name": "N", "world": "/A/Area005_P", "scene": "/A/SD_Area007"}})");
+        declare("nm.object", R"({"one": {"name": "N", "world": "/A/Area005_P", "scene": "/A/SD_Area005.SD_Area007"}})");
+        declare("nm.twice", R"({"one": {"name": "N", "world": "/A/Area005_P", "scene": "/A/SD_Area005"}, "two": {"name": "N", "world": "/B/Area005_P", "scene": "/B/SD_Area005"}})");
+        declare("nm.more", R"({"one": {"name": "N", "world": "/A/Area005_P", "scene": 5}})");
         declare("nm.radar", "{\"one\": {\"name\": \"N\", " + good + ", \"radar\": {\"size\": 100}}}");
         declare("nm.limits", "{\"one\": {\"name\": \"N\", " + good + ", \"radar\": {\"texture\": \"/A/T.T\", \"limits\": [5, 5, -5, -5]}}}");
         declare("nm.pikmin", "{\"one\": {\"name\": \"N\", " + good + ", \"pikmin\": [\"red\", \"Red\"]}}");
         declare("nm.totals", "{\"one\": {\"name\": \"N\", " + good + ", \"totals\": {\"treasures\": 10001}}}");
         declare("nm.long", "{\"one\": {\"name\": \"" + std::string(161, 'n') + "\", " + good + "}}");
         // Everything a map can say, written as it should be. The scene's path may say the object's name too.
-        declare("nm.whole", R"({"one": {"name": "A whole map", "builds": [{"world": "/A/Area005_P", "scene": "/A/SD_Area005.SD_Area005"}, {"world": "/A/Area009_P", "scene": "/A/SD_Area009"}],
+        declare("nm.whole", R"({"one": {"name": "A whole map", "world": "/A/Area005_P", "scene": "/A/SD_Area005.SD_Area005",
                  "preview": "/A/T.T", "radar": {"texture": "/A/R.R", "offset": [1, -2], "size": 12000, "angle": -90, "scale": 3.75, "limits": [-5, 5, 5, -5]},
                  "pikmin": ["red", "ice", "example.gems:ruby"], "totals": {"treasures": 3, "castaways": 0, "flarlic": 10000}}})");
         tsuchi::forget_records();
     CHECK(tsuchi::find_mods() == TSUCHI_OK);
         CHECK(problem("nm.list") == "mod.json: \"new_maps\" is an object: each of the mod's maps by a short name");
         CHECK(problem("nm.name") == "mod.json: \"new_maps\": a map's name is spelled as a mod's ID is: Bad Name");
-        CHECK(problem("nm.plain") == "mod.json: \"new_maps\": one is an object with \"name\" and \"builds\"");
+        CHECK(problem("nm.plain") == "mod.json: \"new_maps\": one is an object with \"name\", \"world\" and \"scene\"");
         CHECK(problem("nm.key") == "mod.json: \"new_maps\": one has a key the framework does not know: slot");
         CHECK(problem("nm.unnamed") == "mod.json: \"new_maps\": one: \"name\" is the area's name, as text of up to 160 characters" && problem("nm.long") == problem("nm.unnamed"));
-        CHECK(problem("nm.nobuild") == "mod.json: \"new_maps\": one: \"builds\" is a list of the map's builds, one for each of the game's free areas it is built for" &&
-              problem("nm.five") == problem("nm.nobuild"));
-        CHECK(problem("nm.taken") == "mod.json: \"new_maps\": one: /A/Area006_P is no level named for one of the game's free areas, as Area005_P is");
+        CHECK(problem("nm.nobuild") == "mod.json: \"new_maps\": one: a map is built once now: give its \"world\" and \"scene\" in place of \"builds\"");
+        CHECK(problem("nm.five") == "mod.json: \"new_maps\": one: \"world\" is the package of the map's level, and \"scene\" the path of its scene" &&
+              problem("nm.more") == problem("nm.five"));
+        CHECK(problem("nm.taken") == "mod.json: \"new_maps\": one: /A/Area006_P is no level named for an area number the game has none of, as Area005_P is: 5, 7, 8, 9, or 13 to 31");
         CHECK(problem("nm.other") == "mod.json: \"new_maps\": one: /A/SD_Area007 is no scene named for the area of its level, as SD_Area005 is for Area005_P" &&
               problem("nm.object") == "mod.json: \"new_maps\": one: /A/SD_Area005.SD_Area007 is no scene named for the area of its level, as SD_Area005 is for Area005_P");
-        CHECK(problem("nm.twice") == "mod.json: \"new_maps\": one: two builds are for the same area: /B/Area005_P");
-        CHECK(problem("nm.more") == "mod.json: \"new_maps\": one: a build is \"world\", the package of the map's level, and \"scene\", the path of its scene");
+        CHECK(problem("nm.twice") == "mod.json: \"new_maps\": two is built for the same area number as one: a mod's maps are each built for a number of their own");
         CHECK(problem("nm.radar") == "mod.json: \"new_maps\": one: \"radar\" is an object with \"texture\", the path of a texture");
         CHECK(problem("nm.limits") == "mod.json: \"new_maps\": one: the radar's \"limits\" are four numbers: left, top, right and bottom, with left below right and bottom below top");
         CHECK(problem("nm.pikmin") == "mod.json: \"new_maps\": one: \"pikmin\" is a list of types of Pikmin, each by its ID and each once");
@@ -369,11 +468,11 @@ void mapping() {
     }
 
     // ---- One map: given a number as its mod starts, and to the game once the game's list of scenes is built ----
-    one_map("nm.a", 'A', {5, 7, 8, 9});
+    one_map("nm.a", 'A', 5);
     // A scene the game cannot load, one that is not whole, and one whose name the game already has, each block the mod.
-    one_map("nm.lost", 'L', {7});
-    one_map("nm.half", 'H', {8});
-    one_map("nm.same", 'S', {9});
+    one_map("nm.lost", 'L', 7);
+    one_map("nm.half", 'H', 8);
+    one_map("nm.same", 'S', 9);
     scene_for('H', 8, false), scene_for('S', 9);
     disk.mounts = false; // the save cannot be opened: nobody can say which map has which number
     run();
@@ -433,6 +532,16 @@ void mapping() {
     t::fn::travel_request = game_travel_request;
     const size_t posted = journey.posted.size();
     CHECK(tale.travel(mod, "nm.b:one", -1) == TSUCHI_NOT_FOUND && tale.travel(mod, "nm.a:two", -1) == TSUCHI_NOT_FOUND && journey.posted.size() == posted);
+    const uint64_t locked_menu = menu_of();
+    atlas.log.clear();
+    game_opens(locked_menu), game_ends(locked_menu);
+    CHECK(atlas.log.find("rows:1,2,3,10,4,6 end ") != std::string::npos && base_state(5) == 0);
+    CHECK(tale.travel(mod, "nm.a:one", -1) == TSUCHI_NOT_READY &&
+          tale.travel(mod, "Area005_P", -1) == TSUCHI_NOT_READY && journey.posted.size() == posted);
+    const auto unlock_area = [](uint64_t states, uint32_t area) {
+        fake::put<uint8_t>(states + area * t::area_bases::size + t::area_bases::first_state, t::constant::base_open);
+    };
+    unlock_area(base_states, 5); // The game's quest activates the first base.
     CHECK(tale.travel(mod, "nm.a:one", 1) == TSUCHI_OK && journey.posted.size() == posted + 1);
     if (journey.posted.size() == posted + 1)
         CHECK(text_of_name(fake::get<uint64_t>(journey.posted.back() + t::travel_request::area)) == "Area005_P" && fake::get<int32_t>(journey.posted.back() + t::travel_request::base) == 1);
@@ -457,7 +566,7 @@ void mapping() {
           zooms(menu, kIconZooms) == "7:" + std::to_string(kIconZooms + 10) && list_is_the_games());
     CHECK(tsuchi::new_map_counts().menus_opened == closed.menus_opened + 1 && tsuchi::new_map_counts().menus_listed == closed.menus_listed &&
           tsuchi::new_map_counts().rows_named == closed.rows_named && tsuchi::new_map_counts().zooms_grown == closed.zooms_grown + 2 &&
-          tsuchi::new_map_counts().area_records_made == closed.area_records_made && tsuchi::new_map_counts().bases_opened == closed.bases_opened);
+          tsuchi::new_map_counts().area_records_made == closed.area_records_made);
     // From here on a save may hold the map's progress under the number: the record says so at the next frame.
     steps(1);
     CHECK(saved_record(record_at) == "{\"areas\": {\"5\": {\"map\": \"nm.a:one\", \"used\": true}}}\n");
@@ -489,46 +598,60 @@ void mapping() {
     game_ends(next);
     CHECK(log_is("end ") && list_is_the_games());
 
+    // ---- How a map's names are renamed -----------------------------------------------------------------
+    {
+        char out[64];
+        bool changed = false;
+        CHECK(tsuchi::renumber_area("/Game/Mods/x/SD_Area005.SD_Area005", 5, 13, out, sizeof out, &changed) && changed &&
+              !std::strcmp(out, "/Game/Mods/x/SD_Area013.SD_Area013"));
+        CHECK(tsuchi::renumber_area("APL_area005_Sub", 5, 21, out, sizeof out, &changed) && changed && !std::strcmp(out, "APL_area021_Sub"));
+        CHECK(tsuchi::renumber_area("Area0050_P", 5, 13, out, sizeof out, &changed) && !changed && !std::strcmp(out, "Area0050_P"));
+        CHECK(tsuchi::renumber_area("Area007_P", 5, 13, out, sizeof out, &changed) && !changed && !std::strcmp(out, "Area007_P"));
+        CHECK(!tsuchi::renumber_area("Area005_P", 5, 13, out, 9, &changed));
+        CHECK(tsuchi::map_files_renamable());
+    }
+
     // ---- Several mods: each map its own number, and one map too many -------------------------------
-    one_map("nm.b", 'B', {5, 7, 8, 9}, "Hills"), one_map("nm.c", 'C', {5, 7, 8, 9}), one_map("nm.d", 'D', {5, 7, 8, 9}), one_map("nm.e", 'E', {5, 7, 8, 9}, "Shore");
+    // All built for area 5: the first has it, and the others are given the lowest number no map has, which their files
+    // are renamed for. The made-up game's table has five numbers a map can have.
+    one_map("nm.b", 'B', 5, "Hills"), one_map("nm.c", 'C', 5), one_map("nm.d", 'D', 5), one_map("nm.e", 'E', 5, "Shore"), one_map("nm.f", 'F', 5);
     run();
-    CHECK(level_of("nm.a:one") == "Area005_P" && level_of("nm.b:one") == "Area007_P" && level_of("nm.c:one") == "Area008_P" && level_of("nm.d:one") == "Area009_P" && tsuchi::new_map_count() == 4);
-    CHECK(problem("nm.e") == "mod.json: \"new_maps\": one: the game has no free area for it: area 5 is nm.a:one's, area 7 is nm.b:one's, area 8 is nm.c:one's, area 9 is nm.d:one's" &&
-          level_of("nm.e:one") == "<not found>" && scene_count() == 6);
+    CHECK(level_of("nm.a:one") == "Area005_P" && level_of("nm.b:one") == "Area007_P" && level_of("nm.c:one") == "Area008_P" && level_of("nm.d:one") == "Area009_P" &&
+          level_of("nm.e:one") == "Area013_P" && tsuchi::new_map_count() == 5 && tsuchi::package_name_counts().maps == 4);
+    CHECK(problem("nm.f") == "mod.json: \"new_maps\": one: the game has no free area for it: all 5 are other maps'" && level_of("nm.f:one") == "<not found>" && scene_count() == 7);
     CHECK(saved_record(record_at) == "{\"areas\": {\"5\": {\"map\": \"nm.a:one\", \"used\": true}, \"7\": {\"map\": \"nm.b:one\", \"used\": false}, \"8\": {\"map\": \"nm.c:one\", \"used\": false}, "
-                                   "\"9\": {\"map\": \"nm.d:one\", \"used\": false}}}\n");
-    CHECK(base_row(u"Area007_00") == "Area007_P/1" && base_row(u"Area009_00") == "Area009_P/1" && tsuchi::host.text->get(mod, "MapName", "Area007_00", text, sizeof text, &needed) == TSUCHI_OK &&
+                                   "\"9\": {\"map\": \"nm.d:one\", \"used\": false}, \"13\": {\"map\": \"nm.e:one\", \"used\": false}}}\n");
+    CHECK(base_row(u"Area007_00") == "Area007_P/1" && base_row(u"Area013_00") == "Area013_P/1" && tsuchi::host.text->get(mod, "MapName", "Area007_00", text, sizeof text, &needed) == TSUCHI_OK &&
           !std::strcmp(text, "Hills"));
     // The same numbers in the next run. A game that does not lead to its keeper of scenes the usual way has it found among its objects.
     fake::put(running.instance + t::game_instance::scene_manager, old_keeper);
     run();
-    CHECK(level_of("nm.a:one") == "Area005_P" && level_of("nm.b:one") == "Area007_P" && level_of("nm.d:one") == "Area009_P" && problem("nm.e").find("no free area") != std::string::npos &&
-          scene_count() == 6);
+    CHECK(level_of("nm.a:one") == "Area005_P" && level_of("nm.b:one") == "Area007_P" && level_of("nm.e:one") == "Area013_P" && problem("nm.f").find("no free area") != std::string::npos &&
+          scene_count() == 7);
     fake::put(running.instance + t::game_instance::scene_manager, keeper);
     // A map whose mod is gone and that never got as far as a save gives its number up to the next map that needs it,
     // and does not get it back from that map.
     absent("nm.d");
     run();
-    CHECK(level_of("nm.e:one") == "Area009_P" && level_of("nm.a:one") == "Area005_P" && level_of("nm.d:one") == "<not found>" && problem("nm.e") == "<running>");
-    one_map("nm.d", 'D', {5, 7, 8, 9});
+    CHECK(level_of("nm.f:one") == "Area009_P" && level_of("nm.a:one") == "Area005_P" && level_of("nm.d:one") == "<not found>" && problem("nm.f") == "<running>");
+    one_map("nm.d", 'D', 5);
     run();
-    CHECK(level_of("nm.e:one") == "Area009_P" && problem("nm.d") == "mod.json: \"new_maps\": one: the game has no free area for it: area 5 is nm.a:one's, area 7 is nm.b:one's, "
-                                                                    "area 8 is nm.c:one's, area 9 is nm.e:one's");
-    // All four in the menu, in the order they were given their numbers.
+    CHECK(level_of("nm.f:one") == "Area009_P" && problem("nm.d") == "mod.json: \"new_maps\": one: the game has no free area for it: all 5 are other maps'");
+    // All five in the menu, in the order they were given their numbers. The story's bases reach the patched number.
+    for (uint32_t area : {7, 8, 9}) unlock_area(base_states, area);
     const uint64_t full = menu_of();
     game_opens(full);
-    CHECK(log_is("add:Area007_P link:Area007_P add:Area008_P link:Area008_P add:Area009_P link:Area009_P rows:1,2,3,10,4,6 ") && zooms(full, kWorldZooms) == "10:" + std::to_string(kWorldZooms + 10));
+    CHECK(log_is("add:Area007_P link:Area007_P add:Area008_P link:Area008_P add:Area013_P link:Area013_P add:Area009_P link:Area009_P rows:1,2,3,10,4,6 "));
     CHECK(story_bases_given == int32_t(t::constant::story_area_bases)); // as many bases as the story gives its own areas
     game_ends(full);
     steps(1);
-    CHECK(log_is("end ") && saved_record(record_at).find("\"9\": {\"map\": \"nm.e:one\", \"used\": true}") != std::string::npos);
+    CHECK(log_is("end ") && saved_record(record_at).find("\"9\": {\"map\": \"nm.f:one\", \"used\": true}") != std::string::npos);
     // A map whose mod is gone and that a save may hold progress of keeps its number: nobody else gets it, and it
     // has it again when its mod is back.
     absent("nm.a");
     run();
-    CHECK(level_of("nm.a:one") == "<not found>" && level_of("nm.b:one") == "Area007_P" && tsuchi::new_map_count() == 3 &&
-          problem("nm.d") == "mod.json: \"new_maps\": one: the game has no free area for it: area 5 is kept for nm.a:one, which is not running, with the player's progress there, "
-                             "area 7 is nm.b:one's, area 8 is nm.c:one's, area 9 is nm.e:one's");
+    CHECK(level_of("nm.a:one") == "<not found>" && level_of("nm.b:one") == "Area007_P" && tsuchi::new_map_count() == 4 &&
+          problem("nm.d") == "mod.json: \"new_maps\": one: the game has no free area for it: all 5 are other maps'");
     CHECK(tale.travel(mod, "nm.a:one", -1) == TSUCHI_NOT_FOUND && saved_record(record_at).find("\"5\": {\"map\": \"nm.a:one\", \"used\": true}") != std::string::npos);
     // With the mod gone the game is given nothing of its map: the menu does not list the area, and the world is told by its level's name.
     const uint64_t fewer = menu_of();
@@ -536,14 +659,14 @@ void mapping() {
     CHECK(log_is("rows:1,2,3,10,4,6 end "));
     fake::put(field + t::world::level_name, fake::name(u"Area005_P"));
     CHECK(tsuchi::host.game->world(mod, text, sizeof text, &needed) == TSUCHI_OK && !std::strcmp(text, "Area005_P"));
-    one_map("nm.a", 'A', {5, 7, 8, 9});
+    one_map("nm.a", 'A', 5);
     run();
     CHECK(level_of("nm.a:one") == "Area005_P" && tsuchi::host.game->world(mod, text, sizeof text, &needed) == TSUCHI_OK && !std::strcmp(text, "nm.a:one"));
-    // A map that no longer has a build for the number its progress is under blocks its mod: the progress would be left behind.
-    one_map("nm.a", 'A', {7, 8});
+    // A map built for another number keeps the number its progress is under: its files are renamed for it.
+    one_map("nm.a", 'A', 7);
     run();
-    CHECK(problem("nm.a") == "mod.json: \"new_maps\": one: the player's progress in it is kept under the game's area 5, and it has no build for that area");
-    one_map("nm.a", 'A', {5, 7, 8, 9});
+    CHECK(problem("nm.a") == "<running>" && level_of("nm.a:one") == "Area005_P");
+    one_map("nm.a", 'A', 5);
 
     // ---- A mod that stops takes its map with it --------------------------------------------------------
     run();
@@ -553,7 +676,7 @@ void mapping() {
     game_opens(after), game_ends(after);
     CHECK(tsuchi::new_map_count() == 0 && level_of("nm.a:one") == "<not found>" && tale.travel(mod, "nm.a:one", -1) == TSUCHI_NOT_FOUND && log_is("rows:1,2,3,10,4,6 end ") && list_is_the_games());
     CHECK(tsuchi::host.game->world(mod, text, sizeof text, &needed) == TSUCHI_OK && !std::strcmp(text, "Area005_P") && saved_record(record_at) == kept_before);
-    CHECK(scene_count() == 6 && base_row(u"Area005_00") == "Area005_P/1"); // what the game was given stays where the game may hold on to it
+    CHECK(scene_count() == 7 && base_row(u"Area005_00") == "Area005_P/1"); // what the game was given stays where the game may hold on to it
 
     // Neither damaged record may hand another map the number of this map's progress.
     const uint32_t damaged=tsuchi::new_map_counts().record_damaged;
@@ -678,7 +801,8 @@ void mapping() {
     fake::put(meadow + t::world::level_name, fake::name(u"Area001_P")), fake::put(main + t::data::world, meadow);
     steps(1);
     const tsuchi::NewMapCounts rowed = tsuchi::new_map_counts();
-    CHECK(tsuchi::new_map_count() == 4 && rowed.ui_rows_made == bare.ui_rows_made + 4 * 5 && rowed.messages_set == bare.messages_set + 4 * 3 && rowed.ui_rows_failed == bare.ui_rows_failed);
+    CHECK(tsuchi::new_map_count() == 5 && rowed.ui_rows_made == bare.ui_rows_made + 5 * 5 + 3 && // and rows 11 to 13 of the table of areas, for the map given 13
+          rowed.messages_set == bare.messages_set + 5 * 3 && rowed.ui_rows_failed == bare.ui_rows_failed);
     CHECK(pictures_of("Area005") == "[0] <none>" && pictures_of("Area009") == "[0] <none>" && pictures_of("Area001") == "[1] /G/Pic.Pic" && pictures_of("Area006") == "<none> <none>");
     CHECK(types_of("Area005") == empty_types && types_of("Area007") == empty_types && types_of("Area001") == first_types_are);
     CHECK(note_of("Tsuchi_Area005_Day0") == "32" && note_of("Tsuchi_Area005_Day2") == "32" && note_of("Tsuchi_Area007_Day1") == "128" && note_of("Tsuchi_Area009_Day2") == "512" &&
@@ -692,10 +816,10 @@ void mapping() {
     for (const std::string& id : made) absent(id);
     disk.files.erase(record_at);
     restart_records(record_at);
-    declare("nm.shown", R"({"one": {"name": "Shown", "builds": [{"world": "/A/Area005_P", "scene": "/A/SD_Area005"}], "preview": "/A/T.T",
+    declare("nm.shown", R"({"one": {"name": "Shown", "world": "/A/Area005_P", "scene": "/A/SD_Area005", "preview": "/A/T.T",
              "radar": {"texture": "/A/R.R", "offset": [100, -200], "size": 8000, "angle": 45, "scale": 2.5, "limits": [-10, 20, 30, -40]},
              "pikmin": ["red", "ice"], "totals": {"treasures": 3, "flarlic": 1}}})");
-    declare("nm.radar", R"({"one": {"name": "Radar", "builds": [{"world": "/B/Area007_P", "scene": "/B/SD_Area007"}], "radar": {"texture": "/A/M.M"}, "pikmin": []}})");
+    declare("nm.radar", R"({"one": {"name": "Radar", "world": "/B/Area007_P", "scene": "/B/SD_Area007", "radar": {"texture": "/A/M.M"}, "pikmin": []}})");
     const unsigned changes_before = tsuchi::table_changes(), lengths_before = tsuchi::table_lengths();
     run();
     const tsuchi::NewMapCounts told = tsuchi::new_map_counts();
@@ -767,7 +891,7 @@ void mapping() {
     const uint64_t listing = menu_of();
     const SmallMap small = small_map_in(listing);
     game_opens(listing);
-    CHECK(log_is("rows:1,2,3,10,4,6,7,5 label6=Radar label7=Shown pivot:0.5,0 scale:0.75,0.75 ")); // in the order the maps were given their numbers
+    CHECK(log_is("rows:1,2,3,10,4,6,7,5 label6=Radar label7=Shown ")); // in the order the maps were given their numbers
     CHECK(cell(types, "Area007", "AreaType") == "6" && cell(types, "Area005", "AreaType") == "7" && cell(types, "Area001", "AreaType") == "0" &&
           tsuchi::new_map_counts().places_set == told.places_set + 2);
     // The player is on a row of the game's own: the small map and the counts are the game's.
@@ -826,9 +950,44 @@ void mapping() {
     // The menu ends while a radar is drawn: the game has its own back first.
     on_row(listing, 7);
     CHECK(log_is("picture shown" + std::to_string(hidden) + " count ") && drawn_in(small) == radar_picture && count_in(small.counts[0]) == "0/0");
+    // Eight rows in a panel laid out for six: it scrolls by whole rows, 50 units each, to keep the player's row shown.
+    on_row(listing, 0);
+    moves.clear();
+    on_row(listing, 7);
+    CHECK(moves == "0,-100 " && tsuchi::new_map_counts().panels_scrolled >= 1);
+    on_row(listing, 1);
+    CHECK(moves == "0,-100 0,-50 ");
+    on_row(listing, 0);
+    CHECK(moves == "0,-100 0,-50 0,-0 ");
     game_ends(listing);
-    CHECK(log_is("picture shown0 pivot:0.5,0 scale:1,1 end ") && drawn_in(small) == world_picture && shown_as(small.group) == 0);
+    CHECK(scroll_calls.empty()); // a panel that is not the game's scrolling list: it is moved, with no bar
+    // Moving there showed row 7's radar and put the game's map back on the way up.
+    CHECK(log_is("picture shown0 picture shown" + std::to_string(hidden) + " picture shown0 end ") && drawn_in(small) == world_picture &&
+          shown_as(small.group) == 0 && moves == "0,-100 0,-50 0,-0 ");
     CHECK(cell(types, "Area005", "AreaType") == "255" && cell(types, "Area007", "AreaType") == "255" && list_is_the_games());
+    // A panel that is the game's own scrolling list, its window made as tall as all the rows: the window is the game's
+    // own six rows again and the list has all eight, so the game draws its scroll bar. Its box of rows is what moves.
+    {
+        t::fn::ui_mod_list_set_count = game_scroll_count, t::fn::ui_mod_list_scrollbar = game_scroll_bar;
+        // The game's list is larger than menu_of's panel: its box of rows and its window are past that panel's end.
+        const uint64_t scrolling = menu_of(), list = fake::engine_object(u"Panel", panel_type, size_t(t::ui_mod_list_scroll::window) + 0x10);
+        fake::put(scrolling + t::explore_menu::panel, list);
+        const uint64_t box = fake::engine_object(u"Rows", panel_type);
+        fake::put(list + t::ui_mod_list_scroll::panel, box), fake::put<int32_t>(list + t::ui_mod_list_scroll::window, 8);
+        scroll_calls.clear(), moves.clear();
+        game_opens(scrolling);
+        if (scroll_calls != "window6 rows8 bar ") std::fprintf(stderr, "SCROLL open [%s] [%s]\n", scroll_calls.c_str(), moves.c_str());
+        CHECK(scroll_calls == "window6 rows8 bar ");
+        on_row(scrolling, 7);
+        if (moves != "0,-100 ") std::fprintf(stderr, "SCROLL row [%s] [%s]\n", scroll_calls.c_str(), moves.c_str());
+        CHECK(moves == "0,-100 " && scroll_calls == "window6 rows8 bar bar ");
+        game_ends(scrolling);
+        if (moves != "0,-100 0,0 ") std::fprintf(stderr, "SCROLL end [%s] [%s]\n", scroll_calls.c_str(), moves.c_str());
+        CHECK(scroll_calls == "window6 rows8 bar bar window8 rows8 bar " && moves == "0,-100 0,0 " &&
+              fake::get<int32_t>(list + t::ui_mod_list_scroll::window) == 8);
+        t::fn::ui_mod_list_set_count = nullptr, t::fn::ui_mod_list_scrollbar = nullptr;
+        atlas.log.clear();
+    }
     // A menu whose frame is inside the group that would be hidden, and one whose group is another: left alone.
     const uint64_t nested = menu_of(), renamed = menu_of();
     const SmallMap inside = small_map_in(nested), other_group = small_map_in(renamed);
@@ -864,7 +1023,7 @@ void mapping() {
     absent("nm.shown"), absent("nm.radar");
     disk.files.erase(record_at);
     restart_records(record_at);
-    const std::string five = R"("builds": [{"world": "/A/Area005_P", "scene": "/A/SD_Area005"}])";
+    const std::string five = R"("world": "/A/Area005_P", "scene": "/A/SD_Area005")";
 
     // Olimar's menu borrows the same list and prepares the campaign's own area record.
     const uint64_t hero_picture = fake::memory(so::size);
@@ -872,7 +1031,7 @@ void mapping() {
     for (const char16_t* row : {u"Hero_Area001", u"Hero_Area002", u"Hero_Area003", u"Hero_Area010"})
         list_in(row_in(slides, row), hero_picture, 1);
     declare("nm.hero", "{\"one\": {\"name\": \"Hero\", " + five + ", \"olimar\": true, \"preview\": \"/A/T.T\", \"totals\": {\"treasures\": 3}}}");
-    declare("nm.day", R"({"one": {"name": "Day Only", "builds": [{"world": "/B/Area007_P", "scene": "/B/SD_Area007"}], "olimar": false}})");
+    declare("nm.day", R"({"one": {"name": "Day Only", "world": "/B/Area007_P", "scene": "/B/SD_Area007", "olimar": false}})");
     run();
     CHECK(problem("nm.hero") == "<running>" && problem("nm.day") == "<running>");
     CHECK(pictures_of("Hero_Area005") == "[1] /A/T.T" && pictures_of("Hero_Area001") == "[1] /G/Hero.Hero" &&
@@ -894,7 +1053,8 @@ void mapping() {
     fake::put(running.instance + t::hero_explore::snapshot_in_instance, hero_snapshot);
     game_opens(hero_menu), game_ends(hero_menu);
     CHECK(atlas.log.find("add:Area005_P link:Area005_P (Olimar) ") != std::string::npos &&
-          atlas.log.find("rows:1,2,3,10,4,6,5 ") != std::string::npos && atlas.records.count({hero_story, story_area}) == 1 &&
+          atlas.log.find("rows:1,2,3,10,4,6 end ") != std::string::npos && atlas.records.count({hero_story, story_area}) == 1 &&
+          fake::get<uint8_t>(hero_bases + 5 * t::area_bases::size + t::area_bases::first_state) == 0 &&
           fake::get<uint8_t>(hero_bases + 5 * t::area_bases::size + t::hero_explore::camp_seen) == 0);
     atlas.log.clear();
 
@@ -905,6 +1065,7 @@ void mapping() {
     CHECK(log_is("rows:1,2,3,10,4,6 end ") && base_state(5) == day_base);
 
     const uint64_t seen = hero_bases + 5 * t::area_bases::size + t::hero_explore::camp_seen;
+    unlock_area(hero_bases, 5); // The Hero quest opens the base in Olimar's own story.
     atlas.watched_camp = seen;
     game_opens(hero_menu);
     atlas.watched_camp = 0;
@@ -921,7 +1082,7 @@ void mapping() {
     CHECK(log_is("") && count_in(hero_small_map.counts[1]) == "0/???" &&
           tsuchi::new_map_counts().counts_written == counts_before_hero);
     game_ends(hero_menu);
-    CHECK(log_is("pivot:0.5,0 scale:1,1 end ") && list_is_the_games() && cell(types, "Area005", "AreaType") == "255");
+    CHECK(log_is("end ") && list_is_the_games() && cell(types, "Area005", "AreaType") == "255");
     // The game plays his tale on a story it makes after his first menu: as the map's world begins, that story gets the record.
     const uint64_t played_story = fake::object(u"HeroPlayed", w.component_class, 0x80);
     list_in(played_story + t::story_save::area_bases, fake::memory(10 * t::area_bases::size), 10);
@@ -940,6 +1101,41 @@ void mapping() {
     tsuchi::forget_mods();
     CHECK(pictures_of("Hero_Area005") == "[0] <none>" && pictures_of("Hero_Area001") == "[1] /G/Hero.Hero");
     absent("nm.hero"), absent("nm.day");
+    disk.files.erase(record_at);
+    restart_records(record_at);
+
+    // A map that starts unlocked: the record Tsuchi makes has its first base open, so the list shows it with no quest.
+    // A record the story has already keeps its own state.
+    declare("nm.open", "{\"one\": {\"name\": \"Open\", " + five + ", \"unlocked\": true}}");
+    run();
+    CHECK(problem("nm.open") == "<running>");
+    const auto story_with_bases = [&](const char16_t* name) {
+        const uint64_t made = fake::object(name, w.component_class, 0x80);
+        list_in(made + t::story_save::area_bases, fake::memory(10 * t::area_bases::size), 10);
+        return made;
+    };
+    const auto first_base_state = [](uint64_t of, uint32_t area) {
+        return int(fake::get<uint8_t>(fake::get<uint64_t>(of + t::story_save::area_bases + t::array::data) + area * t::area_bases::size + t::area_bases::first_state));
+    };
+    const uint64_t fresh_story = story_with_bases(u"FreshStory"), kept_story = story_with_bases(u"KeptStory");
+    const auto opened_before = tsuchi::new_map_counts().bases_opened;
+    atlas.log.clear();
+    const uint64_t open_menu = menu_of();
+    fake::put(open_menu + t::explore_menu::story, fresh_story);
+    game_opens(open_menu);
+    CHECK(atlas.log.find("add:Area005_P link:Area005_P ") != std::string::npos && atlas.log.find("rows:1,2,3,10,4,6,5 ") != std::string::npos);
+    CHECK(first_base_state(fresh_story, 5) == int(t::constant::base_open) && tsuchi::new_map_counts().bases_opened == opened_before + 1);
+    game_ends(open_menu);
+    atlas.records[{kept_story, story_area}] = fake::memory(0x10); // a record the game made, its base still closed
+    atlas.log.clear();
+    const uint64_t kept_menu = menu_of();
+    fake::put(kept_menu + t::explore_menu::story, kept_story);
+    game_opens(kept_menu), game_ends(kept_menu);
+    CHECK(atlas.log.find("add:Area005_P") == std::string::npos && atlas.log.find("rows:1,2,3,10,4,6 end ") != std::string::npos);
+    CHECK(first_base_state(kept_story, 5) == 0 && tsuchi::new_map_counts().bases_opened == opened_before + 1);
+    atlas.log.clear();
+    tsuchi::forget_mods();
+    absent("nm.open");
     disk.files.erase(record_at);
     restart_records(record_at);
 
@@ -963,7 +1159,7 @@ void mapping() {
     // A game whose table of totals has no row for the area: one is not added, since the game reads the rows by their place.
     const uint64_t nine_totals = row_at(totals, u"Area009_P");
     sheets.rows.erase({totals, row_name(u"Area009_P")});
-    declare("nm.lost", R"({"one": {"name": "N", "builds": [{"world": "/A/Area009_P", "scene": "/A/SD_Area009"}], "totals": {}}})");
+    declare("nm.lost", R"({"one": {"name": "N", "world": "/A/Area009_P", "scene": "/A/SD_Area009", "totals": {}}})");
     run();
     CHECK(problem("nm.lost") == "mod.json: \"new_maps\": one: the game's table of areas has no row for area 9" && !row_at(totals, u"Area009_P"));
     sheets.rows[{totals, row_name(u"Area009_P")}] = nine_totals;
@@ -975,8 +1171,8 @@ void mapping() {
     absent("nm.lost");
     disk.files.erase(record_at);
     restart_records(record_at);
-    declare("nm.a", R"({"one":{"name":"First","builds":[{"world":"/A/Area005_P","scene":"/A/SD_Area005"}]},"two":{"name":"Bad","builds":[{"world":"/L/Area007_P","scene":"/L/SD_Area007"}]}})");
-    one_map("nm.b",'B',{5});
+    declare("nm.a", R"({"one":{"name":"First","world": "/A/Area005_P", "scene": "/A/SD_Area005"},"two":{"name":"Bad","world": "/L/Area007_P", "scene": "/L/SD_Area007"}})");
+    one_map("nm.b", 'B', 5);
     run();
     CHECK(problem("nm.a").find("could not be loaded")!=std::string::npos && problem("nm.b")=="<running>");
     CHECK(level_of("nm.b:one")=="Area005_P" && scene_count()==3 && scene_at(2)==fives['B']);
@@ -992,7 +1188,7 @@ void mapping() {
     absent("nm.a"),absent("nm.b");
     disk.files.erase(record_at);
     restart_records(record_at);
-    one_map("nm.a",'A',{5});
+    one_map("nm.a", 'A', 5);
     disk.refuse="write";
     run();
     CHECK(problem("nm.a").find("could not be kept")!=std::string::npos && level_of("nm.a:one")=="<not found>");
@@ -1003,7 +1199,7 @@ void mapping() {
     // and row allocations are left alone when the same world retries.
     tsuchi::forget_mods();
     absent("nm.a");
-    declare("nm.retry", R"({"one":{"name":"Retry","builds":[{"world":"/A/Area005_P","scene":"/A/SD_Area005"}],"preview":"/A/T.T"}})");
+    declare("nm.retry", R"({"one":{"name":"Retry","world": "/A/Area005_P", "scene": "/A/SD_Area005","preview":"/A/T.T"}})");
     const size_t rows_before_retry = sheets.rows.size();
     sheets.rows.erase({notes, row_name(u"Tsuchi_Area005_Day1")});
     atlas.find_before = t::fn::find_table_row, atlas.add_before = t::fn::add_table_row;
@@ -1029,7 +1225,7 @@ void mapping() {
     CHECK(note_of("Tsuchi_Area005_Day0")=="32" && note_of("Tsuchi_Area005_Day1")=="32" && note_of("Tsuchi_Area005_Day2")=="32");
     atlas.tracked_table = 0;
     // Refusing the second AreaType assignment rolls back the first and leaves the game's list unpublished.
-    one_map("nm.second", 'B', {7}, "Second");
+    one_map("nm.second", 'B', 7, "Second");
     run();
     // A saved map remains available when marking another map used cannot be written.
     CHECK(tale.travel(mod, "nm.retry:one", -1) == TSUCHI_OK);

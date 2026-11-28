@@ -207,7 +207,7 @@ def merged_raw(table_path, key):
 
 def proposals(program, raw):
     """[[address, bytes]] of whole runs of padding near what the patch has to reach."""
-    sites = [body['address'] for group in ('code_sites', 'native_routes', 'conditional_sites')
+    sites = [body['address'] for group in ('code_sites', 'native_routes', 'conditional_sites', 'word_patches')
              for body in (raw.get(group) or {}).values() if isinstance(body, dict) and not body.get('absent') and 'address' in body]
     total = len(program.text)
     wanted = {}
@@ -292,7 +292,7 @@ def find(table_path, key, program, write):
 
 def overlaps_site(place, raw):
     address, size = place
-    for group in ('code_sites', 'native_routes', 'conditional_sites'):
+    for group in ('code_sites', 'native_routes', 'conditional_sites', 'word_patches'):
         for body in (raw.get(group) or {}).values():
             if isinstance(body, dict) and not body.get('absent') and 'address' in body and address <= body['address'] < address + size + (8 if group == 'conditional_sites' else 0):
                 return True
@@ -309,7 +309,7 @@ def problems(program, table):
     tail_end = (program.text_size + 0xFFF) & ~0xFFF
     if constants.get('code_size') != tail_end:
         out.append(f'code_size is {constants.get("code_size")}, and the program\'s code takes {tail_end} bytes')
-    for group in ('code_sites', 'native_routes', 'conditional_sites'):
+    for group in ('code_sites', 'native_routes', 'conditional_sites', 'word_patches'):
         for name, site in (table.get(group) or {}).items():
             if site.get('absent'):
                 continue

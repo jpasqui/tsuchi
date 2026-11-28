@@ -52,6 +52,8 @@ def complete_build(raw):
                                   for name, body in (raw.get('conditional_sites') or {}).items()}
     build['native_routes'] = {name: {key: body[key] for key in ('address', 'instruction', 'exits', 'same_as') if key in body}
                               for name, body in raw['native_routes'].items()}
+    build['word_patches'] = {name: {key: body[key] for key in ('address', 'instruction', 'replacement')}
+                             for name, body in (raw.get('word_patches') or {}).items()}
     build['route_frames'] = copy.deepcopy(raw['route_frames'])
     build['names'] = {name: raw['names'][name] + 'Two' for name in raw['build_names']}
     return build

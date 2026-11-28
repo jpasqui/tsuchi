@@ -47,10 +47,58 @@ Give `preset` a cooked table with the `DT_PresetPikmin` row type. Include the te
 color keys in both starting Pikmin maps, with `NightStartCampId` set to `-1` and
 `MaxNightPoint` set to `0`.
 
+Title-screen stages join the end of the game's battle sequence. Finish the
+previous stage in the sequence to unlock the next stage. Set `"unlocked": true` to
+unlock the stage from the start.
+
 For a hub stage, give it a `ui` object with `table`, the cooked UI table's object path,
 and `row`, the row's name. Use the same row type as `DT_UICaveInfo` and give it a
-`FixedNum` distinct from the other stages in that menu. The game keeps hub stage
-results for the current game process.
+`FixedNum` distinct from the other stages in that menu.
 
-Open the intended menu, select your stage, and play through its result and return
+Tsuchi keeps a hub stage's record in the player's story under the Rescue Command Post,
+`Area500_P`. The list of areas has room for only as many caves in an area as the game's own
+areas have, so the record can't go in another area. You can leave `area` out, or set it to
+`"Area500_P"`.
+
+```json
+"new_stages": {
+  "quarry": {
+    "kind": "battle",
+    "name": "Quarry",
+    "scene": "/Game/Mods/quarry/SD_CaveVS_Quarry.SD_CaveVS_Quarry",
+    "floor": "/Game/Mods/quarry/SD_CaveVS_Quarry_F00.SD_CaveVS_Quarry_F00",
+    "world": "/Game/Mods/quarry/Quarry_P",
+    "preset": {"table": "/Game/Mods/quarry/DT_Quarry.DT_Quarry", "row": "StartingPikmin"},
+    "ui": {"table": "/Game/Mods/quarry/DT_QuarryInfo.DT_QuarryInfo", "row": "CaveVS_Quarry"}
+  }
+}
+```
+
+Corgwin and Jin list a stage after the player wins it once, as they do for the game's
+own stages. The game saves the win, the high score, and the medal in the stage's record.
+Until then, start the stage with `story.play_stage` while the player is at the base. The
+game saves and loads the stage the same way that pressing Start in the list does.
+
+```lua
+local ok, why = story.play_stage("example.quarry:quarry")
+```
+
+A Dandori Battle, on the title screen or from Corgwin, can set `description` to the text
+under its name in the list, up to 600 characters. Jin's list shows no description. Any
+stage can set `pictures` to one to three textures, by their object paths, that its panel
+shows. With fewer than three, the list repeats them. Without `pictures`, the panel shows
+the stock picture that `CaveImageId` and `TextureIndex` in your UI row pick.
+
+Set `"unlocked": true` to list the stage in Corgwin's or Jin's menu from the start. The
+stage's record then starts as won, with no score or medal.
+
+Installing your mod doesn't unlock a stage. `unlocked` sets only the starting state: a
+save that already has the stage's record keeps the progress saved in it, so changing
+`unlocked` in a later release doesn't lock or unlock the stage for players who have it
+already.
+
+After your mod stops, the record and its progress stay in the save. The lists leave the
+stage out until the mod runs again.
+
+Call `story.play_stage` at the base, then play through the stage's result and return
 journey. Open the menu again to check its name and any score or medal it shows.

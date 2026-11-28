@@ -209,17 +209,18 @@ uint64_t story_area(void* story, game::Name level) {
     return reinterpret_cast<uint64_t>(t::fn::story_find_area(story, &level));
 }
 
-bool stage_records(uint64_t area, uint32_t count, bool unlocked) {
+bool has_open_stage(uint64_t area, uint32_t count) {
     SparseMap stages;
     if (!area || !count || count > kNightPresetLimit ||
         !stages.read(area + t::night_area_info::stages, t::night_stage_pair::size)) return false;
+    bool unlocked = false;
     for (uint32_t index = 0; index < count; ++index) {
         Link found;
         if (!find_link(stages, index, index, t::night_stage_pair::next, t::night_stage_pair::bucket, found) ||
-            !found.pair || (unlocked && !game::read_or<uint8_t>(found.pair + t::night_stage_pair::unlocked)))
-            return false;
+            !found.pair) return false;
+        unlocked |= game::read_or<uint8_t>(found.pair + t::night_stage_pair::unlocked) != 0;
     }
-    return true;
+    return unlocked;
 }
 }
 
@@ -227,8 +228,7 @@ bool night_presets_supported() {
     return t::bound(t::fn::night_preset_find) && t::bound(t::fn::night_preset_alloc_slot) &&
            t::bound(t::fn::night_preset_free_slot) && t::bound(t::fn::night_preset_construct) &&
            t::bound(t::fn::night_preset_copy) && t::bound(t::fn::night_preset_destroy) &&
-           t::bound(t::fn::find_table_row) && t::bound(t::fn::story_find_area) &&
-           t::bound(t::fn::story_set_night_area_unlocked);
+           t::bound(t::fn::find_table_row) && t::bound(t::fn::story_find_area);
 }
 
 namespace {
@@ -329,18 +329,18 @@ bool night_area_ready(void* story, game::Name level, uint32_t stage_count) {
     if (!night_presets_supported()) return false;
     const uint64_t area = story_area(story, level);
     return area && game::read_or<uint8_t>(area + t::night_area_info::unlocked) &&
-           stage_records(area, stage_count, true);
+           has_open_stage(area, stage_count);
 }
 
-bool night_area_unlock(void* story, game::Name level, uint32_t stage_count) {
-    if (!night_presets_supported()) return false;
+bool night_area_open(void* story, game::Name level, uint32_t stage_count) {
+    if (night_area_ready(story, level, stage_count)) return true;
+    if (!night_presets_supported() || !t::bound(t::fn::story_set_night_area_unlocked)) return false;
     const uint64_t preset_manager = manager();
-    if (!preset_manager || !stage_records(story_area(story, level), stage_count, false)) return false;
+    if (!preset_manager || !story_area(story, level)) return false;
     for (uint32_t index = 0; index < kNightPresetLimit; ++index) {
         const bool present = t::fn::night_preset_find(reinterpret_cast<void*>(preset_manager), packed(level), int32_t(index)) != nullptr;
         if (present != (index < stage_count)) return false;
     }
-    if (night_area_ready(story, level, stage_count)) return true;
     t::fn::story_set_night_area_unlocked(story, &level, true, true);
     return night_area_ready(story, level, stage_count);
 }

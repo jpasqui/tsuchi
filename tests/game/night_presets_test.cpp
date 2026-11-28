@@ -18,7 +18,7 @@ alignas(16) uint8_t memory[16384]{};
 uint64_t base = reinterpret_cast<uint64_t>(memory);
 size_t used = 0x400;
 uint64_t asset_table = 0, type = 0, authored = 0, area = 0;
-int setter_calls = 0, destroyed = 0, freed = 0, failures = 0;
+int destroyed = 0, freed = 0, failures = 0;
 bool refuse_copy = false;
 bool show_title = false, transitioning = false;
 std::map<std::string, uint32_t> names;
@@ -143,16 +143,18 @@ bool copy_row(void*, void* dest, const void* source, int32_t count) {
     return true;
 }
 
+int unlocks = 0;
+void set_night_area_unlocked(void*, const void* key, bool, bool) {
+    ++unlocks;
+    if (pack(*static_cast<const Name*>(key)) != pack(intern("Area005_P"))) return;
+    put(area + t::night_area_info::unlocked, uint8_t(1));
+    put(slots(area + t::night_area_info::stages) + t::night_stage_pair::unlocked, uint8_t(1));
+}
+
 void* find_story_area(void*, void* key) {
     return pack(*static_cast<Name*>(key)) == pack(intern("Area005_P")) ? reinterpret_cast<void*>(area) : nullptr;
 }
 
-void unlock(void*, const void*, bool enabled, bool all_stages) {
-    EXPECT(enabled && all_stages);
-    put(area + t::night_area_info::unlocked, uint8_t(1));
-    put(slots(area + t::night_area_info::stages) + t::night_stage_pair::unlocked, uint8_t(1));
-    ++setter_calls;
-}
 }
 
 namespace tsuchi {
@@ -193,7 +195,6 @@ int main() {
     t::fn::night_preset_destroy = destroy;
     t::fn::find_table_row = find_authored;
     t::fn::story_find_area = find_story_area;
-    t::fn::story_set_night_area_unlocked = unlock;
     EXPECT(night_presets_supported());
 
     const uint64_t instance = make(0x100), manager = make(0x100), story = make(0x100);
@@ -234,7 +235,7 @@ int main() {
     put(stock_points, int32_t(INT32_MAX));
     EXPECT(publish_night_preset(&owner, level, 0, asset, "Donor", 0) == TSUCHI_CAPACITY);
     put(stock_points, int32_t(250));
-    EXPECT(!night_area_unlock(story_pointer, level, 1) && !setter_calls);
+    EXPECT(!night_area_ready(story_pointer, level, 1));
     refuse_copy = true;
     EXPECT(publish_night_preset(&owner, level, 0, asset, "Donor", 0) == TSUCHI_NOT_READY);
     EXPECT(destroyed == 1 && freed == 1 && get<int32_t>(bucket(cache)) == 0);
@@ -246,8 +247,20 @@ int main() {
     EXPECT(published && get<int32_t>(published + t::night_preset_row::points) == 250);
     EXPECT(slots(published + t::night_preset_row::first_player) != slots(authored + t::night_preset_row::first_player));
     EXPECT(slots(published + t::night_preset_row::second_player) != slots(authored + t::night_preset_row::second_player));
-    EXPECT(night_area_unlock(story_pointer, level, 1) && night_area_ready(story_pointer, level, 1));
-    EXPECT(night_area_unlock(story_pointer, level, 1) && setter_calls == 1);
+    EXPECT(!night_area_ready(story_pointer, level, 1));
+    // An area never visited by day is opened with the game's setter, once its presets are all there.
+    EXPECT(!night_area_open(story_pointer, level, 1) && unlocks == 0); // the setter is not known
+    t::fn::story_set_night_area_unlocked = set_night_area_unlocked;
+    EXPECT(!night_area_open(story_pointer, level, 2) && unlocks == 0); // a second preset is declared and not there
+    EXPECT(night_area_open(story_pointer, level, 1) && unlocks == 1 && night_area_ready(story_pointer, level, 1));
+    EXPECT(night_area_open(story_pointer, level, 1) && unlocks == 1); // open already: not set again
+    put(area + t::night_area_info::unlocked, uint8_t(0));
+    put(slots(area + t::night_area_info::stages) + t::night_stage_pair::unlocked, uint8_t(0));
+    t::fn::story_set_night_area_unlocked = nullptr;
+    put(area + t::night_area_info::unlocked, uint8_t(1));
+    EXPECT(!night_area_ready(story_pointer, level, 1));
+    put(slots(area + t::night_area_info::stages) + t::night_stage_pair::unlocked, uint8_t(1));
+    EXPECT(night_area_ready(story_pointer, level, 1));
     remove_night_presets(&owner);
     put(authored + t::night_preset_row::points, int32_t(500));
     EXPECT(publish_night_preset(&restarted, level, 0, asset, "Donor", 0) == TSUCHI_BUSY);

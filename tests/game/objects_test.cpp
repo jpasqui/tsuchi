@@ -18,6 +18,7 @@
 #include "actors.h"
 #include "ai_file.h"
 #include "added.h"
+#include "asset_service.h"
 #include "callable_thunks.h"
 #include "blueprint_motions.h"
 #include "clips.h"
@@ -42,6 +43,7 @@
 #include "modules.h"
 #include "nav_file.h"
 #include "new_maps.h"
+#include "package_names.h"
 #include "host.h"
 #include "ids.h"
 #include "motion.h"
@@ -53,6 +55,7 @@
 #include "people.h"
 #include "shared.h"
 #include "pikmin.h"
+#include "pikmin_native.h"
 #include "pikmin_service.h"
 #include "parts.h"
 #include "reflect.h"
@@ -260,6 +263,7 @@ void build() {
     tsuchi::anim_start();
     tsuchi::mods_start();
     tsuchi::dev_folders_start(); // restarts run after each step; the checks give the development folders a stand-in
+    tsuchi::new_maps_section();
     tsuchi::declared_start();
     tsuchi::maps_start();
     TSUCHI_Mod* framework_maps = tsuchi::mod_create("tsuchi.self.maps");
@@ -5244,6 +5248,29 @@ void tabling() {
     CHECK(sheet.override_text(mod, sheet_of, "KOCHAPPY", "Species", "MYCHAPPY") == TSUCHI_OK && text_of("KOCHAPPY", "Species") == "MYCHAPPY" &&
           sheet.override_text(mod, sheet_of, "KOCHAPPY", "Species", "OTHER") == TSUCHI_OK && sheet.restore(mod, sheet_of, "KOCHAPPY", "Species") == TSUCHI_OK &&
           text_of("KOCHAPPY", "Species") == "KOCHAPPY");
+    // An enum's field takes a member by name, with or without the enum's prefix, as a quest row's triggers do.
+    {
+        const uint64_t triggers = fake::object(u"EQuestTriggerType", w.root, 0x80); // read through the field, not found by its class
+        const uint64_t entries = fake::memory(2 * t::enum_entry::size);
+        fake::put(entries, fake::name(u"EQuestTriggerType::OnCreate")), fake::put<int64_t>(entries + t::enum_entry::value, 0);
+        fake::put(entries + t::enum_entry::size, fake::name(u"EQuestTriggerType::OnFirstGame"));
+        fake::put<int64_t>(entries + t::enum_entry::size + t::enum_entry::value, 1);
+        fake::put(triggers + t::enum_type::names + t::array::data, entries);
+        fake::put<int32_t>(triggers + t::enum_type::names + t::array::count, 2), fake::put<int32_t>(triggers + t::enum_type::names + t::array::max, 2);
+        const uint64_t quest_type = fake::engine_object(u"QuestRow", w.root), quests = fake::object(u"Quests", table_class, 0x60);
+        fake::field(quest_type, u"TriggerTypes", u"ByteProperty", 0x0, 1, triggers, 2);
+        fake::put(quests, functions), fake::put(quests + t::data_table::row_struct, quest_type);
+        const uint64_t quest = fake::memory(kRowBytes);
+        fake::put<uint8_t>(quest, 1), fake::put<uint8_t>(quest + 1, 1);
+        sheets.rows[{quests, row_name(u"UNLOCK")}] = quest;
+        const TSUCHI_Object quests_of = object(quests);
+        CHECK(sheet.override_text(mod, quests_of, "UNLOCK", "TriggerTypes[0]", "OnCreate") == TSUCHI_OK &&
+              sheet.override_text(mod, quests_of, "UNLOCK", "TriggerTypes[1]", "eQuestTriggerType::oncreate") == TSUCHI_OK &&
+              fake::get<uint8_t>(quest) == 0 && fake::get<uint8_t>(quest + 1) == 0);
+        CHECK(sheet.override_text(mod, quests_of, "UNLOCK", "TriggerTypes[0]", "OnTuesday") == TSUCHI_INVALID && fake::get<uint8_t>(quest) == 0);
+        CHECK(sheet.restore(mod, quests_of, "UNLOCK", "TriggerTypes[0]") == TSUCHI_OK && sheet.restore(mod, quests_of, "UNLOCK", "TriggerTypes[1]") == TSUCHI_OK &&
+              fake::get<uint8_t>(quest) == 1 && fake::get<uint8_t>(quest + 1) == 1);
+    }
     const TSUCHI_Value part = reference(fake::get<uint64_t>(w.rock + t::game_actor::root)), idol = reference(w.idol_asset);
     CHECK(sheet.override(mod, sheet_of, "KOCHAPPY", "Mesh", &idol) == TSUCHI_OK && text_of("KOCHAPPY", "Mesh") == "/G/Idol.Idol" &&
           sheet.override_text(mod, sheet_of, "KOCHAPPY", "Mesh", "/G/New.New") == TSUCHI_OK && text_of("KOCHAPPY", "Mesh") == "/G/New.New" &&
@@ -8790,7 +8817,7 @@ void installing() {
         CHECK(problem("data.good") == "<ready>" && problem("data.lost") == "<ready>" && problem("data.norow") == "<ready>" && problem("data.script") == "<ready>");
         CHECK(problem("data.list") == "mod.json: \"tables\" is an object: a table's path, then a row's name, then a field and its new value");
         CHECK(problem("data.path") == "mod.json: \"tables\": a table is named by its path, such as /Game/Folder/Table.Table, and holds its rows");
-        CHECK(problem("data.value") == "mod.json: \"tables\": a field is named by its path, and its new value is a number, true or false, text, or {\"length\": n} for an array");
+        CHECK(problem("data.value") == "mod.json: \"tables\": a field is named by its path, and its new value is a number, true or false, text, {\"length\": n} for an array, or {\"entries\": {...}} for a map");
         CHECK(problem("data.words") == "mod.json: \"text\": a key is named, and its new text is text");
         logged.lines.clear();
         tsuchi::start_mods();
@@ -8808,6 +8835,8 @@ void installing() {
     }
     // Rows a manifest adds, and lengths of lists in rows that it sets.
     #include "table_rows_checks.h"
+    // A map's entries that a manifest sets, and the quest rows it adds.
+    #include "table_map_checks.h"
     // What a manifest declares of the game's maps: levels of the mod's to load into one, and actors of the game's
     // sublevels to remove or to move. Every mod that names the loaded map takes part. The game's actors are touched
     // only when every level asked for is in the world; a removal wins over another mod's move; an entry that names

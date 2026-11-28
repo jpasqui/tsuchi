@@ -97,7 +97,7 @@ functions:
 
   - name: override_text
     only: native
-    doc: "Changes a name or string field in a row, or the path in an asset reference, the same way that `override` changes other fields."
+    doc: "Changes a name or string field in a row, or the path in an asset reference, the same way that `override` changes other fields. For an enum field, give one of the enum's members by name, like `OnCreate` or `EQuestTriggerType::OnCreate`, and the field gets that member's number."
     owns: true
     params:
       - {name: data_table, type: handle<object>, doc: The data table.}
@@ -118,13 +118,16 @@ functions:
       field or array uses the override or length from the other mod that loaded
       last. If no override or length remains, it gets its original value or elements
       back. Overrides on single elements stay until you restore them too.
+
+      It also undoes the entries that your mod's manifest gives a map. The map then
+      has the entries from the other mod that loaded last, or its own entries.
     owns: true
     params:
       - {name: data_table, type: handle<object>, doc: The data table.}
       - {name: row, type: text, doc: "The row's name."}
-      - {name: path, type: text, doc: "The path to the field or the array, exactly as you passed it when you overrode or resized it."}
+      - {name: path, type: text, doc: "The path to the field, the array, or the map, exactly as you passed it when you overrode or resized it, or as the manifest names the map."}
     fails:
-      not_found: "Your mod hasn't overridden this field or resized this array."
+      not_found: "Your mod hasn't overridden this field, resized this array, or set this map."
     users: [groink, treasure-demo]
 
   - name: add_row

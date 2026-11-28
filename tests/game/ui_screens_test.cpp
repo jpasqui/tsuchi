@@ -197,6 +197,46 @@ std::string json_text(const std::string& value) {
     for (char byte : value) { if (byte == '"' || byte == '\\') result += '\\'; result += byte; }
     return result + '"';
 }
+void heading_and_availability_tests() {
+    const auto& ui = ui::table;
+    TSUCHI_Mod* owner = mod_create("garden.sections"), *other = mod_create("garden.sections-reader");
+    assert(owner && other);
+    unsigned edits = 0;
+    TSUCHI_Subscription subscription{};
+    assert(ui.on_changed(owner, [](void* p, const TSUCHI_UiChanged*) { ++*static_cast<unsigned*>(p); }, &edits, &subscription) == TSUCHI_OK);
+    TSUCHI_Screen screen{};
+    file = R"({"title":"Garden","controls":[
+        {"id":"rules","kind":"heading","label":"Garden rules"},
+        {"id":"count","kind":"integer","label":"Pikmin count","minimum":0,"maximum":100,"step":5,"initial":20,"enabled":false},
+        {"id":"actions","kind":"heading","label":"Actions"},
+        {"id":"done","kind":"button","label":"Done"}
+    ]})";
+    assert(ui.load(owner, "screen.json", &screen) == TSUCHI_OK);
+    assert(ui.add_heading(owner, screen, "done", "Duplicate ID") == TSUCHI_INVALID);
+    assert(ui.set_enabled(other, screen, "count", true) == TSUCHI_DENIED);
+    assert(ui.set_enabled(owner, screen, "missing", true) == TSUCHI_NOT_FOUND);
+    assert(ui.set_enabled(owner, screen, "rules", true) == TSUCHI_INVALID);
+    assert(ui.hold_open(owner, screen) == TSUCHI_OK);
+    assert(ui.add_heading(owner, screen, "extra", "Extra") == TSUCHI_BUSY);
+    const UiScreen* model = ui_active_screen();
+    assert(model->controls[0].kind == UiKind::heading && model->controls[1].disabled && model->selected == 3);
+    assert(ui_action(0) && model->selected == 3);
+    assert(ui.set_integer(owner, screen, "count", 30) == TSUCHI_OK);
+    assert(ui.set_enabled(owner, screen, "done", false) == TSUCHI_OK && model->selected == kUiNoSelection);
+    assert(ui_action(4) && ui_action(3));
+    frame();
+    int64_t value = 0;
+    assert(ui.integer(owner, screen, "count", &value) == TSUCHI_OK && value == 30 && !edits);
+    assert(ui.set_enabled(owner, screen, "count", true) == TSUCHI_OK && model->selected == 1);
+    assert(ui_action(3)); frame();
+    assert(ui.integer(owner, screen, "count", &value) == TSUCHI_OK && value == 35 && edits == 1);
+    assert(ui.destroy(owner, screen) == TSUCHI_OK);
+    file = R"({"title":"Garden","controls":[{"id":"done","kind":"button","label":"Done","enabled":0}]})";
+    assert(ui.load(owner, "screen.json", &screen) == TSUCHI_INVALID);
+    file = R"({"title":"Garden","controls":[{"id":"rules","kind":"heading","label":"Garden rules","enabled":true}]})";
+    assert(ui.load(owner, "screen.json", &screen) == TSUCHI_INVALID);
+    mod_stop(other); mod_stop(owner);
+}
 void glyph_and_footer_tests() {
     const auto& ui = ui::table;
     TSUCHI_Mod* owner = mod_create("garden.glyphs"), *other = mod_create("garden.glyph-watcher"); assert(owner && other);
@@ -785,6 +825,6 @@ int main() {
     assert(ui.release_open(routing_owner, routing_screen) == TSUCHI_OK);
     mod_stop(routing_owner);
     ui_set_renderer(&renderer);
-    frame(); glyph_and_footer_tests();
+    frame(); glyph_and_footer_tests(); heading_and_availability_tests();
     scheduling_tests();
 }

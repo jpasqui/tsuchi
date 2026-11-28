@@ -93,6 +93,7 @@ data:
   story_play_table: 0x3668
   leave_request_table: 0x3670
   portal_request_table: 0x3678
+  stage_menu_message_table: 0x3690
   text_manager: 0x350
   text_manager_ready: 0x358
   pause_manager_table: 0x3600
@@ -290,6 +291,8 @@ constants:
   loader_registration_bytes: 0x30
   loader_list_wide: 0
   request_from_menu: 9
+  travel_mode_challenge: 15
+  travel_mode_battle: 16
   leave_request_id: 21
   portal_request_id: 13
   travel_request_id: 15
@@ -488,12 +491,14 @@ names:
   stage_extra_play: ExtraCaveGame
   cave_prefix: Cave
   area_level_shape: Area000_P
+  hub_world: Area500_P
   actor_class: GActor               # every actor of the game's own
   primitive_class: PrimitiveComponent   # a part that can collide
   avatar_class: AvatarComponent     # the part of a captain that decides for it
   life_class: LifeComponent         # the part that keeps life
   creature_ai_class: TekiAIComponent
   data_table_class: DataTable
+  quest_row_struct: QuestDataTable
   navmesh_class: RecastNavMesh
   nav_modifier_class: NavModifierComponent    # a part that marks the navmesh under it
   rigid_body: PxRigidBody           # what the physics engine calls a body that carries shapes
@@ -548,11 +553,14 @@ assets:
   area_totals_table: /G/Totals.Totals
   radar_table: /G/Radar.Radar
   area_message_table: /G/Notes.Notes
+  area_night_message_table: /G/NightNotes.NightNotes
+  stage_pictures_table: /G/StagePictures.StagePictures
 
   treasure_series_table: /Game/Carrot4/Core/UI/DT_OtakaraSeriesParameter.DT_OtakaraSeriesParameter
 rows:
   pikmin_properties: [Red, Blue, Yellow, Rock, Wing, Purple, White, Ice]
   area_messages: [Note_More, Note_Base, Note_Done]
+  area_night_messages: [Night_Note_More, Night_Note_Done]
 
 structs:
   container_io: {fields: {implementation: 8, backend: 88, lock: 424, lock_bytes: 32, readers: 456, readers_count: 464, container_id: 240, toc: 8, toc_bytes: 80, package_lock: 112, package_map: 144}}
@@ -695,6 +703,7 @@ structs:
       choice: 1356
       wrap: 1352
       enabled: 1368
+      visual: {at: 0x5A8, args: [pointer, bool]}
       redraw:
         at: 1464
         args:
@@ -716,6 +725,7 @@ structs:
     fields:
       panel: 1296
       heights: 1320
+      window: 1336
       spacing: 1352
       extent_count: 1368
       total: 1376
@@ -780,6 +790,18 @@ structs:
     fields: {key: 0x78, value: 0x80, value_offset: 0x88, stride: 0x94}
   native_map:
     size: 0x50
+    fields: {first_free: 0x38, hash_far: 0x40}
+  async_loader:
+    fields: {interface: 0x8, event_specs: 0x40}
+  async_package:
+    fields: {id: 0x18, name_map: 0x20, custom_name: 0x28}
+  quest_manager:
+    fields: {rows: 0x10}
+  quest_row_entry:
+    size: 0x18
+    fields: {name: 0x0, row: 0x8}
+  quest_row:
+    fields: {enabled: 0x8}
   native_enum:
     fields: {names: 0x40, cpp_form: 0x50, flags: 0x54}
   enum_name:
@@ -825,7 +847,11 @@ structs:
     fields: {self: 0x8, id: 0x14, source: 0x18}
   travel_request:
     size: 0x40
-    fields: {captain: 0x20, area: 0x28, base: 0x30}
+    fields: {captain: 0x20, area: 0x28, base: 0x30, mode: 0x39}
+  stage_menu_message:
+    fields: {mode: 0x48}
+  stage_menu_message_table:
+    fields: {destroy: {at: 0x10, args: [pointer]}}
   leave_request:
     size: 0x20
   portal_request:
@@ -994,7 +1020,7 @@ structs:
     fields: {unlocked: 0x8, next: 0x1C, bucket: 0x20}
   game_instance:
     fields: {scene_manager: 0x18, pause_manager: 0x20, config_save: 0x28, story_save: 0x30, controllers: 0x38, fade: 0x40, saves: 0x28,
-             academy_save: absent, title_extra: 0x40}
+             academy_save: absent, title_extra: 0x40, quest_manager: 0x40}
   config_save:
     fields: {play_mode: 0x4, slot: 0x8, difficulty: 0x10, difficulty_count: 0x18, difficulty_set: 0x20, difficulty_set_count: 0x28}
   story_save:
@@ -1719,6 +1745,8 @@ functions:
     args:
     - pointer
     - pointer
+  ui_mod_list_selector_arrows: {address: 0x02275150, args: [pointer, bool]}
+  ui_mod_list_selector_style: {address: 0x02275400, args: [pointer, bool]}
   ui_mod_list_play_animation:
     address: 22560
     returns: pointer
@@ -1862,6 +1890,10 @@ functions:
   story_find_area: {address: 0x3960, returns: pointer, args: [pointer, pointer]}
   story_add_area: {address: 0x3980, returns: void, args: [pointer, pointer, i32]}
   story_link_area: {address: 0x39A0, returns: bool, args: [pointer, pointer, u64]}
+  stage_menu_answer: {address: 0x3A50, returns: void, args: [pointer, u64, i32]}
+  quest_rows_put: {address: 0x3A70, returns: void, args: [pointer, pointer]}
+  package_summary_step: {address: 0x3AB0, returns: i32, args: [pointer, pointer, i32]}
+  quest_rows_remove: {address: 0x3A90, returns: void, args: [pointer, i32]}
   night_preset_find: {address: 0x1080, returns: pointer, args: [pointer, u64, i32]}
   night_preset_alloc_slot: {address: 0x10A0, returns: i32, args: [pointer]}
   night_preset_free_slot: {address: 0x10C0, returns: void, args: [pointer, i32]}
@@ -1871,6 +1903,7 @@ functions:
   story_set_night_area_unlocked: {address: 0x1140, returns: void, args: [pointer, const_pointer, bool, bool]}
   explore_row: {address: 0x39C0, returns: pointer, args: [pointer, i32]}
   explore_row_label: {address: 0x39E0, returns: void, args: [pointer, pointer]}
+  ui_mod_list_set_count: {address: 0x3B10, returns: void, args: [pointer, i32]}
   generator_destroy: {address: 0x3FE0, returns: void, args: [pointer]}
   generator_copy: {address: 0x3F40, returns: void, args: [pointer, pointer]}
   generator_array_grow: {address: 0x3F80, returns: void, args: [pointer]}
@@ -2112,6 +2145,7 @@ tables:
   actor_tables: [0x3100, 0x3200, 0x3300]
   story_rules: [3, 6]
   free_areas: [5, 7, 8, 9]
+  patched_areas: [13]
   collision_record_flags: [0x4, 0x5, 0x9]
   ai_part_tables: [0x1B00, 0x1B40, 0x1B80]
   # The character service's sites: offsets, the words there, and the registers that name the character.
@@ -2161,6 +2195,8 @@ slots:
   save_exists_result: {table: 0x3700, offset: 0x30, stock: 0x37C0, returns: i32, args: [pointer, text16, i32]}
   save_read: {table: 0x3700, offset: 0x18, stock: 0x37E0, returns: bool, args: [pointer, bool, text16, i32, pointer]}
   engine_tick: {table: 0x3940, offset: 0x10, stock: 0x1300}
+  package_exists: {table: 0x4708, offset: 0x0, stock: 0x3AB8, returns: bool, args: [pointer, u64]}
+  package_load: {table: 0x4700, offset: 0x0, stock: 0x3AA0, returns: i32, args: [pointer, pointer, pointer, pointer, pointer, u32, i32, i32]}
   explore_setup: {table: 0x3680, offset: 0x10, stock: 0x36C0}
   explore_destruct: {table: 0x3680, offset: 0x18, stock: 0x36D0}
   local_battle_stage_fill: {table: 0x3680, offset: 0x20, stock: 0x36A0, args: [pointer]}

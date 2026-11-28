@@ -373,6 +373,13 @@ struct Holder {
     char folder[384]{};
 };
 List<Holder> holders; // every mod whose container is mounted, for as long as the game runs
+// The packages of each mod's container, by the holder's place in `holders`, for as long as the game runs: a map's
+// files are renamed as they load by whose container holds them.
+struct HeldPackage {
+    uint64_t package;
+    uint32_t holder;
+};
+List<HeldPackage> held_packages;
 List<Holder> asset_holders;
 
 struct PackageVersion { uint64_t id, original = 0, entry = 0; char16_t* path = nullptr; bool captured = false; };
@@ -1144,7 +1151,8 @@ bool mount_one(ModRecord& record, const char* pak, uint32_t order) {
     Holder holder{};
     memcpy(holder.id, record.id, strlen(record.id) + 1);
     memcpy(holder.folder,record.folder,sizeof holder.folder);
-    holders.add(holder); // with no memory for it, only the line of a mod blocked as it starts is lost
+    if (holders.add(holder) && held_packages.reserve(held_packages.count + entry.toc.packages.count)) // with no memory for it, only the line of a mod blocked as it starts is lost
+        for (uint32_t i = 0; i < entry.toc.packages.count; ++i) held_packages.add(HeldPackage{entry.toc.packages[i], holders.count - 1});
     if (!mounted.add(entry)) drop(); // mounted all the same: only what it has in common with others goes untold
     Texts line;
     if (line.add("Mounted container ", pak, " from this mod folder.")) mod_note(record.id, line.data);
@@ -1542,6 +1550,12 @@ TSUCHI_Result mount_asset_container(const char* id, const char* engine_pak_path,
 }
 
 uint32_t containers_mounted() { return holders.count + asset_mounts; }
+
+bool container_holds(const char* id, uint64_t package) {
+    for (uint32_t i = 0; i < held_packages.count; ++i)
+        if (held_packages[i].package == package && !strcmp(holders[held_packages[i].holder].id, id)) return true;
+    return false;
+}
 
 bool container_mounted_for(const char* id) {
     for (uint32_t i = 0; i < holders.count; ++i)

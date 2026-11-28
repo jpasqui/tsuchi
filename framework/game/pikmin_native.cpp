@@ -5,35 +5,30 @@
 #include <string.h>
 namespace tsuchi {
 namespace t = game::table;
-TSUCHI_Result native_map_put(uint64_t object, const char* path, const void* key, uint32_t key_bytes,
-                            const void* value, uint32_t value_bytes) {
-    game::Place at;
-    if (!object || !key || !value || !t::bound(t::fn::add_map_pair)) return TSUCHI_NOT_READY;
-    TSUCHI_Result result = game::find_place(game::type_of(object), object, path, at);
-    if (result != TSUCHI_OK) return result;
+namespace {
+// The map's key and value fields, checked to be the sizes given. False for anything else.
+bool map_cells(const game::Place& at, uint32_t key_bytes, uint32_t value_bytes) {
     const uint64_t kind = game::read_or<uint64_t>(at.property + t::property::kind);
-    if (!game::name_is(game::read_or<game::Name>(kind), "MapProperty")) return TSUCHI_INVALID;
+    if (!game::name_is(game::read_or<game::Name>(kind), "MapProperty")) return false;
     const uint64_t kp = game::read_or<uint64_t>(at.property + t::map_property::key);
     const uint64_t vp = game::read_or<uint64_t>(at.property + t::map_property::value);
-    if (game::read_or<int32_t>(kp + t::property::element_bytes) != int32_t(key_bytes) ||
-        game::read_or<int32_t>(vp + t::property::element_bytes) != int32_t(value_bytes) ||
-        !game::writable(at.address, t::native_map::size)) return TSUCHI_INVALID;
+    return game::read_or<int32_t>(kp + t::property::element_bytes) == int32_t(key_bytes) &&
+           game::read_or<int32_t>(vp + t::property::element_bytes) == int32_t(value_bytes);
+}
+}
+TSUCHI_Result native_map_put_at(const game::Place& at, const void* key, uint32_t key_bytes,
+                               const void* value, uint32_t value_bytes) {
+    if (!key || !value || !t::bound(t::fn::add_map_pair)) return TSUCHI_NOT_READY;
+    if (!map_cells(at, key_bytes, value_bytes) || !game::writable(at.address, t::native_map::size)) return TSUCHI_INVALID;
     // The engine initializes, hashes and copies both cells using this MapProperty.
     // Its allocator owns every sparse slot and bucket it may grow.
     t::fn::add_map_pair(reinterpret_cast<void*>(at.address), reinterpret_cast<void*>(at.property), key, value);
     return TSUCHI_OK;
 }
-TSUCHI_Result native_map_get(uint64_t object, const char* path, const void* key, uint32_t key_bytes,
-                            void* value, uint32_t value_bytes) {
-    game::Place at;
-    TSUCHI_Result result = game::find_place(game::type_of(object), object, path, at);
-    if (result != TSUCHI_OK) return result;
-    const uint64_t kind = game::read_or<uint64_t>(at.property + t::property::kind);
-    if (!key || !value || !game::name_is(game::read_or<game::Name>(kind), "MapProperty")) return TSUCHI_INVALID;
-    const uint64_t kp = game::read_or<uint64_t>(at.property + t::map_property::key);
-    const uint64_t vp = game::read_or<uint64_t>(at.property + t::map_property::value);
-    if (game::read_or<int32_t>(kp + t::property::element_bytes) != int32_t(key_bytes) ||
-        game::read_or<int32_t>(vp + t::property::element_bytes) != int32_t(value_bytes)) return TSUCHI_INVALID;
+TSUCHI_Result native_map_value(const game::Place& at, const void* key, uint32_t key_bytes, uint32_t value_bytes,
+                              uint64_t& value) {
+    value = 0;
+    if (!key || !map_cells(at, key_bytes, value_bytes)) return TSUCHI_INVALID;
     const uint32_t stride = game::read_or<uint32_t>(at.property + t::map_property::stride);
     const uint32_t vo = game::read_or<uint32_t>(at.property + t::map_property::value_offset);
     const uint64_t data = game::read_or<uint64_t>(at.address + t::row_list::slots);
@@ -50,11 +45,29 @@ TSUCHI_Result native_map_get(uint64_t object, const char* path, const void* key,
         const uint64_t cell = data + uint64_t(i) * stride;
         if (!game::readable(cell, stride)) return TSUCHI_NOT_READY;
         if (!memcmp(reinterpret_cast<void*>(cell), key, key_bytes)) {
-            memcpy(value, reinterpret_cast<void*>(cell + vo), value_bytes);
+            value = cell + vo;
             return TSUCHI_OK;
         }
     }
     return TSUCHI_NOT_FOUND;
+}
+TSUCHI_Result native_map_put(uint64_t object, const char* path, const void* key, uint32_t key_bytes,
+                            const void* value, uint32_t value_bytes) {
+    game::Place at;
+    if (!object || !key || !value || !t::bound(t::fn::add_map_pair)) return TSUCHI_NOT_READY;
+    const TSUCHI_Result result = game::find_place(game::type_of(object), object, path, at);
+    return result == TSUCHI_OK ? native_map_put_at(at, key, key_bytes, value, value_bytes) : result;
+}
+TSUCHI_Result native_map_get(uint64_t object, const char* path, const void* key, uint32_t key_bytes,
+                            void* value, uint32_t value_bytes) {
+    game::Place at;
+    TSUCHI_Result result = game::find_place(game::type_of(object), object, path, at);
+    if (result != TSUCHI_OK) return result;
+    if (!value) return TSUCHI_INVALID;
+    uint64_t cell = 0;
+    result = native_map_value(at, key, key_bytes, value_bytes, cell);
+    if (result == TSUCHI_OK) memcpy(value, reinterpret_cast<void*>(cell), value_bytes);
+    return result;
 }
 TSUCHI_Result native_pikmin_enum(uint64_t object) {
     if (!object || !t::bound(t::fn::set_enum_names)) return TSUCHI_NOT_READY;
