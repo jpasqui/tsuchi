@@ -1,5 +1,8 @@
-"""Package one production module with the matching emulator and console patches of each build.
+"""Package the production modules with the matching emulator and console patches of each build.
 
+Two builds of the same source go in. The one with code access goes to the emulators and to a Switch 1 running
+Atmosphere, each with Tsuchi's generated main.npdm. The one without it (build_module.py --stock) goes to a Switch 2
+running kaiHEN, where the system checks main.npdm's signature and the game's own is always used.
 The archive contains only framework binaries, install instructions, third-party notices, and hashes.
 It is a candidate until the repository's release qualification is complete.
 """
@@ -19,6 +22,11 @@ import schema_identity
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 DOCS_BASE = 'https://tsuchi.jpasqui.dev'
+ATMOSPHERE, KAIHEN = 'console/atmosphere/', 'console/kaihen/'
+# The Switch 2's module slot. Every build of the game ships subsdk0 and no other subsdk. On a Switch 2 the mod
+# loader loaded subsdk0, subsdk1 and so on and stopped at the first that was missing, so a subsdk9 never loaded
+# and a subsdk1 did (2026-11-17).
+STOCK_FILE = 'exefs/subsdk1'
 
 
 def digest(data):
@@ -153,7 +161,44 @@ def install_guide(source, module):
     return guide.encode('utf-8')
 
 
-def validate_module(folder, report):
+def places(builds, module_file):
+    """Each file of a release by its path: (what it holds, the build it is for).
+
+    What it holds is 'module', 'stock' (the module without code access), 'npdm', 'pchtxt' or 'ips'. Builds that
+    share a program ID share its folders, and their files there are the same bytes.
+    """
+    import build_patch
+    import process_metadata
+    module_file = module_path(module_file)
+    out = {}
+    for each in builds:
+        program, title = each['constants']['program_id'], title_of(each)
+        text_name, binary_name = build_patch.patch_names(each)
+        ips = 'exefs_patches/Tsuchi/' + binary_name.removeprefix('ips/')
+        emulator = process_metadata.profile(program)[0] + '/Tsuchi/'
+        out[emulator + module_file] = ('module', each)
+        out[emulator + 'exefs/main.npdm'] = ('npdm', each)
+        out[emulator + text_name] = ('pchtxt', each)
+        # Atmosphere loads a replacement main.npdm, so a Switch 1 gets code access as an emulator does.
+        if process_metadata.switch1(program):
+            out[ATMOSPHERE + 'contents/' + title + '/' + module_file] = ('module', each)
+            out[ATMOSPHERE + 'contents/' + title + '/exefs/main.npdm'] = ('npdm', each)
+            out[ATMOSPHERE + ips] = ('ips', each)
+        # kaiHEN runs a Switch 1 build under its own program ID and the Switch 2 Edition under its 04 ID, both with
+        # the game's main.npdm, which doesn't grant the code-access system calls.
+        out[KAIHEN + 'contents/' + title + '/' + STOCK_FILE] = ('stock', each)
+        out[KAIHEN + ips] = ('ips', each)
+    return out
+
+
+def stock_folder(folder):
+    """Where build_module.py --stock puts the build that goes with the one in `folder`: build/module-stock."""
+    folder = Path(folder)
+    return folder.with_name(folder.name + '-stock')
+
+
+def validate_module(folder, report, code_access=None):
+    """The module and its ELF's hash. `code_access=False` requires a build without the code-write backend."""
     import build_module
     module = (folder / module_path(report.get('file'))).read_bytes()
     if len(module) != report.get('bytes') or digest(module) != report.get('sha256') or module[:4] != b'NSO0':
@@ -166,6 +211,8 @@ def validate_module(folder, report):
         loads, sections, symbols = build_module.read_elf(elf)
         if any('selfcheck_start' in name or 'selfcheck_frame' in name for name in symbols):
             raise ValueError('A module with native selfchecks cannot be released')
+        if code_access is False and 'tsuchi_native_code_access' in symbols:
+            raise ValueError("The module for a console with the game's own main.npdm has code access")
         memory = build_module.check(elf, loads, sections, symbols)
         reproduced = build_module.module_file(elf, loads, sections)
     except (SystemExit, KeyError, IndexError, UnicodeError, ValueError, struct.error) as error:
@@ -183,19 +230,26 @@ def reject_private_paths(out):
             raise ValueError('Release member contains a private path: ' + name)
 
 
-def members(folder):
+def production_report(folder):
+    folder = Path(folder)
+    report = json.loads((folder / 'report.json').read_text(encoding='utf-8'))
+    if not isinstance(report, dict) or report.get('selfcheck') is not False:
+        raise ValueError('A production build report with selfcheck=false is required')
+    if report.get('native_code_access') or any(folder.rglob('*.npdm')):
+        raise ValueError('Local process metadata cannot be released')
+    return report
+
+
+def members(folder, stock=None):
     from gen import game_table, stubs
     import build_patch
     import process_metadata
     folder = Path(folder)
-    report = json.loads((folder / 'report.json').read_text(encoding='utf-8'))
+    stock = stock_folder(folder) if stock is None else Path(stock)
+    report = production_report(folder)
     table_bytes = (ROOT / 'game/table.yaml').read_bytes()
     builds = game_table.load_builds(ROOT / 'game/table.yaml')
     table = builds[0]
-    if report.get('selfcheck') is not False:
-        raise ValueError('A production build report with selfcheck=false is required')
-    if report.get('native_code_access') or any(folder.rglob('*.npdm')):
-        raise ValueError('Local process metadata cannot be released')
     import build_module
     if report.get('game_table_sha256') != digest(table_bytes) or report.get('game_builds_sha256') != build_module.builds_digest(ROOT):
         raise ValueError('The production build uses another game table')
@@ -211,9 +265,22 @@ def members(folder):
             patch.get('files') != patch_files or patch.get('hash') != patch_hash:
         raise ValueError('Production module and patch identity disagree')
     module, elf_hash = validate_module(folder, report)
+    # The module without code access: the same source, table, schema, patch and slot, without the code-write backend.
+    if not (stock / 'report.json').is_file():
+        raise ValueError('The release needs the build without code access (build_module.py --stock) in ' + str(stock))
+    stock_report = production_report(stock)
+    if any(stock_report.get(key) != report.get(key) for key in
+           ('game_table_sha256', 'game_builds_sha256', 'patch', *identity)):
+        raise ValueError('The build without code access differs from the production build in its source')
+    if stock_report.get('file') != STOCK_FILE:
+        raise ValueError('The build without code access must be ' + STOCK_FILE + ' (build_module.py --stock)')
+    if stock_report.get('code_access') is not False:
+        raise ValueError("The module for a console with the game's own main.npdm must be built without code access")
+    stock_module, stock_elf_hash = validate_module(stock, stock_report, code_access=False)
+    layout = places(builds, module_file)
     out = {}
     listed = []
-    # Regenerate from the table, without writing into the supplied build folder.
+    # Regenerate from the table, without writing into the supplied build folders.
     with tempfile.TemporaryDirectory(prefix='tsuchi-package-patch-') as work:
         for each in builds:
             text_name, binary_name = build_patch.patch_names(each)
@@ -223,19 +290,16 @@ def members(folder):
             changed = build_patch.records(each, own)
             if pchtxt != build_patch.pchtxt(each, changed).encode('ascii') or ips != build_patch.ips(changed):
                 raise ValueError('Patch bytes differ from the production game table')
-            # One module serves every build, and each program ID the builds have is a folder of its own on the console.
             program = each['constants']['program_id']
-            emulator_root = process_metadata.profile(program)[0] + '/Tsuchi/'
-            metadata = process_metadata.generate(program)
-            out[emulator_root + module_file] = module
-            out[emulator_root + 'exefs/main.npdm'] = metadata
-            out[emulator_root + text_name] = pchtxt
-            out['console/atmosphere/contents/' + title_of(each) + '/' + module_file] = module
-            out['console/atmosphere/contents/' + title_of(each) + '/exefs/main.npdm'] = metadata
-            out['console/atmosphere/exefs_patches/Tsuchi/' + binary_name.removeprefix('ips/')] = ips
+            data = dict(module=module, stock=stock_module, npdm=process_metadata.generate(program), pchtxt=pchtxt, ips=ips)
+            for name, (kind, build) in layout.items():
+                if build is each:
+                    out[name] = data[kind]
             listed.append(dict(key=each['key'], version=each['version'], build_id=each['build_id'].upper(),
                                program_id=title_of(each), patch_hash=f'{stubs.patch_hash(each):016x}',
-                               emulator_folder=emulator_root.rstrip('/'), metadata_sha256=digest(metadata)))
+                               emulator_folder=process_metadata.profile(program)[0] + '/Tsuchi',
+                               metadata_sha256=digest(data['npdm']),
+                               consoles=['atmosphere', 'kaihen'] if process_metadata.switch1(program) else ['kaihen']))
     docs = ROOT / 'site/src/content/docs/players'
     out['INSTALL-CONSOLE.md'] = install_guide((docs / 'install-console.md').read_text(encoding='utf-8'), module_file)
     out['INSTALL-EMULATOR.md'] = install_guide((docs / 'install-tsuchi.mdx').read_text(encoding='utf-8'), module_file)
@@ -244,6 +308,7 @@ def members(folder):
     named = {} if release is None else dict(release_version=release)
     out['release.json'] = (json.dumps(dict(format=1, **named, game_version=version,
         game_build_id=build_id, builds=listed, module_file=module_file, module_sha256=digest(module), elf_sha256=elf_hash,
+        stock_module_file=STOCK_FILE, stock_module_sha256=digest(stock_module), stock_elf_sha256=stock_elf_hash,
         game_table_sha256=digest(table_bytes), patch_hash=patch_hash, selfcheck=False,
         **identity,
         files={name: dict(bytes=len(data), sha256=digest(data)) for name, data in sorted(out.items())}), indent=2) + '\n').encode('utf-8')
@@ -252,9 +317,9 @@ def members(folder):
     return out
 
 
-def package(folder, archive, prerelease=False):
+def package(folder, archive, prerelease=False, stock=None):
     archive = schema_identity.archive_path(ROOT, archive, prerelease)
-    wanted = members(folder)
+    wanted = members(folder, stock)
     archive.parent.mkdir(parents=True, exist_ok=True)
     # A unique sibling keeps concurrent writers' temporary files separate, and
     # replacement happens only after the completed archive has been verified.
@@ -283,12 +348,14 @@ def package(folder, archive, prerelease=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--built', type=Path, default=ROOT / 'build/module')
+    parser.add_argument('--stock', type=Path,
+                        help='the build without code access (build_module.py --stock); default: --built with -stock added')
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--prerelease', action='store_true',
                         help='package with an unreleased ABI lock; the archive name says prerelease')
     args = parser.parse_args()
     try:
-        print(json.dumps(package(args.built, args.out, args.prerelease), indent=2))
+        print(json.dumps(package(args.built, args.out, args.prerelease, args.stock), indent=2))
     except ValueError as error:
         parser.exit(1, str(error) + '\n')
 

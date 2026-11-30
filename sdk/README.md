@@ -73,7 +73,8 @@ type information. Your mod cannot link against a system library.
 locations before installation. Copy `targets.example.h` to `targets.h` and supply
 your mod's offsets and stock instructions. The example contains no game targets.
 Runtime code writes need code access, which a release installation includes
-through its `main.npdm`. Read **Port native hooks** in the matching docs.
+through its `main.npdm`, in an emulator or on a Switch. A Switch 2 has no code access.
+Read **Port native hooks** in the matching docs.
 
 `inventory.json` records the API version, source input hashes and the size and
 SHA-256 hash of every other archive member. It excludes its own hash.

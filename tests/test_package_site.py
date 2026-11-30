@@ -48,13 +48,17 @@ class SiteDelivery(unittest.TestCase):
         module = bytearray(0x100)
         module[:4] = b'NSO0'
         module[0x40:0x60] = bytes.fromhex('ab' * 32)
+        stock = bytearray(module)
+        stock[0x40:0x60] = bytes.fromhex('cd' * 32)
         version, build_id = self.table['version'], self.table['build_id'].upper()
-        # A release of every build the table knows: one module per program ID, and each build's patches.
+        # A release of every build the table knows, laid out as the packager lays it out.
+        import process_metadata
+        self.layout = package_release.places(self.builds, 'exefs/subsdk9')
+        contents = dict(module=lambda each: bytes(module), stock=lambda each: bytes(stock),
+                        npdm=lambda each: process_metadata.generate(each['constants']['program_id']),
+                        pchtxt=lambda each: b'patch fixture ' + each['key'].encode(), ips=lambda each: b'PATCHEOF')
         self.production = {
-            'emulator/Tsuchi/exefs/subsdk9': bytes(module),
-            **{'console/atmosphere/contents/' + title + '/exefs/subsdk9': bytes(module) for title in self.titles},
-            **{'emulator/Tsuchi/exefs/' + each['key'] + '.pchtxt': b'patch fixture ' + each['key'].encode() for each in self.builds},
-            **{'console/atmosphere/exefs_patches/Tsuchi/' + each['build_id'].upper() + '.ips': b'PATCHEOF' for each in self.builds},
+            **{name: contents[kind](each) for name, (kind, each) in self.layout.items()},
             'INSTALL-CONSOLE.md': b'Console instructions', 'INSTALL-EMULATOR.md': b'Emulator instructions',
             'THIRD-PARTY-NOTICES.txt': b'Third-party notices',
         }
@@ -63,6 +67,8 @@ class SiteDelivery(unittest.TestCase):
                                        program_id=package_release.title_of(each), patch_hash=f'{stubs.patch_hash(each):016x}')
                                   for each in self.builds],
                        'module_sha256': package_site.digest(module), 'elf_sha256': 'ab' * 32,
+                       'stock_module_file': 'exefs/subsdk1',
+                       'stock_module_sha256': package_site.digest(stock), 'stock_elf_sha256': 'cd' * 32,
                        'game_table_sha256': package_site.digest((ROOT / 'game/table.yaml').read_bytes()),
                        'patch_hash': f'{stubs.patch_hash(self.table):016x}', 'selfcheck': False,
                        **copy.deepcopy(self.identity),
@@ -74,9 +80,8 @@ class SiteDelivery(unittest.TestCase):
         self.sdk_hash = write_zip(self.sdk, self.sdk_members)
 
     def members(self):
-        """The release's files: the guides, the notices and release.json, the emulator's module, one module per program ID,
-        and two patches per build."""
-        return 5 + len(self.titles) + 2 * len(self.builds)
+        """The release's files: the guides, the notices and release.json, and what the packager places for the builds."""
+        return 4 + len(self.layout)
 
     def save_release(self):
         self.production['release.json'] = json.dumps(self.report).encode('utf-8')
@@ -99,8 +104,8 @@ class SiteDelivery(unittest.TestCase):
                          ['Tsuchi-1.1.1.zip', 'Tsuchi-SDK.zip', 'artifacts.json', 'index.html'])
 
     def test_custom_slot_pair_binds_both_module_paths_and_receipt(self):
-        for prefix in ('emulator/Tsuchi/', *('console/atmosphere/contents/' + title + '/' for title in self.titles)):
-            old, new = prefix + 'exefs/subsdk9', prefix + 'exefs/subsdk8'
+        for old in [name for name in self.layout if name.endswith('/exefs/subsdk9')]:
+            new = old.removesuffix('subsdk9') + 'subsdk8'
             self.production[new] = self.production.pop(old)
             self.report['files'][new] = self.report['files'].pop(old)
         self.report['module_file'] = 'exefs/subsdk8'
@@ -228,3 +233,38 @@ class SiteDelivery(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+    def test_kaihen_folders_hold_the_module_without_code_access_and_no_metadata(self):
+        kaihen = {name for name in self.production if name.startswith('console/kaihen/')}
+        self.assertTrue(kaihen)
+        self.assertFalse(any(name.endswith('.npdm') for name in kaihen))
+        modules = [name for name in kaihen if '/subsdk' in name]
+        self.assertTrue(modules)
+        for name in modules:
+            self.assertTrue(name.endswith('/exefs/subsdk1'))
+            self.assertEqual(self.production[name][0x40:0x60].hex(), 'cd' * 32)
+        self.deliver()
+
+    def test_swapped_or_missing_modules_are_refused(self):
+        kaihen = next(name for name in self.layout if name.startswith('console/kaihen/') and name.endswith('/subsdk1'))
+        for change in ('swap', 'same', 'npdm', 'slot'):
+            with self.subTest(change=change):
+                production, report = dict(self.production), copy.deepcopy(self.report)
+                if change == 'swap':
+                    self.production[kaihen] = self.production['emulator/Tsuchi/exefs/subsdk9']
+                elif change == 'same':
+                    self.report['stock_module_sha256'], self.report['stock_elf_sha256'] = \
+                        self.report['module_sha256'], self.report['elf_sha256']
+                    for name, (kind, _) in self.layout.items():
+                        if kind == 'stock':
+                            self.production[name] = self.production['emulator/Tsuchi/exefs/subsdk9']
+                elif change == 'slot':
+                    self.report['stock_module_file'] = 'exefs/subsdk9'
+                else:
+                    self.production[kaihen.removesuffix('subsdk1') + 'main.npdm'] = b'metadata'
+                self.report['files'] = {name: {'bytes': len(data), 'sha256': package_site.digest(data)}
+                                        for name, data in self.production.items() if name != 'release.json'}
+                self.release_hash = self.save_release()
+                with self.assertRaises(ValueError):
+                    self.deliver()
+                self.production, self.report = production, report

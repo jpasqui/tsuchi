@@ -2,6 +2,8 @@
 
     python tools/build_module.py            writes build/module/exefs/subsdk9 and the patch beside it
     python tools/build_module.py --selfcheck   the same with the framework's own checks built in, in build/check-module
+    python tools/build_module.py --stock       without code access, for a console that runs the game's own main.npdm,
+                                               as build/module-stock/exefs/subsdk1
 
 Needs Clang and LLD with AArch64 support. Nothing from the game is needed to build.
 """
@@ -248,13 +250,18 @@ def builds_digest(root=ROOT):
     return hashed.hexdigest()
 
 
-def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False):
+def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False, code_access=True):
     """`selfcheck` builds in the framework's own checks, which run in the game: never the build people run.
+
+    `code_access=False` leaves out the code-write backend, which needs system calls the game's own main.npdm doesn't
+    grant. A Switch 2 runs the game's own main.npdm, so the release's Switch 2 console files are this build.
 
     `reuse` keeps an object of the last build in `out` while its command and every file it was made from are as they
     were (tools/object_cache.py); the checks ask for it. Without it every object is made again, as for a release."""
     if not isinstance(name, str) or not re.fullmatch(r'subsdk[0-9]', name):
         raise ValueError('module name must be subsdk0 through subsdk9')
+    if native_npdm is not None and not code_access:
+        raise ValueError('process metadata for native hooks needs a build with code access')
     previous = module_output_preflight(out)
     clang, linker = shutil.which('clang'), shutil.which('ld.lld')
     if not clang or not linker:
@@ -284,6 +291,8 @@ def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False):
     sources += sorted((FRAMEWORK / 'target').glob('*.cpp')) + sorted((gen / 'framework').glob('*.cpp'))
     built, jobs = [], []  # every object compiles on its own, so they compile at once, and link in this order
     checks = ['-DTSUCHI_SELFCHECK=1'] if selfcheck else []
+    if not code_access:
+        checks.append('-DTSUCHI_NATIVE_CODE_ACCESS=0')
     for source in sources:
         target = objects / f'{source.parent.name}_{source.stem}.o'
         jobs.append([clang, *COMPILE, *checks, '-DMBEDTLS_CONFIG_FILE="https_tls_config.h"', *[f'-I{folder}' for folder in includes], '-c', source, '-o', target])
@@ -362,6 +371,8 @@ def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False):
         (out / 'exefs' / 'main.npdm').unlink()
     report = {'file': f'exefs/{name}', 'bytes': len(module), 'memory_bytes': memory, 'sha256': hashlib.sha256(module).hexdigest(),
               'selfcheck': bool(selfcheck),
+              # From the linked symbols, not the option: code_memory.cpp marks a build with the backend.
+              'code_access': 'tsuchi_native_code_access' in symbols,
               'elf_sha256': hashlib.sha256(raw).hexdigest(),
               'game_table_sha256': table_hash,
               **({} if other_builds is None else {'game_builds_sha256': other_builds}),
@@ -378,15 +389,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--out', type=Path)
     parser.add_argument('--selfcheck', action='store_true', help="build in the framework's own checks, for a run that checks it in the game")
-    parser.add_argument('--module-slot', type=int, choices=range(10), default=9,
-                        help='Tsuchi subsdk slot, 0–9 (default: 9); choose a free slot and keep foreign modules unchanged')
+    parser.add_argument('--module-slot', type=int, choices=range(10),
+                        help='Tsuchi subsdk slot, 0–9 (default: 9, or 1 with --stock); choose a free slot and keep foreign modules unchanged')
+    parser.add_argument('--stock', action='store_true',
+                        help="leave out code access, for a console that runs the game's own main.npdm (a Switch 2)")
     parser.add_argument('--native-hooks-npdm', type=Path,
                         help='stage locally prepared process metadata alongside the standard module')
     args = parser.parse_args()
     folder = 'native-module' if args.native_hooks_npdm else 'check-module' if args.selfcheck else 'module'
+    if args.stock:
+        folder += '-stock'
+    slot = args.module_slot if args.module_slot is not None else 1 if args.stock else 9
     try:
-        report = build(args.out or ROOT / 'build' / folder, name='subsdk' + str(args.module_slot),
-                       selfcheck=args.selfcheck, native_npdm=args.native_hooks_npdm)
+        report = build(args.out or ROOT / 'build' / folder, name='subsdk' + str(slot),
+                       selfcheck=args.selfcheck, native_npdm=args.native_hooks_npdm, code_access=not args.stock)
     except (ValueError, OSError) as error:
         parser.exit(1, str(error) + '\n')
     print(f"{report['file']}: {report['bytes']} bytes, {report['memory_bytes']} in memory")
