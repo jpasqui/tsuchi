@@ -98,7 +98,7 @@ data:
   story_play_table: 123548856
   leave_request_table: 123547672
   portal_request_table: 123027816
-  stage_menu_message_table: absent
+  stage_menu_message_table: 123538088
   sound_system: 134123016
   creature_group: 134162880
   status_words: 148721616
@@ -768,7 +768,7 @@ structs:
     fields:
       id: 24
       name_map: 416
-      custom_name: absent
+      custom_name: 48
   quest_manager:
     fields:
       rows: 48
@@ -851,9 +851,9 @@ structs:
       captain: 56
       area: 64
       base: 72
-      mode: absent
-  stage_menu_message: {fields: {mode: absent}}
-  stage_menu_message_table: {fields: {destroy: absent}}
+      mode: 89
+  stage_menu_message: {fields: {mode: 112}}
+  stage_menu_message_table: {fields: {destroy: 8}}
   leave_request:
     size: 56
   portal_request:
@@ -895,7 +895,7 @@ structs:
       face_messages: 3088
       actor_access: 1032
       announcer: 840
-      cave_infos: absent
+      cave_infos: 3544
   face_message_manager: {fields: {labels: absent, label_buckets: absent}}
   ui_actor_access: {fields: {captain: absent}}
   announcer:
@@ -1081,14 +1081,14 @@ structs:
       stopped: 72
       status: 76
       pending: 176
-  night_preset_cache: {fields: {manager_in_instance: absent, rows_in_manager: absent}}
-  native_sparse_hash: {fields: {max_slots: absent, max_bits: absent, inline_bucket: absent, heap_buckets: absent, bucket_count: absent}}
-  night_preset_pair: {size: absent, fields: {row: absent, next: absent, bucket: absent}}
-  night_preset_row: {size: absent, fields: {camp: absent, points: absent, first_player: absent, second_player: absent}}
-  night_preset_color: {size: absent, fields: {leaves: absent, next: absent, bucket: absent}}
-  night_area_info: {fields: {unlocked: absent, stages: absent}}
-  hero_explore: {fields: {snapshot_in_instance: absent, snapshot_flag: absent, camp_seen: absent}}
-  night_stage_pair: {size: absent, fields: {unlocked: absent, next: absent, bucket: absent}}
+  night_preset_cache: {fields: {manager_in_instance: 824, rows_in_manager: 408}}
+  native_sparse_hash: {fields: {max_slots: 12, max_bits: 44, first_free: 48, inline_bucket: 56, heap_buckets: 64, bucket_count: 72}}
+  night_preset_pair: {size: 272, fields: {row: 8, next: 264, bucket: 268}}
+  night_preset_row: {size: 256, fields: {camp: 8, points: 12, first_player: 16, second_player: 96}}
+  night_preset_color: {size: 24, fields: {leaves: 4, next: 16, bucket: 20}}
+  night_area_info: {fields: {unlocked: 126, stages: 320}}
+  hero_explore: {fields: {snapshot_in_instance: 576, snapshot_flag: 1363, camp_seen: 1}}
+  night_stage_pair: {size: 32, fields: {unlocked: 4, next: 24, bucket: 28}}
   game_instance:
     fields:
       quest_manager: 1080
@@ -1178,19 +1178,19 @@ structs:
       panel: 1736
       selected: 1800
   local_battle_stage_menu:
-    fields: {names: absent, mode: absent}
+    fields: {names: 1528, mode: 1752}
   hub_dandori_cave:
-    size: absent
-    fields: {scene: absent, number: absent, rule: absent, unlocked: absent, total_floors: absent,
-             floor_number: absent, floors: absent}
+    size: 280
+    fields: {scene: 8, number: 16, rule: 208, unlocked: 209, total_floors: 240,
+             floor_number: 244, floors: 256}
   hub_dandori_floor:
-    size: absent
-    fields: {cave: absent, name: absent, scene: absent, totals: absent}
+    size: 168
+    fields: {cave: 0, name: 8, scene: 16, totals: 24}
   hub_dandori_ui_row:
-    size: absent
-    fields: {fixed_number: absent}
+    size: 184
+    fields: {fixed_number: 116}
   hub_dandori_scene:
-    fields: {variable_level: absent, counts_value: absent, context_cave: absent}
+    fields: {variable_level: 104, counts_value: 40, context_cave: 176}
   pause_manager:
     size: 88
     fields:
@@ -2312,17 +2312,17 @@ functions:
   story_find_area: 11976880
   story_add_area: 8182976
   story_link_area: 11993808
-  stage_menu_answer: absent
-  quest_rows_put: absent
+  stage_menu_answer: 57270624
+  quest_rows_put: 6619728
   package_summary_step: 820624
   quest_rows_remove: 58203312
-  night_preset_find: absent
+  night_preset_find: 15928928
   night_preset_alloc_slot: absent
-  night_preset_free_slot: absent
-  night_preset_construct: absent
-  night_preset_copy: absent
-  night_preset_destroy: absent
-  story_set_night_area_unlocked: absent
+  night_preset_free_slot: 9325600
+  night_preset_construct: 16354896
+  night_preset_copy: 70456272
+  night_preset_destroy: 16511184
+  story_set_night_area_unlocked: 8149744
   explore_row: 16443360
   explore_row_label: 10516368
   ui_mod_list_set_count: 15585584
@@ -2497,11 +2497,11 @@ slots:
     offset: 864
     stock: 13945184
   local_battle_stage_fill:
-    table: absent
-    offset: 0
-    stock: 0
-  hub_dandori_battle_list: {table: absent, offset: 0, stock: 0}
-  hub_dandori_challenge_list: {table: absent, offset: 0, stock: 0}
+    table: 123852064
+    offset: 1552
+    stock: 14624256
+  hub_dandori_battle_list: {table: 123852064, offset: 1568, stock: 59775840}
+  hub_dandori_challenge_list: {table: 123879336, offset: 1568, stock: 59775840}
   throw_list_update:
     table: 124193080
     offset: 1440
@@ -2895,7 +2895,9 @@ slot_groups:
     - 66451040
 code_sites:
   hub_dandori_cave_lookup: absent
-  hub_dandori_ui_lookup: absent
+  hub_dandori_ui_lookup:
+    address: 13382480
+    instruction: 3108888584
   map_initial_flush:
     address: 8906552
     instruction: 2550134890
@@ -3351,6 +3353,12 @@ patch_space:
   - 12
 - - 10926216
   - 8
+- - 13382472
+  - 8
+- - 13382840
+  - 8
+- - 13382888
+  - 8
 - - 14096372
   - 12
 - - 14097332
@@ -3383,4 +3391,4 @@ patch_space:
   - 12
 - - 96118820
   - 12
-patch_checked: "890807666f7fead9"
+patch_checked: "5ab95cdbe4475edb"

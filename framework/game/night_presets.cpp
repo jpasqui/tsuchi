@@ -1,5 +1,7 @@
 #include "night_presets.h"
 
+#include <string.h>
+
 #include "flow.h"
 #include "game.h"
 #include "list.h"
@@ -196,6 +198,49 @@ bool same_publication(const Publication& entry, const Link& link) {
            colors_data(row, t::night_preset_row::second_player) == entry.second_colors;
 }
 
+// A slot of the cache, taken as the engine's sparse array takes one (DESIGN.md, "Night presets on builds without
+// the cache's AllocateIndex"): the first free slot, its free-list link at the element's start, or else the next
+// slot of the array, the array grown first where it is full and only the idle title can move it. The game's own
+// AllocateIndex is used where the build has one of the cache's element size. -1 when no slot can be taken.
+int32_t take_slot(uint64_t map) {
+    if (t::bound(t::fn::night_preset_alloc_slot)) return t::fn::night_preset_alloc_slot(reinterpret_cast<void*>(map));
+    if (!t::present(t::native_sparse_hash::first_free)) return -1;
+    SparseMap cache;
+    if (!cache.read(map, t::night_preset_pair::size)) return -1;
+    int32_t slot = -1;
+    if (cache.free > 0) {
+        slot = game::read_or<int32_t>(map + t::native_sparse_hash::first_free, -1);
+        if (slot < 0 || slot >= cache.slots) return -1;
+        const uint64_t element = cache.data + uint64_t(slot) * cache.stride;
+        const int32_t next = game::read_or<int32_t>(element + sizeof(int32_t), -1); // the link: previous, then next
+        if (next >= cache.slots) return -1;
+        if (next >= 0 && !game::write<int32_t>(cache.data + uint64_t(next) * cache.stride, -1)) return -1;
+        if (!game::write(map + t::native_sparse_hash::first_free, next) || !game::write(map + t::row_list::free_count, cache.free - 1))
+            return -1;
+    } else {
+        if (cache.slots >= cache.bit_capacity) return -1; // the bits are as long as they can be without moving them
+        if (cache.slots >= cache.max_slots) {
+            if (!may_grow_cache()) return -1;
+            int32_t grown = cache.max_slots * 2;
+            if (grown > cache.bit_capacity) grown = cache.bit_capacity;
+            void* data = game::engine_memory(uint64_t(grown) * cache.stride);
+            if (!data) return -1;
+            memcpy(data, reinterpret_cast<const void*>(cache.data), size_t(cache.slots) * size_t(cache.stride));
+            const uint64_t old = cache.data;
+            if (!game::write(map + t::row_list::slots, reinterpret_cast<uint64_t>(data)) || !game::write(map + t::native_sparse_hash::max_slots, grown)) {
+                game::release_engine_memory(data);
+                return -1;
+            }
+            game::release_engine_memory(reinterpret_cast<void*>(old));
+            cache.data = reinterpret_cast<uint64_t>(data);
+        }
+        slot = cache.slots;
+        if (!game::write(map + t::row_list::slot_count, cache.slots + 1) || !game::write(map + t::row_list::bit_count, cache.slots + 1)) return -1;
+    }
+    const uint64_t word = cache.bits + uint64_t(slot / 32) * sizeof(uint32_t);
+    return game::write(word, game::read_or<uint32_t>(word) | (1u << uint32_t(slot % 32))) ? slot : -1;
+}
+
 void clear_slot(uint64_t map, int32_t slot, uint64_t row) {
     t::fn::night_preset_destroy(reinterpret_cast<void*>(row));
     t::fn::night_preset_free_slot(reinterpret_cast<void*>(map), slot);
@@ -225,7 +270,7 @@ bool has_open_stage(uint64_t area, uint32_t count) {
 }
 
 bool night_presets_supported() {
-    return t::bound(t::fn::night_preset_find) && t::bound(t::fn::night_preset_alloc_slot) &&
+    return t::bound(t::fn::night_preset_find) && (t::bound(t::fn::night_preset_alloc_slot) || t::present(t::native_sparse_hash::first_free)) &&
            t::bound(t::fn::night_preset_free_slot) && t::bound(t::fn::night_preset_construct) &&
            t::bound(t::fn::night_preset_copy) && t::bound(t::fn::night_preset_destroy) &&
            t::bound(t::fn::find_table_row) && t::bound(t::fn::story_find_area);
@@ -281,7 +326,7 @@ TSUCHI_Result publish(const void* owner, game::Name key, game::Name level, int32
     if (!game::writable(bucket, sizeof head) || !game::read(bucket, head)) return TSUCHI_NOT_READY;
     if (!empty && !(empty = publications.add(Publication{}))) return TSUCHI_NO_MEMORY;
 
-    const int32_t slot = t::fn::night_preset_alloc_slot(reinterpret_cast<void*>(map));
+    const int32_t slot = take_slot(map);
     const uint64_t data = game::read_or<uint64_t>(map + t::row_list::slots);
     if (slot < 0 || slot >= game::read_or<int32_t>(map + t::row_list::slot_count) || !data) return TSUCHI_NOT_READY;
     const uint64_t pair = data + uint64_t(slot) * t::night_preset_pair::size;

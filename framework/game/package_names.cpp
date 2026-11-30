@@ -230,6 +230,18 @@ bool renumber_area(const char* text, uint32_t from, uint32_t to, char* out, size
     return true;
 }
 
+bool renamed_map_package(const char* mod, const char* package, char* out, size_t capacity) {
+    const uint32_t known = __atomic_load_n(&renamed_count, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < known; ++i) {
+        const Renamed& map = renamed[i];
+        if (strcmp(map.mod, mod)) continue;
+        bool changed = false;
+        if (renumber_area(package, map.built, map.given, out, capacity, &changed) && changed &&
+            container_holds(mod, container_package_id(package))) return true;
+    }
+    return false;
+}
+
 bool map_files_renamable() {
     return t::present(t::async_loader::interface) && t::present(t::async_loader::event_specs) && t::present(t::async_package::id) &&
            t::present(t::async_package::name_map) && t::bound(t::fn::package_summary_step) && t::present(t::slot::package_load.table);

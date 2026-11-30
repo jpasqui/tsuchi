@@ -440,11 +440,23 @@ uint32_t built_number(const Json &map) { return uint32_t(area_of_world(map.find(
 // Picks the number for one map from a plan of who has which, and notes it there. The place of the number, or -1
 // with the reason.
 int32_t pick(Kept plan[kAreas], const char *id, const Json &map, Line &why) {
+    // A map with nights is given only the free numbers, until it's known why one at a patched number never started
+    // (DESIGN.md, "Night expeditions at the free numbers").
+    const bool night = map.find("night") != nullptr;
     for (uint32_t slot = 0; slot < kAreas; ++slot) {
         if (strcmp(plan[slot].id, id)) continue;
         if (preview_claims[slot].key) {
             why.add("area ").number(area_of(slot)).add(" is reserved for a transient preview");
             return -1;
+        }
+        if (night && slot >= kFreeAreas && plan[slot].used) {
+            why.add("the player's progress in it is kept under area ").number(area_of(slot))
+                .add(", and Tsuchi runs maps with night expeditions only at areas 5, 7, 8 and 9");
+            return -1;
+        }
+        if (night && slot >= kFreeAreas) {
+            plan[slot] = Kept{}; // it never got as far as a save: it takes a free number instead
+            continue;
         }
         if (usable(slot)) return int32_t(slot); // the number it has, in every run
         if (plan[slot].used) {
@@ -454,21 +466,38 @@ int32_t pick(Kept plan[kAreas], const char *id, const Json &map, Line &why) {
         }
         plan[slot] = Kept{}; // it never got as far as a save, so the number is free again
     }
-    // Its built number, which needs no renaming: when no map has it, or when the map that has it is not here and
-    // never got as far as a save. Then the lowest number no map has, and failing that the lowest of such a map's.
+    // Its built number, which needs no renaming. Then, for a map with nights, the lowest other free number; for any
+    // other map the lowest patched number, which leaves the free ones to maps with nights, and then the lowest free
+    // one. Each first among the numbers no map has, then among those of a map that is not here and never got as far
+    // as a save.
     const int32_t own = slot_of(int32_t(built_number(map)));
+    int32_t order[kAreas + 1];
+    uint32_t count = 0;
+    const auto add = [&](int32_t slot) {
+        if (slot < 0 || slot >= int32_t(kAreas) || (night && slot >= int32_t(kFreeAreas))) return;
+        for (uint32_t i = 0; i < count; ++i)
+            if (order[i] == slot) return;
+        order[count++] = slot;
+    };
+    add(own);
+    if (!night)
+        for (uint32_t slot = kFreeAreas; slot < kAreas; ++slot) add(int32_t(slot));
+    for (uint32_t slot = 0; slot < kFreeAreas; ++slot) add(int32_t(slot));
+    // The built number first, reclaimed too, then the others (order[0] is the built number where it may have it).
+    const uint32_t first = count && order[0] == own ? 1 : 0;
     for (int pass = 0; pass < 4; ++pass) {
         const bool own_only = pass < 2, reclaim = pass % 2 == 1;
-        for (int32_t i = own_only ? -1 : 0; i < (own_only ? 0 : int32_t(kAreas)); ++i) {
-            const int32_t slot = i < 0 ? own : i;
-            if (slot < 0 || !usable(uint32_t(slot)) || preview_claims[slot].key) continue;
+        for (uint32_t i = own_only ? 0 : first; i < (own_only ? first : count); ++i) {
+            const int32_t slot = order[i];
+            if (!usable(uint32_t(slot)) || preview_claims[slot].key) continue;
             if (!reclaim ? plan[slot].id[0] != 0 : plan[slot].used || will_run(plan[slot].id)) continue;
             memset(&plan[slot], 0, sizeof plan[slot]);
             memcpy(plan[slot].id, id, strlen(id) + 1);
             return slot;
         }
     }
-    why.add("the game has no free area for it: all ").number(usable_count()).add(" are other maps'");
+    if (night) why.add("no area is left for a map with night expeditions: Tsuchi runs those only at areas 5, 7, 8 and 9");
+    else why.add("the game has no free area for it: all ").number(usable_count()).add(" are other maps'");
     return -1;
 }
 
@@ -963,8 +992,13 @@ Given prepare_nights(Map &map, const Json &nights, const char *level, TSUCHI_Obj
     uint32_t index = 0;
     for (const Json *mission = nights.first; mission; mission = mission->next, ++index) {
         const char *path = mission->find("preset")->text, *row = mission->find("row")->text;
+        char renamed[512];
+        bool changed = false;
+        if (!renumber_area(path, map.built, area_of(map.slot), renamed, sizeof renamed, &changed))
+            return why.add("its night preset path is too long"), Given::refused;
         TSUCHI_Object table{};
-        TSUCHI_Result result = host.asset->load(map.mod, path, &table);
+        TSUCHI_Result result = host.asset->load(map.mod, renamed, &table);
+        if (changed && result == TSUCHI_NOT_FOUND) result = host.asset->load(map.mod, path, &table);
         if (result == TSUCHI_OK) result = publish_night_preset(night_owner(map), level_name, index, table, row, 0);
         if (result == TSUCHI_NOT_READY) return Given::waiting;
         if (result != TSUCHI_OK) return why.add("the game would not take its night preset ").add(row).add(" from ").add(path), Given::refused;
@@ -2103,6 +2137,93 @@ TSUCHI_Result begin(TSUCHI_Mod *mod, const Json &section, Text &problem) {
     return TSUCHI_OK;
 }
 
+// Scenes of a stage or a cave whose mod starts before the game has made its list of scenes, as on the Switch 2
+// Edition (DESIGN.md, "Stage and cave scenes wait for the game's list"): checked and kept loaded as the mod starts,
+// and put in the list once it is there, as a map's scene waits.
+struct WaitingScene {
+    TSUCHI_Mod *owner;
+    uint64_t scene; // a handle
+};
+List<WaitingScene> scenes_waiting;
+uint32_t waiting_frames = 0;
+constexpr uint32_t kMostScenes = 17; // a cave's scene and sixteen floors
+
+// The scenes into the game's list: those it does not have yet, each kept loaded by the framework. TSUCHI_OK too when
+// the list is not there yet, and they wait for it.
+TSUCHI_Result admit_scenes(TSUCHI_Mod *owner, uint32_t count, const char *const *names, const char *const *paths,
+                           const TSUCHI_Object *handles, const uint64_t *objects) {
+    if (count > kMostScenes) return TSUCHI_INVALID;
+    const uint64_t keeper = scene_keeper();
+    const SceneList list = keeper ? scene_list(keeper) : SceneList{};
+    bool found[kMostScenes]{};
+    if (list.sound) {
+        for (int32_t i = 0; i < list.count; ++i) {
+            const uint64_t other = game::read_or<uint64_t>(list.data + 8ull * uint64_t(i));
+            if (!other || !game::live(other)) continue;
+            for (uint32_t j = 0; j < count; ++j) {
+                if (!game::name_is(game::name_of(other), names[j])) continue;
+                if (other != objects[j]) return TSUCHI_BUSY;
+                found[j] = true;
+            }
+        }
+        int32_t need = 0;
+        for (uint32_t i = 0; i < count; ++i) need += int32_t(!found[i]);
+        if (int32_t(t::constant::max_scenes) - list.count < need) return TSUCHI_CAPACITY;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        if (found[i]) continue;
+        TSUCHI_Object pinned{};
+        const TSUCHI_Result held = host.asset->load(self, paths[i], &pinned);
+        if (held != TSUCHI_OK || pinned.id != handles[i].id) return TSUCHI_NOT_READY;
+    }
+    if (!mod_usable(owner)) return TSUCHI_NOT_READY;
+    if (!list.sound) {
+        if (!scenes_waiting.reserve(scenes_waiting.count + count)) return TSUCHI_NO_MEMORY;
+        for (uint32_t i = 0; i < count; ++i) scenes_waiting.add(WaitingScene{owner, game::to_handle(objects[i])});
+        ++counts.scenes_waited;
+        return TSUCHI_OK;
+    }
+    if (scene_keeper() != keeper) return TSUCHI_NOT_READY;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (found[i]) continue;
+        Line why;
+        const Given appended = append_scene(keeper, scene_list(keeper), objects[i], why);
+        if (appended != Given::done) return appended == Given::waiting ? TSUCHI_NOT_READY : TSUCHI_INVALID;
+    }
+    return TSUCHI_OK;
+}
+
+// Once the list is there, each waiting scene goes in it, unless its mod has stopped or the list has another scene of
+// its name, which the mod is told of. Looked at when a world begins, and twice a second until then.
+void admit_waiting_scenes(bool world_began) {
+    if (!scenes_waiting.count) return;
+    if (!world_began && ++waiting_frames < 30) return;
+    waiting_frames = 0;
+    const uint64_t keeper = scene_keeper();
+    if (!keeper || !scene_list(keeper).sound) return;
+    for (uint32_t i = scenes_waiting.count; i-- > 0;) {
+        WaitingScene &waiting = scenes_waiting[i];
+        const uint64_t scene = game::from_handle(waiting.scene);
+        bool drop = !scene || !mod_usable(waiting.owner);
+        const SceneList list = scene_list(keeper);
+        for (int32_t j = 0; !drop && j < list.count; ++j) {
+            const uint64_t other = game::read_or<uint64_t>(list.data + 8ull * uint64_t(j));
+            if (!other || !game::live(other) || game::name_of(other).index != game::name_of(scene).index ||
+                game::name_of(other).number != game::name_of(scene).number)
+                continue;
+            if (other != scene) tell(waiting.owner, "new_stages and new_caves: the game already has another scene of the name of one of this mod's");
+            drop = true;
+        }
+        if (!drop) {
+            Line why;
+            const Given appended = append_scene(keeper, list, scene, why);
+            if (appended == Given::waiting) continue;
+            if (appended == Given::refused) tell(waiting.owner, "new_stages and new_caves: ", why.text);
+        }
+        scenes_waiting.remove(&waiting);
+    }
+}
+
 uint64_t world_seen = 0;
 uint32_t messages_wait = 0;
 
@@ -2129,6 +2250,10 @@ void ready_hero_world(game::Name level) {
 }
 
 void step() {
+    {
+        const uint64_t now = game::loaded_world();
+        admit_waiting_scenes((now ? game::to_handle(now) : 0) != world_seen);
+    }
     if (kept_dirty && kept_record.state == Record::State::read) {
         if (write_wait)
             --write_wait;
@@ -2216,8 +2341,7 @@ bool new_map_id(const char *level, char id[kIdBytes]) {
 
 TSUCHI_Result give_stage_scenes(TSUCHI_Mod *owner, const char *key, const char *stock_parent, const char *scene_path,
                                const char *floor_path, const char *world, uint64_t &scene, uint64_t &floor) {
-    const uint64_t keeper = scene_keeper();
-    if (!keeper || !t::bound(t::fn::scene_array_grow)) return TSUCHI_NOT_READY;
+    if (!t::bound(t::fn::scene_array_grow)) return TSUCHI_NOT_READY;
     Line scene_name, floor_name;
     scene_name.add("SD_").add(key);
     floor_name.add(scene_name.text).add("_F00");
@@ -2241,34 +2365,8 @@ TSUCHI_Result give_stage_scenes(TSUCHI_Mod *owner, const char *key, const char *
     if (game::find_place(game::type_of(objects[1]), objects[1], "bVariableOpenLevel", variable) != TSUCHI_OK ||
         game::read_value(variable, selector) != TSUCHI_OK || selector.kind != game::ValueKind::boolean || selector.boolean)
         return TSUCHI_INVALID;
-
-    SceneList list = scene_list(keeper);
-    if (!list.sound) return TSUCHI_NOT_READY;
-    bool found[2]{};
-    for (int32_t i = 0; i < list.count; ++i) {
-        const uint64_t other = game::read_or<uint64_t>(list.data + 8ull * uint64_t(i));
-        if (!other || !game::live(other)) continue;
-        for (uint32_t j = 0; j < 2; ++j) {
-            if (!game::name_is(game::name_of(other), names[j])) continue;
-            if (other != objects[j]) return TSUCHI_BUSY;
-            found[j] = true;
-        }
-    }
-    const int32_t need = int32_t(!found[0]) + int32_t(!found[1]);
-    if (int32_t(t::constant::max_scenes) - list.count < need) return TSUCHI_CAPACITY;
-    for (uint32_t i = 0; i < 2; ++i) {
-        if (found[i]) continue;
-        TSUCHI_Object pinned{};
-        const TSUCHI_Result held = host.asset->load(self, paths[i], &pinned);
-        if (held != TSUCHI_OK || pinned.id != handles[i].id) return TSUCHI_NOT_READY;
-    }
-    if (!mod_usable(owner) || scene_keeper() != keeper) return TSUCHI_NOT_READY;
-    for (uint32_t i = 0; i < 2; ++i) {
-        if (found[i]) continue;
-        Line why;
-        const Given appended = append_scene(keeper, scene_list(keeper), objects[i], why);
-        if (appended != Given::done) return appended == Given::waiting ? TSUCHI_NOT_READY : TSUCHI_INVALID;
-    }
+    const TSUCHI_Result admitted = admit_scenes(owner, 2, names, paths, handles, objects);
+    if (admitted != TSUCHI_OK) return admitted;
     scene = objects[0];
     floor = objects[1];
     return TSUCHI_OK;
@@ -2276,9 +2374,8 @@ TSUCHI_Result give_stage_scenes(TSUCHI_Mod *owner, const char *key, const char *
 
 TSUCHI_Result give_cave_scenes(TSUCHI_Mod *owner, const char *key, const char *scene_path, const char *const *floor_paths,
                               const char *const *worlds, uint32_t floors, uint64_t *objects) {
-    constexpr uint32_t kMost = 17; // a cave's scene and sixteen floors
-    const uint64_t keeper = scene_keeper();
-    if (!keeper || !t::bound(t::fn::scene_array_grow)) return TSUCHI_NOT_READY;
+    constexpr uint32_t kMost = kMostScenes;
+    if (!t::bound(t::fn::scene_array_grow)) return TSUCHI_NOT_READY;
     if (!floors || floors + 1 > kMost) return TSUCHI_INVALID;
     const uint32_t count = floors + 1;
     struct Name {
@@ -2317,35 +2414,9 @@ TSUCHI_Result give_cave_scenes(TSUCHI_Mod *owner, const char *key, const char *s
             game::read_value(variable, selector) != TSUCHI_OK || selector.kind != game::ValueKind::boolean || selector.boolean)
             return TSUCHI_INVALID;
     }
-    SceneList list = scene_list(keeper);
-    if (!list.sound) return TSUCHI_NOT_READY;
-    bool found[kMost]{};
-    for (int32_t i = 0; i < list.count; ++i) {
-        const uint64_t other = game::read_or<uint64_t>(list.data + 8ull * uint64_t(i));
-        if (!other || !game::live(other)) continue;
-        for (uint32_t j = 0; j < count; ++j) {
-            if (!game::name_is(game::name_of(other), names[j].text)) continue;
-            if (other != objects[j]) return TSUCHI_BUSY;
-            found[j] = true;
-        }
-    }
-    int32_t need = 0;
-    for (uint32_t i = 0; i < count; ++i) need += int32_t(!found[i]);
-    if (int32_t(t::constant::max_scenes) - list.count < need) return TSUCHI_CAPACITY;
-    for (uint32_t i = 0; i < count; ++i) {
-        if (found[i]) continue;
-        TSUCHI_Object pinned{};
-        const TSUCHI_Result held = host.asset->load(self, paths[i], &pinned);
-        if (held != TSUCHI_OK || pinned.id != handles[i].id) return TSUCHI_NOT_READY;
-    }
-    if (!mod_usable(owner) || scene_keeper() != keeper) return TSUCHI_NOT_READY;
-    for (uint32_t i = 0; i < count; ++i) {
-        if (found[i]) continue;
-        Line why;
-        const Given appended = append_scene(keeper, scene_list(keeper), objects[i], why);
-        if (appended != Given::done) return appended == Given::waiting ? TSUCHI_NOT_READY : TSUCHI_INVALID;
-    }
-    return TSUCHI_OK;
+    const char *name_texts[kMost];
+    for (uint32_t i = 0; i < count; ++i) name_texts[i] = names[i].text;
+    return admit_scenes(owner, count, name_texts, paths, handles, objects);
 }
 
 TSUCHI_Result reserve_preview_area(uint64_t key, uint32_t* area) {

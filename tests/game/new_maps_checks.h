@@ -612,45 +612,46 @@ void mapping() {
     }
 
     // ---- Several mods: each map its own number, and one map too many -------------------------------
-    // All built for area 5: the first has it, and the others are given the lowest number no map has, which their files
-    // are renamed for. The made-up game's table has five numbers a map can have.
+    // All built for area 5: the first has it, and the others are given the lowest patched number no map has, then the
+    // lowest free one, which their files are renamed for: the free numbers are kept for maps with nights while patched
+    // ones are left. The made-up game's table has five numbers a map can have.
     one_map("nm.b", 'B', 5, "Hills"), one_map("nm.c", 'C', 5), one_map("nm.d", 'D', 5), one_map("nm.e", 'E', 5, "Shore"), one_map("nm.f", 'F', 5);
     run();
-    CHECK(level_of("nm.a:one") == "Area005_P" && level_of("nm.b:one") == "Area007_P" && level_of("nm.c:one") == "Area008_P" && level_of("nm.d:one") == "Area009_P" &&
-          level_of("nm.e:one") == "Area013_P" && tsuchi::new_map_count() == 5 && tsuchi::package_name_counts().maps == 4);
+    CHECK(level_of("nm.a:one") == "Area005_P" && level_of("nm.b:one") == "Area013_P" && level_of("nm.c:one") == "Area007_P" && level_of("nm.d:one") == "Area008_P" &&
+          level_of("nm.e:one") == "Area009_P" && tsuchi::new_map_count() == 5 && tsuchi::package_name_counts().maps == 4);
     CHECK(problem("nm.f") == "mod.json: \"new_maps\": one: the game has no free area for it: all 5 are other maps'" && level_of("nm.f:one") == "<not found>" && scene_count() == 7);
-    CHECK(saved_record(record_at) == "{\"areas\": {\"5\": {\"map\": \"nm.a:one\", \"used\": true}, \"7\": {\"map\": \"nm.b:one\", \"used\": false}, \"8\": {\"map\": \"nm.c:one\", \"used\": false}, "
-                                   "\"9\": {\"map\": \"nm.d:one\", \"used\": false}, \"13\": {\"map\": \"nm.e:one\", \"used\": false}}}\n");
-    CHECK(base_row(u"Area007_00") == "Area007_P/1" && base_row(u"Area013_00") == "Area013_P/1" && tsuchi::host.text->get(mod, "MapName", "Area007_00", text, sizeof text, &needed) == TSUCHI_OK &&
+    CHECK(saved_record(record_at) == "{\"areas\": {\"5\": {\"map\": \"nm.a:one\", \"used\": true}, \"7\": {\"map\": \"nm.c:one\", \"used\": false}, \"8\": {\"map\": \"nm.d:one\", \"used\": false}, "
+                                   "\"9\": {\"map\": \"nm.e:one\", \"used\": false}, \"13\": {\"map\": \"nm.b:one\", \"used\": false}}}\n");
+    CHECK(base_row(u"Area007_00") == "Area007_P/1" && base_row(u"Area013_00") == "Area013_P/1" && tsuchi::host.text->get(mod, "MapName", "Area013_00", text, sizeof text, &needed) == TSUCHI_OK &&
           !std::strcmp(text, "Hills"));
     // The same numbers in the next run. A game that does not lead to its keeper of scenes the usual way has it found among its objects.
     fake::put(running.instance + t::game_instance::scene_manager, old_keeper);
     run();
-    CHECK(level_of("nm.a:one") == "Area005_P" && level_of("nm.b:one") == "Area007_P" && level_of("nm.e:one") == "Area013_P" && problem("nm.f").find("no free area") != std::string::npos &&
+    CHECK(level_of("nm.a:one") == "Area005_P" && level_of("nm.b:one") == "Area013_P" && level_of("nm.e:one") == "Area009_P" && problem("nm.f").find("no free area") != std::string::npos &&
           scene_count() == 7);
     fake::put(running.instance + t::game_instance::scene_manager, keeper);
     // A map whose mod is gone and that never got as far as a save gives its number up to the next map that needs it,
     // and does not get it back from that map.
     absent("nm.d");
     run();
-    CHECK(level_of("nm.f:one") == "Area009_P" && level_of("nm.a:one") == "Area005_P" && level_of("nm.d:one") == "<not found>" && problem("nm.f") == "<running>");
+    CHECK(level_of("nm.f:one") == "Area008_P" && level_of("nm.a:one") == "Area005_P" && level_of("nm.d:one") == "<not found>" && problem("nm.f") == "<running>");
     one_map("nm.d", 'D', 5);
     run();
-    CHECK(level_of("nm.f:one") == "Area009_P" && problem("nm.d") == "mod.json: \"new_maps\": one: the game has no free area for it: all 5 are other maps'");
+    CHECK(level_of("nm.f:one") == "Area008_P" && problem("nm.d") == "mod.json: \"new_maps\": one: the game has no free area for it: all 5 are other maps'");
     // All five in the menu, in the order they were given their numbers. The story's bases reach the patched number.
     for (uint32_t area : {7, 8, 9}) unlock_area(base_states, area);
     const uint64_t full = menu_of();
     game_opens(full);
-    CHECK(log_is("add:Area007_P link:Area007_P add:Area008_P link:Area008_P add:Area013_P link:Area013_P add:Area009_P link:Area009_P rows:1,2,3,10,4,6 "));
+    CHECK(log_is("add:Area013_P link:Area013_P add:Area007_P link:Area007_P add:Area009_P link:Area009_P add:Area008_P link:Area008_P rows:1,2,3,10,4,6 "));
     CHECK(story_bases_given == int32_t(t::constant::story_area_bases)); // as many bases as the story gives its own areas
     game_ends(full);
     steps(1);
-    CHECK(log_is("end ") && saved_record(record_at).find("\"9\": {\"map\": \"nm.f:one\", \"used\": true}") != std::string::npos);
+    CHECK(log_is("end ") && saved_record(record_at).find("\"8\": {\"map\": \"nm.f:one\", \"used\": true}") != std::string::npos);
     // A map whose mod is gone and that a save may hold progress of keeps its number: nobody else gets it, and it
     // has it again when its mod is back.
     absent("nm.a");
     run();
-    CHECK(level_of("nm.a:one") == "<not found>" && level_of("nm.b:one") == "Area007_P" && tsuchi::new_map_count() == 4 &&
+    CHECK(level_of("nm.a:one") == "<not found>" && level_of("nm.b:one") == "Area013_P" && tsuchi::new_map_count() == 4 &&
           problem("nm.d") == "mod.json: \"new_maps\": one: the game has no free area for it: all 5 are other maps'");
     CHECK(tale.travel(mod, "nm.a:one", -1) == TSUCHI_NOT_FOUND && saved_record(record_at).find("\"5\": {\"map\": \"nm.a:one\", \"used\": true}") != std::string::npos);
     // With the mod gone the game is given nothing of its map: the menu does not list the area, and the world is told by its level's name.
@@ -688,6 +689,69 @@ void mapping() {
     disk.files[record_at]=kept_before;
     restart_records(record_at);
     run();
+
+    // ---- Maps with night expeditions take only the free numbers ---------------------------------------
+    // On a record and mods of their own, which are put back after. In the made-up game 13 is the one patched number.
+    // Its night presets are only there to be found: giving a map its number calls none of them.
+    {
+        static int preset_calls;
+        preset_calls = 0;
+        const auto old_find = t::fn::night_preset_find;
+        const auto old_alloc = t::fn::night_preset_alloc_slot;
+        const auto old_free = t::fn::night_preset_free_slot;
+        const auto old_construct = t::fn::night_preset_construct;
+        const auto old_copy = t::fn::night_preset_copy;
+        const auto old_destroy = t::fn::night_preset_destroy;
+        t::fn::night_preset_find = [](void*, uint64_t, int32_t) -> void* { return ++preset_calls, nullptr; };
+        t::fn::night_preset_alloc_slot = [](void*) -> int32_t { return ++preset_calls, -1; };
+        t::fn::night_preset_free_slot = [](void*, int32_t) { ++preset_calls; };
+        t::fn::night_preset_construct = [](void*, void*) { ++preset_calls; };
+        t::fn::night_preset_copy = [](void*, void*, const void*, int32_t) { return ++preset_calls, false; };
+        t::fn::night_preset_destroy = [](void*) { ++preset_calls; };
+        std::map<std::string, std::string> set_aside;
+        for (const std::string& id : made) {
+            const auto file = disk.files.find(mods_at + id + "/mod.json");
+            if (file != disk.files.end()) set_aside[id] = file->second, disk.files.erase(file);
+        }
+        const std::string kept_record = disk.files[record_at];
+        const auto start_with = [&](const std::string& record) {
+            tsuchi::forget_mods();
+            if (record.empty()) disk.files.erase(record_at);
+            else disk.files[record_at] = record;
+            restart_records(record_at);
+            run();
+        };
+        const auto with_nights = [&](const std::string& id, char folder, int area) {
+            declare(id, "{\"one\": {\"name\": \"Dusk\", " + built(folder, area) +
+                            ", \"night\": [{\"preset\": \"/N/T.T\", \"row\": \"One\", \"difficulty\": 1}]}}");
+        };
+        // Each has its built number when that is a free one, or else the lowest free one. A fifth is refused, though
+        // 13 has no map, and a map without nights still takes 13.
+        with_nights("nm.n1", 'A', 13), with_nights("nm.n2", 'B', 8), with_nights("nm.n3", 'C', 13), with_nights("nm.n4", 'D', 5), with_nights("nm.n5", 'E', 13);
+        one_map("nm.z", 'F', 5);
+        start_with("");
+        CHECK(level_of("nm.n1:one") == "Area005_P" && level_of("nm.n2:one") == "Area008_P" && level_of("nm.n3:one") == "Area007_P" && level_of("nm.n4:one") == "Area009_P");
+        CHECK(problem("nm.n5") == "mod.json: \"new_maps\": one: no area is left for a map with night expeditions: Tsuchi runs those only at areas 5, 7, 8 and 9" &&
+              level_of("nm.n5:one") == "<not found>" && level_of("nm.z:one") == "Area013_P");
+        for (const char* id : {"nm.n2", "nm.n3", "nm.n4", "nm.n5", "nm.z"}) absent(id);
+        // Progress under a patched number stays there, and the map with nights it belongs to is refused.
+        start_with("{\"areas\": {\"13\": {\"map\": \"nm.n1:one\", \"used\": true}}}\n");
+        CHECK(problem("nm.n1") == "mod.json: \"new_maps\": one: the player's progress in it is kept under area 13, and Tsuchi runs maps with night expeditions only at areas 5, 7, 8 and 9" &&
+              level_of("nm.n1:one") == "<not found>" && saved_record(record_at) == "{\"areas\": {\"13\": {\"map\": \"nm.n1:one\", \"used\": true}}}\n");
+        // A patched number no save got as far as using is given up for a free one.
+        start_with("{\"areas\": {\"13\": {\"map\": \"nm.n1:one\", \"used\": false}}}\n");
+        CHECK(level_of("nm.n1:one") == "Area005_P" && saved_record(record_at) == "{\"areas\": {\"5\": {\"map\": \"nm.n1:one\", \"used\": false}}}\n");
+        // Without nights, the same map keeps the patched number its progress is under.
+        one_map("nm.n1", 'A', 13);
+        start_with("{\"areas\": {\"13\": {\"map\": \"nm.n1:one\", \"used\": true}}}\n");
+        CHECK(level_of("nm.n1:one") == "Area013_P");
+        absent("nm.n1");
+        for (const auto& [id, text_of_mod] : set_aside) disk.files[mods_at + id + "/mod.json"] = text_of_mod;
+        start_with(kept_record);
+        CHECK(level_of("nm.a:one") == "Area005_P" && saved_record(record_at) == kept_before && preset_calls == 0);
+        t::fn::night_preset_find = old_find, t::fn::night_preset_alloc_slot = old_alloc, t::fn::night_preset_free_slot = old_free;
+        t::fn::night_preset_construct = old_construct, t::fn::night_preset_copy = old_copy, t::fn::night_preset_destroy = old_destroy;
+    }
 
     // ---- What the list of areas and the radar show for a map -----------------------------------------
     // Until here the made-up game had none of the five tables that is kept in, and every map waited for them.
@@ -1269,6 +1333,38 @@ void mapping() {
     t::fn::find_table_row = atlas.find_before, t::fn::add_table_row = atlas.add_before;
     fake::put(table_functions+t::data_table_table::add_row, reinterpret_cast<uint64_t>(atlas.add_before));
     atlas.hidden_table = atlas.refused_table = atlas.tracked_table = 0;
+    // ---- A Dandori stage's scenes, given before the game has built its list of scenes, as on the Switch 2 Edition:
+    // they are checked and kept, wait, and go in the list on a frame after it is built ----
+    {
+        fake::bit_field(scene_type, u"bVariableOpenLevel", 0x68, 0, 0xFF);
+        const uint64_t cave_root = fake::object(u"SD_Cave", scene_type, 0x80);
+        const uint64_t stage = fake::object(u"SD_CaveVS_W", scene_type, 0x80), stage_floor = fake::object(u"SD_CaveVS_W_F00", scene_type, 0x80);
+        fake::put(stage + t::scene_data::parent, cave_root);
+        fake::put(stage_floor + t::scene_data::parent, stage), fake::put(stage_floor + t::scene_data::counts, tally);
+        fake::put(stage_floor + t::scene_data::world, fake::name(u"/W/DDB_W_P.DDB_W_P"));
+        for (const auto& [at, scene] : {std::pair<std::u16string, uint64_t>{u"/W/SD_CaveVS_W", stage}, {u"/W/SD_CaveVS_W_F00", stage_floor}})
+            shelf.assets[fake::engine_name(const_cast<char16_t*>(at.data()), at.size(), 1)] = scene;
+        const int32_t listed = scene_count();
+        const uint32_t waited = tsuchi::new_map_counts().scenes_waited;
+        const uint8_t ready = fake::get<uint8_t>(keeper + t::scene_manager::ready);
+        fake::put<uint8_t>(keeper + t::scene_manager::ready, 0);
+        uint64_t given_scene = 0, given_floor = 0;
+        CHECK(tsuchi::give_stage_scenes(mod, "CaveVS_W", "SD_Cave", "/W/SD_CaveVS_W", "/W/SD_CaveVS_W_F00", "/W/DDB_W_P", given_scene, given_floor) == TSUCHI_OK);
+        CHECK(given_scene == stage && given_floor == stage_floor && scene_count() == listed && tsuchi::new_map_counts().scenes_waited == waited + 1);
+        steps(40);
+        CHECK(scene_count() == listed); // the list is not built yet
+        fake::put<uint8_t>(keeper + t::scene_manager::ready, ready);
+        steps(31);
+        const auto listed_now = [&](uint64_t scene) {
+            for (int32_t i = 0; i < scene_count(); ++i) if (scene_at(i) == scene) return true;
+            return false;
+        };
+        CHECK(scene_count() == listed + 2 && listed_now(stage) && listed_now(stage_floor));
+        // Given again once the list is there, they are found in it and nothing waits.
+        CHECK(tsuchi::give_stage_scenes(mod, "CaveVS_W", "SD_Cave", "/W/SD_CaveVS_W", "/W/SD_CaveVS_W_F00", "/W/DDB_W_P", given_scene, given_floor) == TSUCHI_OK);
+        CHECK(scene_count() == listed + 2 && tsuchi::new_map_counts().scenes_waited == waited + 1);
+        fake::put<int32_t>(scenes_at + t::array::count, listed);
+    }
     // What comes after finds the game and the mods as these checks found them.
     tsuchi::forget_mods();
     for (const std::string& id : made) absent(id);

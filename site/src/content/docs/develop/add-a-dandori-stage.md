@@ -3,7 +3,8 @@ title: Add a Dandori stage
 description: Add a destination to a Dandori Battle or Dandori Challenge menu.
 ---
 
-New Dandori stage entries are available on game version 1.1.1.
+New Dandori stage entries are available on game version 1.1.1 or 2.0.0. They aren't supported on Pikmin 4
+Nintendo Switch 2 Edition or its demo yet.
 
 Cook a world with the game rule, start points, and placements for your stage. Include
 the stage's parent scene, floor scene, and placement counts in your mod's

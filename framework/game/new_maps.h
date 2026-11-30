@@ -60,6 +60,7 @@ struct NewMapCounts {
     uint32_t panels_scrolled;                      // times a list longer than its panel was moved to follow the player
     uint32_t bases_grown;                          // stories whose array of bases was made long enough for the patched numbers
     uint32_t scenes_added, scenes_found;           // scenes put in the game's list, and scenes that were in it already
+    uint32_t scenes_waited;                        // stages and caves whose scenes waited for the game's list
     uint32_t scenes_waiting;                       // maps whose scene the game has not been given yet, now
     uint32_t scene_list;                           // how long the game's list was when last looked at
     uint32_t base_rows_made, base_rows_found, base_rows_failed; // rows of the game's table of bases

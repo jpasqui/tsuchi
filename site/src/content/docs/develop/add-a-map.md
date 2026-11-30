@@ -7,6 +7,11 @@ description: Add an area with its own progress and travel destination.
 Check each new destination in the game version you target before you publish it.
 :::
 
+:::caution[Switch 2 Edition]
+New areas aren't supported on Pikmin 4 Nintendo Switch 2 Edition or its demo yet. In our tests in
+an emulator, the game crashed or froze with an added area.
+:::
+
 Before you start, [create your mod](/develop/first-mod/), then make your area's files with
 Kadan or your own tools. You'll need a scene asset, first base, ground, placement lists,
 and navigation in the game's formats. Build lighting and navigation for your area before
@@ -89,6 +94,10 @@ Tsuchi can give out 23 numbers on version 1.1.1 of the game, so 23 added areas c
 once. Without Tsuchi's patch installed, or on a game version that doesn't support it yet,
 only 5, 7, 8, and 9 are given out.
 
+An area with Night Expeditions only gets 5, 7, 8, or 9. A night at number 15 got stuck
+loading in our test, and we haven't tried the other numbers from 13 to 31. Other areas take
+those numbers first, so up to four areas with Night Expeditions can run at once.
+
 ## Pictures
 
 Give object paths for `preview` and the radar's `texture`. Set the radar's `size` to the
@@ -121,7 +130,8 @@ collected records, or completion percentages.
 
 ## Other expedition menus
 
-The Olimar and Night Expedition entries are available on game version 1.1.1.
+The Night Expedition entries are available on game version 1.1.1 or 2.0.0. The Olimar entries have only been
+checked in the game on version 1.1.1.
 
 Set `"explore": false` for a world meant only for Night Expeditions or Olimar. It
 keeps the area out of daytime Explore and `story.travel`.

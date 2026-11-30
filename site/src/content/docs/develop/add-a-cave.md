@@ -4,8 +4,9 @@ description: Add a story cave with its own floors, entrance, and progress.
 ---
 
 :::caution[WIP]
-New caves are available on game version 1.1.1. They have been checked in the game with a two-floor test
-cave. Check yours the same way before you publish it.
+New caves are available on game version 1.1.1 or 2.0.0. They have been checked in the game on both with a
+two-floor test cave. Check yours the same way before you publish it. They aren't supported on Pikmin 4 Nintendo
+Switch 2 Edition or its demo yet.
 :::
 
 A cave is a parent scene and one floor scene for each floor, like the game's own caves. Cook a world for

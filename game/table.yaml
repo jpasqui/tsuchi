@@ -1168,7 +1168,7 @@ structs:
   night_preset_cache:
     fields: {manager_in_instance: 0x320, rows_in_manager: 0x198}
   native_sparse_hash:
-    fields: {max_slots: 0xC, max_bits: 0x2C, inline_bucket: 0x38, heap_buckets: 0x40, bucket_count: 0x48}
+    fields: {max_slots: 0xC, max_bits: 0x2C, first_free: 0x30, inline_bucket: 0x38, heap_buckets: 0x40, bucket_count: 0x48}
   night_preset_pair:
     size: 0xC0
     fields: {row: 0x8, next: 0xB8, bucket: 0xBC}

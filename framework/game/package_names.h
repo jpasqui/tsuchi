@@ -24,6 +24,9 @@ bool map_files_renamable();
 // tells whether any was found.
 bool renumber_area(const char* text, uint32_t from, uint32_t to, char* out, size_t capacity, bool* changed = nullptr);
 
+// Writes the given path of a package that the named mod owns and whose area number changed.
+bool renamed_map_package(const char* mod, const char* package, char* out, size_t capacity);
+
 struct PackageNameCounts {
     uint32_t maps;         // maps whose files are renamed
     uint32_t loads;        // loads whose name or file the framework changed

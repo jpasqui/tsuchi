@@ -18,7 +18,7 @@ alignas(16) uint8_t memory[16384]{};
 uint64_t base = reinterpret_cast<uint64_t>(memory);
 size_t used = 0x400;
 uint64_t asset_table = 0, type = 0, authored = 0, area = 0;
-int destroyed = 0, freed = 0, failures = 0;
+int destroyed = 0, freed = 0, released = 0, failures = 0;
 bool refuse_copy = false;
 bool show_title = false, transitioning = false;
 std::map<std::string, uint32_t> names;
@@ -183,6 +183,8 @@ bool name_is(Name name, const char* text) { return pack(name) == pack(intern(tex
 bool at_title() { return show_title; }
 bool world_name(Name& out) { out = intern(show_title ? "Title_P" : "Area500_P"); return true; }
 bool busy_with_saves_or_scenes() { return transitioning; }
+void* engine_memory(uint64_t bytes) { return reinterpret_cast<void*>(make(size_t(bytes))); }
+void release_engine_memory(void* block) { if (block) ++released; }
 }
 
 int main() {
@@ -292,5 +294,51 @@ int main() {
     EXPECT(!find_stage_preset(manager_pointer, pack(floor), -1) && destroyed == 4 && freed == 4);
     EXPECT(!find_stage_preset(manager_pointer, pack(battle_floor), -1));
     EXPECT(find_stage_preset(manager_pointer, pack(stock_level), 0) == reinterpret_cast<void*>(grown + t::night_preset_pair::row));
+
+    // A build with no AllocateIndex of the cache's element size: the framework takes the slot as the engine's sparse
+    // array does, the next one within the array's room, then a free one from the engine's free list.
+    t::fn::night_preset_alloc_slot = nullptr;
+    EXPECT(night_presets_supported());
+    show_title = false;
+    const uint64_t second = make(0x100);
+    put(instance + t::night_preset_cache::manager_in_instance, second);
+    const uint64_t cache_two = second + t::night_preset_cache::rows_in_manager;
+    const uint64_t stock_two = make_map(cache_two, 1, 2, t::night_preset_pair::size);
+    put(stock_two, pack(stock_key));
+    put(stock_two + t::night_preset_pair::next, int32_t(-1));
+    put(stock_two + t::night_preset_pair::bucket, int32_t(0));
+    put(authored + t::night_preset_row::camp, int32_t(0));
+    put(authored + t::night_preset_row::points, int32_t(250));
+    EXPECT(publish_night_preset(&owner, level, 0, asset, "Donor", 0) == TSUCHI_OK);
+    EXPECT(get<int32_t>(cache_two + t::row_list::slot_count) == 2 && get<int32_t>(cache_two + t::row_list::bit_count) == 2 &&
+           (get<uint32_t>(cache_two + t::row_list::used_bits) & 2u) &&
+           find_stage_preset(reinterpret_cast<void*>(second), pack(level), 0) == reinterpret_cast<void*>(stock_two + t::night_preset_pair::size + t::night_preset_pair::row));
+    remove_night_presets(&owner);
+    reap_night_presets();
+    // The engine frees a slot onto its free list: the slot's first words are the link, previous then next.
+    put(cache_two + t::native_sparse_hash::first_free, int32_t(1));
+    put(stock_two + t::night_preset_pair::size, int32_t(-1)), put(stock_two + t::night_preset_pair::size + 4, int32_t(-1));
+    put(bucket(cache_two), int32_t(0));
+    EXPECT(publish_night_preset(&owner, level, 0, asset, "Donor", 0) == TSUCHI_OK);
+    EXPECT(get<int32_t>(cache_two + t::row_list::slot_count) == 2 && get<int32_t>(cache_two + t::row_list::free_count) == 0 &&
+           get<int32_t>(cache_two + t::native_sparse_hash::first_free) == -1 && (get<uint32_t>(cache_two + t::row_list::used_bits) & 2u));
+    // Full, away from the title: the array is not moved.
+    remove_night_presets(&owner);
+    reap_night_presets();
+    put(cache_two + t::native_sparse_hash::first_free, int32_t(-1)), put(cache_two + t::row_list::free_count, int32_t(0));
+    put(cache_two + t::row_list::slot_count, int32_t(1)), put(cache_two + t::row_list::bit_count, int32_t(1));
+    put(cache_two + t::row_list::used_bits, 1u), put(cache_two + t::native_sparse_hash::max_slots, int32_t(1));
+    put(cache_two + t::native_sparse_hash::max_bits, int32_t(32));
+    put(bucket(cache_two), int32_t(0));
+    EXPECT(publish_night_preset(&owner, level, 0, asset, "Donor", 0) != TSUCHI_OK);
+    EXPECT(slots(cache_two) == stock_two && get<int32_t>(cache_two + t::row_list::slot_count) == 1);
+    // At the title, the array is grown, the stock row copied, and the old array given back.
+    show_title = true;
+    EXPECT(publish_night_preset(&owner, level, 0, asset, "Donor", 0) == TSUCHI_OK);
+    const uint64_t moved = slots(cache_two);
+    EXPECT(moved != stock_two && released == 1 && get<int32_t>(cache_two + t::native_sparse_hash::max_slots) == 2 &&
+           get<uint64_t>(moved) == pack(stock_key) && get<int32_t>(cache_two + t::row_list::slot_count) == 2 &&
+           find_stage_preset(reinterpret_cast<void*>(second), pack(level), 0) == reinterpret_cast<void*>(moved + t::night_preset_pair::size + t::night_preset_pair::row));
+    remove_night_presets(&owner);
     return failures ? 1 : 0;
 }

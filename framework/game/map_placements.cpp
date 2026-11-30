@@ -34,6 +34,7 @@
 #include "map_tools.h"
 #include "names.h"
 #include "objects.h"
+#include "package_names.h"
 #include "reflect.h"
 #include "registry.h"
 #include "services.h"
@@ -334,10 +335,12 @@ void give_list(const Wanted& from, const char* package, uint64_t keeper, uint64_
     // The asset is named as the engine names one: the package's path, a dot, and the last part of the path again.
     Text path;
     TSUCHI_Object asset{};
-    const char* leaf = package;
-    for (const char* at = package; *at; ++at)
+    char renamed[512];
+    const char* load_package = renamed_map_package(mod_id(mod), package, renamed, sizeof renamed) ? renamed : package;
+    const char* leaf = load_package;
+    for (const char* at = load_package; *at; ++at)
         if (*at == '/') leaf = at + 1;
-    const TSUCHI_Result loaded = join(path, package, ".", leaf) ? host.asset->load(mod, path.get(), &asset) : TSUCHI_NO_MEMORY;
+    const TSUCHI_Result loaded = join(path, load_package, ".", leaf) ? host.asset->load(mod, path.get(), &asset) : TSUCHI_NO_MEMORY;
     path.clear();
     if (loaded != TSUCHI_OK) return refuse(loaded == TSUCHI_NO_MEMORY ? "there is no memory for it" : "it could not be loaded");
     const uint64_t named = game::from_handle(asset.id), type = game::type_of(named);
@@ -425,7 +428,10 @@ void placements_look(uint64_t world, const char* map, bool (*failed)(uint64_t pa
         if (wanted[i].done_in == world) continue;
         wanted[i].done_in = world;
         const Wanted from = wanted[i];
-        if (!content_path::same(from.entry->find("map")->text, map) || failed(from.part) || !placement_mode_matches(*from.entry)) continue;
+        const char* manifest_map = from.entry->find("map")->text;
+        char renamed[512];
+        if (renamed_map_package(mod_id(from.mod), manifest_map, renamed, sizeof renamed)) manifest_map = renamed;
+        if (!content_path::same(manifest_map, map) || failed(from.part) || !placement_mode_matches(*from.entry)) continue;
         for (const Json* list = from.entry->find("placements")->first; list; list = list->next) give_list(from, list->text, made_by, address, map);
     }
 }
