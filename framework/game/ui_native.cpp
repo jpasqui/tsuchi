@@ -46,15 +46,20 @@ struct Row {
     uint64_t widget, label, value, selector, inner, left, right;
     Text caption, value_text;
     Texts labels;
-    uint32_t choice;
+    uint32_t choice, native_index;
     int64_t integer, minimum, maximum, step;
-    bool rendered, message_fit;
+    bool rendered, message_fit, disabled, styled_disabled;
     float wrap_width;
+    UiLabelFitStamp fit;
+};
+struct Category {
+    uint64_t widget, title, panel, rows_data;
+    uint32_t heading, count;
     UiLabelFitStamp fit;
 };
 struct View {
     TSUCHI_Mod* mod;
-    uint64_t screen, host, tree, parent, scroll, category, group, baseline_group, source_data, rows_data;
+    uint64_t screen, host, tree, parent, scroll, group, baseline_group, source_data;
     Array before;
     int32_t before_selected, before_previous;
     float scroll_x, scroll_y, total, viewport;
@@ -67,8 +72,8 @@ struct View {
     uint64_t layout_epoch, layout_revision;
     bool measuring;
     List<Row> rows;
+    List<Category> categories;
     UiFooterLease footer;
-    UiLabelFitStamp heading_fit;
 };
 void report(View& view, bool warm, uint64_t build_us, uint64_t install_us);
 constexpr uint32_t cache_size = 8;
@@ -91,6 +96,17 @@ bool associated(const View& view) {
         child(tree, t::ui_tree::root) == parent && child(host, t::ui_host::scroll) == scroll;
 }
 bool building(const View& view) { return !view.retired && mod_usable(view.mod) && associated(view); }
+bool categories_live(const View& view) {
+    for (uint32_t i = 0; i < view.categories.count; ++i)
+        if (!live(view.categories[i].widget)) return false;
+    return true;
+}
+uint32_t extent(const View& view, uint32_t row) {
+    return row + (view.categories[0].heading == kUiNoSelection ? 1 : 0);
+}
+int32_t focus_index(const View& view, uint32_t row) {
+    return row < view.rows.count && view.rows[row].kind != UiKind::heading ? int32_t(view.rows[row].native_index) : -1;
+}
 bool installed(const View& view) {
     const uint64_t host = live(view.host);
     return host && view.installed && game::read_or<Array>(host + t::ui_mod_list_menu::source).data == view.source_data;
@@ -109,15 +125,18 @@ void free_rows(List<Row>& rows) {
 }
 void finish(View* view) {
     if (--view->calls || view->owned || view->showing || view->delivered) return;
-    if (const uint64_t category = live(view->category)) {
-        if (game::read_or<Array>(category + t::ui_mod_list_category::rows).data == view->rows_data)
-            game::write(category + t::ui_mod_list_category::rows, Array{});
-        game::write<uint64_t>(category + t::ui_mod_list_category::owner, 0);
+    for (uint32_t i = 0; i < view->categories.count; ++i) {
+        const Category& section = view->categories[i];
+        if (const uint64_t category = live(section.widget)) {
+            if (section.rows_data && game::read_or<Array>(category + t::ui_mod_list_category::rows).data == section.rows_data)
+                game::write(category + t::ui_mod_list_category::rows, Array{});
+            game::write<uint64_t>(category + t::ui_mod_list_category::owner, 0);
+        }
+        if (section.rows_data) game::release_engine_memory(reinterpret_cast<void*>(section.rows_data));
     }
     if (view->source_data) game::release_engine_memory(reinterpret_cast<void*>(view->source_data));
-    if (view->rows_data) game::release_engine_memory(reinterpret_cast<void*>(view->rows_data));
     ui_mod_list_native_unpin(view->host, view->group);
-    free_rows(view->rows); release(view);
+    view->categories.clear(); free_rows(view->rows); release(view);
 }
 void restore(View& view) {
     const bool was_installed = view.installed;
@@ -209,24 +228,50 @@ uint64_t named(uint64_t widget, const char* name) {
     }
     return 0;
 }
+void string_value(uint8_t* string, const char16_t* units, int32_t length) {
+    const uint64_t data = reinterpret_cast<uint64_t>(units);
+    memcpy(string + t::array::data, &data, 8); memcpy(string + t::array::count, &length, 4); memcpy(string + t::array::max, &length, 4);
+}
 bool make_text(const char* text, game::EngineText& made) {
     char16_t units[1283]; size_t count = 0;
     if (!game::utf8_to_units(text, units, 1282, count)) return false;
     units[count] = 0;
     alignas(8) uint8_t string[t::array::size]{};
-    const uint64_t data = reinterpret_cast<uint64_t>(units); const int32_t length = int32_t(count + 1);
-    memcpy(string + t::array::data, &data, 8); memcpy(string + t::array::count, &length, 4); memcpy(string + t::array::max, &length, 4);
+    string_value(string, units, int32_t(count + 1));
     made = t::fn::text_from_string(string); return true;
 }
-bool label(View& view, uint64_t handle, const char* text) {
+template<class MakeText>
+bool draw_label(View& view, uint64_t handle, MakeText make) {
     const bool active = view.showing;
-    const uint64_t widget = live(handle); game::EngineText made{};
-    if (!widget || !make_text(text, made)) return false;
-    const bool allowed = (active ? model(view) : building(view)) && live(handle) == widget;
     const uint64_t opened = view.used;
-    if (allowed) { invalidate_layout(view); t::fn::rich_text_set(reinterpret_cast<void*>(widget), &made); }
+    const uint64_t widget = live(handle); game::EngineText made{};
+    if (!widget || !make(made)) return false;
+    const auto current = [&] { return view.used == opened && (active ? model(view) : building(view)) && live(handle) == widget; };
+    const bool allowed = current();
+    if (allowed) {
+        invalidate_layout(view);
+        t::fn::rich_text_set(reinterpret_cast<void*>(widget), &made);
+    }
     game::drop_shared(made.counter());
-    return allowed && view.used == opened && (active ? model(view) : building(view)) && live(handle) == widget;
+    return allowed && current();
+}
+bool label(View& view, uint64_t handle, const char* text) {
+    return draw_label(view, handle, [&](game::EngineText& made) { return make_text(text, made); });
+}
+bool disabled_label(View& view, uint64_t handle) {
+    return draw_label(view, handle, [](game::EngineText& made) {
+        if (t::bound(t::fn::ui_footer_lookup) && t::bound(t::fn::text_display_string)) {
+            const char16_t space[] = u"Option", key[] = u"Settings_Item_Gyro01_02";
+            alignas(8) uint8_t name_space[t::array::size]{}, name[t::array::size]{};
+            string_value(name_space, space, sizeof space / sizeof *space);
+            string_value(name, key, sizeof key / sizeof *key);
+            made = t::fn::ui_footer_lookup(name_space, name, 0, 0, 0);
+            const auto value = reinterpret_cast<uint64_t>(t::fn::text_display_string(&made));
+            if (value && game::read_or<int32_t>(value + t::array::count) > 1) return true;
+            game::drop_shared(made.counter());
+        }
+        return make_text("Setting Disabled", made);
+    });
 }
 bool append(View& view, uint64_t widget, const char* text) {
     game::EngineText made{};
@@ -254,9 +299,11 @@ void integer_text(int64_t value, char out[21]) {
 }
 bool copy_shape(const UiScreen& screen, List<Row>& rows) {
     if (!screen.controls.count || screen.controls.count > t::constant::ui_mod_list_rows_limit || !rows.reserve(screen.controls.count)) return false;
+    uint32_t native_index = 0;
     for (uint32_t i = 0; i < screen.controls.count; ++i) {
         const UiControl& control = screen.controls[i]; Row row{};
-        row.kind = control.kind; row.choice = control.selected;
+        row.kind = control.kind; row.choice = control.selected; row.disabled = control.disabled;
+        if (row.kind != UiKind::heading) row.native_index = native_index++;
         row.integer = control.integer; row.minimum = control.minimum; row.maximum = control.maximum; row.step = control.step;
         char number[21]; integer_text(control.integer, number);
         const char* value = control.number.enabled ? control.text.get() : control.kind == UiKind::integer ? number : control.kind == UiKind::text ? control.text.get() : control.kind == UiKind::button ? (control.text.get()[0] ? control.text.get() : "Select") : "";
@@ -278,28 +325,29 @@ bool same_layout(const View& view, const List<Row>& rows) {
     }
     return true;
 }
-bool build(View& view) {
-    const uint64_t host = live(view.host), kind = child(host, t::ui_mod_list_menu::category_class);
-    if (!kind || !pin(view, host) || !pin(view, kind)) return false;
-    ui_native_seed_class(category_class, kind);
+bool build_category(View& view, Category& section, uint64_t host, uint64_t kind) {
     const uint64_t category = reinterpret_cast<uint64_t>(t::fn::ui_create_widget(reinterpret_cast<void*>(host), reinterpret_cast<void*>(kind), nullptr));
-    view.category = game::to_handle(category);
+    section.widget = game::to_handle(category);
     if (!building(view) || !category || !game::is_a(category, category_class) || !pin(view, category)) return false;
     const uint64_t title = named(category, t::name::ui_mod_list_title_child), panel = named(category, t::name::ui_mod_list_panel_child);
     if (panel) ui_native_seed_class(panel_class, game::class_of(panel));
     if (!title || !panel || !game::is_a(panel, panel_class) ||
         !game::write<uint64_t>(category + t::ui_mod_list_category::title, title) ||
         !game::write<uint64_t>(category + t::ui_mod_list_category::panel, panel)) return false;
+    section.title = game::to_handle(title); section.panel = game::to_handle(panel);
+    if (section.heading != kUiNoSelection) view.rows[section.heading].widget = section.widget;
     const Array empty = game::read_or<Array>(category + t::ui_mod_list_category::rows);
     if (empty.data || empty.count || empty.capacity) return false;
-    view.rows_data = reinterpret_cast<uint64_t>(game::engine_memory(uint64_t(view.rows.count) * 8));
-    view.source_data = reinterpret_cast<uint64_t>(game::engine_memory(8));
-    if (!view.rows_data || !view.source_data || !building(view)) return false;
-    const uint64_t row_kind = child(category, t::ui_mod_list_category::row_class);
-    if (!row_kind || !pin(view, row_kind)) return false;
-    ui_native_seed_class(row_class, row_kind);
-    for (uint32_t i = 0; i < view.rows.count && building(view); ++i) {
-        Row& row = view.rows[i];
+    const uint32_t first = section.heading == kUiNoSelection ? 0 : section.heading + 1;
+    const uint64_t row_kind = section.count ? child(category, t::ui_mod_list_category::row_class) : 0;
+    if (section.count) {
+        if (!row_kind || !pin(view, row_kind)) return false;
+        ui_native_seed_class(row_class, row_kind);
+        section.rows_data = reinterpret_cast<uint64_t>(game::engine_memory(uint64_t(section.count) * 8));
+        if (!section.rows_data || !building(view)) return false;
+    }
+    for (uint32_t i = 0; i < section.count && building(view); ++i) {
+        Row& row = view.rows[first + i];
         const uint64_t widget = reinterpret_cast<uint64_t>(t::fn::ui_create_widget(reinterpret_cast<void*>(host), reinterpret_cast<void*>(row_kind), nullptr));
         row.widget = game::to_handle(widget);
         if (!widget || !game::is_a(widget, row_class) || !pin(view, widget)) return false;
@@ -320,22 +368,44 @@ bool build(View& view) {
         if (!game::write<uint8_t>(widget + t::ui_mod_list_row::kind, uint8_t(t::constant::ui_mod_list_item)) ||
             !game::write<uint8_t>(widget + t::ui_mod_list_row::parent, 0) ||
             !game::write<int32_t>(widget + t::ui_mod_list_row::count, -1) ||
-            !game::write<uint8_t>(widget + t::ui_mod_list_row::enabled, row.kind != UiKind::text) ||
+            !game::write<uint8_t>(widget + t::ui_mod_list_row::enabled, row.kind != UiKind::text && !row.disabled) ||
             !game::write<uint8_t>(selector + t::ui_mod_list_selector::wrap, 0) ||
             !game::write<uint8_t>(selector + t::ui_mod_list_selector::enabled, 1) ||
             !game::write<uint32_t>(selector + t::ui_mod_list_selector::choice, selected) ||
             !game::write<uint32_t>(widget + t::ui_mod_list_row::shadow, selected)) return false;
         const auto slot = t::fn::ui_add_child(reinterpret_cast<void*>(panel), reinterpret_cast<void*>(widget));
-        if (!slot || !building(view) || !game::write<uint64_t>(view.rows_data + uint64_t(i) * 8, widget)) return false;
+        if (!slot || !building(view) || !game::write<uint64_t>(section.rows_data + uint64_t(i) * 8, widget)) return false;
     }
-    return building(view) && game::write(category + t::ui_mod_list_category::rows, Array{view.rows_data, int32_t(view.rows.count), int32_t(view.rows.count)}) &&
+    const int32_t count = int32_t(section.count);
+    return building(view) && game::write(category + t::ui_mod_list_category::rows, Array{section.rows_data, count, count}) &&
         game::write<uint8_t>(category + t::ui_mod_list_category::kind, uint8_t(t::constant::ui_mod_list_category)) &&
-        game::write<int32_t>(category + t::ui_mod_list_category::span, int32_t(view.rows.count)) &&
-        game::write<uint64_t>(category + t::ui_mod_list_category::owner, host) && game::write<uint64_t>(view.source_data, category);
+        game::write<int32_t>(category + t::ui_mod_list_category::span, count) &&
+        game::write<uint64_t>(category + t::ui_mod_list_category::owner, host);
+}
+bool build(View& view) {
+    const uint64_t host = live(view.host), kind = child(host, t::ui_mod_list_menu::category_class);
+    if (!kind || !pin(view, host) || !pin(view, kind)) return false;
+    ui_native_seed_class(category_class, kind);
+    uint32_t first = 0, heading = kUiNoSelection;
+    for (uint32_t i = 0; i < view.rows.count; ++i) {
+        if (view.rows[i].kind != UiKind::heading) continue;
+        if ((i || heading != kUiNoSelection) && !view.categories.add({0, 0, 0, 0, heading, i - first, {}})) return false;
+        heading = i;
+        first = i + 1;
+    }
+    if (!view.categories.add({0, 0, 0, 0, heading, view.rows.count - first, {}})) return false;
+    view.source_data = reinterpret_cast<uint64_t>(game::engine_memory(uint64_t(view.categories.count) * 8));
+    if (!view.source_data || !building(view)) return false;
+    for (uint32_t i = 0; i < view.categories.count; ++i) {
+        Category& section = view.categories[i];
+        if (!build_category(view, section, host, kind) || !building(view) ||
+            !game::write<uint64_t>(view.source_data + uint64_t(i) * 8, live(section.widget))) return false;
+    }
+    return true;
 }
 bool alive(void* pointer) {
     const auto& view = *static_cast<View*>(pointer);
-    return !view.retired && view.showing && associated(view) && live(view.category) && installed(view) &&
+    return !view.retired && view.showing && associated(view) && categories_live(view) && installed(view) &&
         game::read_or<uint8_t>(live(view.host) + t::ui_host::state) == 1;
 }
 bool fit_message(View& view, Row& row) {
@@ -406,10 +476,10 @@ bool row_art(View& view, Row& row) {
     }
     uint32_t choices = 0;
     for (const char* label = row.labels.first(); label; label = row.labels.after(label)) ++choices;
-    const bool less = row.kind == UiKind::choice ? row.choice > 0 :
-        row.kind == UiKind::integer && uint64_t(row.integer) - uint64_t(row.minimum) >= uint64_t(row.step);
-    const bool more = row.kind == UiKind::choice ? row.choice + 1 < choices :
-        row.kind == UiKind::integer && uint64_t(row.maximum) - uint64_t(row.integer) >= uint64_t(row.step);
+    const bool less = !row.styled_disabled && (row.kind == UiKind::choice ? row.choice > 0 :
+        row.kind == UiKind::integer && uint64_t(row.integer) - uint64_t(row.minimum) >= uint64_t(row.step));
+    const bool more = !row.styled_disabled && (row.kind == UiKind::choice ? row.choice + 1 < choices :
+        row.kind == UiKind::integer && uint64_t(row.maximum) - uint64_t(row.integer) >= uint64_t(row.step));
     const uint64_t left = live(row.left), right = live(row.right);
     if (left && !visible(left, less ? uint32_t(t::constant::widget_shown) : uint32_t(t::constant::widget_hidden))) return false;
     if (!current()) return false;
@@ -426,6 +496,8 @@ bool sync_row(View& view, Row& row, const UiControl& control) {
     const uint32_t selected = control.kind == UiKind::choice ? control.selected : control.kind == UiKind::integer ? 1 : 0;
     const int64_t integer = control.integer, minimum = control.minimum, maximum = control.maximum, step = control.step;
     const UiKind kind = control.kind;
+    const bool disabled = control.disabled;
+    const bool availability_changed = row.styled_disabled != disabled;
     const auto redraw = game::method(selector, t::ui_mod_list_selector::redraw);
     if (!redraw) return false;
     // Copy before calling into UMG: a native callback can destroy the screen.
@@ -437,7 +509,8 @@ bool sync_row(View& view, Row& row, const UiControl& control) {
         okay = combined.reserve(a + b + 3);
         if (okay) { memcpy(combined.data, caption.get(), a); memcpy(combined.data + a, ": ", 2); memcpy(combined.data + a + 2, current.get(), b + 1); caption.clear(); caption = combined; }
     }
-    const bool changed = !row.rendered || row.choice != selected || ((kind == UiKind::integer || kind == UiKind::button) && strcmp(row.value_text.get(), current.get()));
+    const bool changed = !row.rendered || availability_changed || row.choice != selected ||
+        ((kind == UiKind::integer || kind == UiKind::button) && strcmp(row.value_text.get(), current.get()));
     if (okay && (!row.rendered || strcmp(row.caption.get(), caption.get()))) {
         row.rendered = false;
         if (kind == UiKind::text) row.message_fit = false;
@@ -451,6 +524,27 @@ bool sync_row(View& view, Row& row, const UiControl& control) {
             game::write<uint32_t>(widget + t::ui_mod_list_row::shadow, selected);
         if (okay) redraw(reinterpret_cast<void*>(selector));
     }
+    if (okay && current_view() && availability_changed) {
+        okay = game::write<uint8_t>(widget + t::ui_mod_list_row::enabled, !disabled);
+        if (okay) {
+            row.styled_disabled = disabled;
+            void* const receiver = reinterpret_cast<void*>(selector);
+            if (t::bound(t::fn::ui_mod_list_selector_arrows)) {
+                t::fn::ui_mod_list_selector_arrows(receiver, !disabled);
+                if (current_view()) t::fn::ui_mod_list_selector_style(receiver, !disabled);
+                if (current_view()) {
+                    const auto visual = game::method(selector, t::ui_mod_list_selector::visual);
+                    okay = visual && game::write<uint8_t>(selector + t::ui_mod_list_selector::enabled, !disabled);
+                    if (okay) visual(receiver, false);
+                }
+            } else {
+                // The Switch 2 helper takes a disable flag and updates the
+                // arrows, value animation, and selector state together.
+                t::fn::ui_mod_list_selector_style(receiver, disabled);
+            }
+        }
+    }
+    if (okay && current_view() && disabled && changed) okay = disabled_label(view, row.value);
     if (okay && current_view()) {
         row.choice = selected; row.integer = integer; row.minimum = minimum; row.maximum = maximum; row.step = step;
         okay = row_art(view, row);
@@ -459,59 +553,26 @@ bool sync_row(View& view, Row& row, const UiControl& control) {
     if (okay && current_view()) row.rendered = true;
     caption.clear(); current.clear(); return okay && current_view();
 }
-void reconcile_layout(View& view) {
-    if (view.measuring || view.layout_epoch == layout_epoch || !model(view) || !t::bound(t::fn::ui_cached_geometry) ||
-        !t::bound(t::fn::ui_mod_list_reveal) || !t::bound(t::fn::ui_mod_list_transform) || !t::bound(t::fn::ui_mod_list_scrollbar) ||
-        !view.rows.count || view.rows.count > kUiFormLayoutRows) return;
-    struct Measuring { View& view; Measuring(View& v) : view(v) { view.measuring = true; } ~Measuring() { view.measuring = false; } } measuring{view};
-    const uint64_t opened = view.used, revision = view.layout_revision;
-    const uint64_t host = live(view.host), scroll = live(view.scroll), category = live(view.category);
-    const uint64_t heading = child(category, t::ui_mod_list_category::title), panel = child(category, t::ui_mod_list_category::panel);
-    const uint32_t count = view.rows.count;
-    const auto current = [&] { return view.used == opened && view.layout_revision == revision &&
-        view.layout_epoch != layout_epoch && model(view) && live(view.category) == category &&
-        child(category, t::ui_mod_list_category::title) == heading && child(category, t::ui_mod_list_category::panel) == panel; };
-    if (!host || !scroll || !category || !heading || !panel || !current()) return;
-    const Array source = game::read_or<Array>(host + t::ui_mod_list_menu::source);
-    const Array active = game::read_or<Array>(host + t::ui_mod_list_menu::active);
-    const Array rows = game::read_or<Array>(category + t::ui_mod_list_category::rows);
-    const Array native = game::read_or<Array>(scroll + t::ui_mod_list_scroll::heights);
-    const auto same = [](Array a, Array b) { return a.data == b.data && a.count == b.count && a.capacity == b.capacity; };
-    const auto owned = [&] {
-        return current() && same(game::read_or<Array>(host + t::ui_mod_list_menu::source), source) &&
-            same(game::read_or<Array>(host + t::ui_mod_list_menu::active), active) &&
-            same(game::read_or<Array>(category + t::ui_mod_list_category::rows), rows) &&
-            same(game::read_or<Array>(scroll + t::ui_mod_list_scroll::heights), native) &&
-            game::read_or<uint64_t>(source.data) == category && game::read_or<uint64_t>(active.data) == category &&
-            game::read_or<uint64_t>(category + t::ui_mod_list_category::owner) == host &&
-            game::read_or<int32_t>(category + t::ui_mod_list_category::span) == int32_t(count) &&
-            game::read_or<uint8_t>(scroll + t::ui_mod_list_scroll::variable_height) == 1 &&
-            game::read_or<int32_t>(scroll + t::ui_mod_list_scroll::extent_count) == int32_t(count + 1);
-    };
-    if (source.data != view.source_data || source.count != 1 || source.capacity != 1 ||
-        active.count != 1 || active.capacity < 1 || active.capacity > int32_t(kUiFormLayoutRows) || !game::readable(active.data, 8) ||
-        rows.data != view.rows_data || rows.count != int32_t(count) || rows.capacity != int32_t(count) ||
-        native.count != int32_t(count + 1) || native.capacity < native.count || native.capacity > int32_t(kUiFormLayoutRows * 2) ||
-        !game::readable(native.data, uint64_t(native.count) * sizeof(float)) || !owned()) return;
-    const float spacing = game::read_or<float>(scroll + t::ui_mod_list_scroll::spacing);
-    const float before_total = game::read_or<float>(scroll + t::ui_mod_list_scroll::total);
-    const float viewport = game::read_or<float>(scroll + t::ui_mod_list_scroll::viewport);
-    if (!ui_label_fit_detail::finite(before_total) || before_total <= 0 ||
-        !ui_label_fit_detail::finite(viewport) || viewport <= 0 || viewport >= 100000) return;
+template<class Valid>
+bool measure_category(const View& view, const Category& section, float spacing, float* heights,
+                      float& top, float& scale, float& size, Valid owned) {
+    const uint64_t category = live(section.widget), heading = live(section.title), panel = live(section.panel);
     const auto geometry = [&](uint64_t object, float (&result)[13]) {
         const uint64_t at = reinterpret_cast<uint64_t>(t::fn::ui_cached_geometry(reinterpret_cast<void*>(object)));
         return owned() && at && game::read(at, result) && ui_label_fit_detail::geometry(result);
     };
     float category_geometry[13]{}, heading_geometry[13]{}, panel_geometry[13]{};
-    float row_geometry[kUiFormLayoutRows][13]{}, heights[kUiFormLayoutRows + 1]{}, total = 0;
-    if (!geometry(category, category_geometry) || !geometry(heading, heading_geometry) || !geometry(panel, panel_geometry)) return;
+    float row_geometry[kUiFormLayoutRows][13]{};
+    if (!category || !heading || !panel || !geometry(category, category_geometry) || !geometry(heading, heading_geometry) ||
+        (section.count && !geometry(panel, panel_geometry))) return false;
     float previous_label_bottom = -3.402823466e38f;
-    for (uint32_t i = 0; i < count; ++i) {
-        const Row& row = view.rows[i]; const uint64_t widget = live(row.widget);
-        if (!widget || game::read_or<uint64_t>(rows.data + uint64_t(i) * 8) != widget || !geometry(widget, row_geometry[i])) return;
+    const uint32_t first = section.heading == kUiNoSelection ? 0 : section.heading + 1;
+    for (uint32_t i = 0; i < section.count; ++i) {
+        const Row& row = view.rows[first + i]; const uint64_t widget = live(row.widget);
+        if (!widget || game::read_or<uint64_t>(section.rows_data + uint64_t(i) * 8) != widget || !geometry(widget, row_geometry[i])) return false;
         if (row.kind != UiKind::text) continue;
         const uint64_t label = live(row.label); float label_geometry[13]{};
-        if (!row.message_fit || !label || !geometry(label, label_geometry) || !owned()) return;
+        if (!row.message_fit || !label || !geometry(label, label_geometry) || !owned()) return false;
         const float* arranged = row_geometry[i];
         const float bottom = label_geometry[12] + label_geometry[1] * label_geometry[10];
         const float right = label_geometry[11] + label_geometry[0] * label_geometry[7];
@@ -530,30 +591,101 @@ void reconcile_layout(View& view) {
             label_geometry[12] < category_geometry[12] - .01f ||
             bottom > category_geometry[12] + category_geometry[1] * category_geometry[10] + .01f ||
             label_geometry[11] < arranged[11] - .01f || right > arranged[11] + arranged[0] * arranged[7] + .01f ||
-            label_geometry[12] < previous_label_bottom - .01f) return;
+            label_geometry[12] < previous_label_bottom - .01f) return false;
         previous_label_bottom = bottom;
     }
-    if (!ui_form_layout(category_geometry, heading_geometry, panel_geometry, &row_geometry[0][0], count, spacing, heights, total) || !owned() ||
-        game::read_or<float>(scroll + t::ui_mod_list_scroll::spacing) != spacing ||
+    top = category_geometry[12]; scale = category_geometry[10];
+    return owned() && ui_form_layout(category_geometry, heading_geometry, panel_geometry,
+        &row_geometry[0][0], section.count, spacing, heights, size);
+}
+void reconcile_layout(View& view) {
+    if (view.measuring || view.layout_epoch == layout_epoch || !model(view) || !t::bound(t::fn::ui_cached_geometry) ||
+        !t::bound(t::fn::ui_mod_list_reveal) || !t::bound(t::fn::ui_mod_list_transform) || !t::bound(t::fn::ui_mod_list_scrollbar)) return;
+    struct Measuring { View& view; Measuring(View& v) : view(v) { view.measuring = true; } ~Measuring() { view.measuring = false; } } measuring{view};
+    const uint64_t opened = view.used, revision = view.layout_revision;
+    const uint64_t host = live(view.host), scroll = live(view.scroll);
+    const uint32_t count = extent(view, view.rows.count);
+    const Array source = game::read_or<Array>(host + t::ui_mod_list_menu::source);
+    const Array active = game::read_or<Array>(host + t::ui_mod_list_menu::active);
+    const Array native = game::read_or<Array>(scroll + t::ui_mod_list_scroll::heights);
+    const auto same = [](Array a, Array b) { return a.data == b.data && a.count == b.count && a.capacity == b.capacity; };
+    const auto owned = [&] {
+        return view.used == opened && view.layout_revision == revision && view.layout_epoch != layout_epoch && model(view) &&
+            same(game::read_or<Array>(host + t::ui_mod_list_menu::source), source) &&
+            same(game::read_or<Array>(host + t::ui_mod_list_menu::active), active) &&
+            same(game::read_or<Array>(scroll + t::ui_mod_list_scroll::heights), native) &&
+            game::read_or<uint8_t>(scroll + t::ui_mod_list_scroll::variable_height) == 1 &&
+            game::read_or<int32_t>(scroll + t::ui_mod_list_scroll::extent_count) == int32_t(count);
+    };
+    const auto owns_category = [&](uint32_t i) {
+        const Category& section = view.categories[i];
+        const uint64_t category = live(section.widget);
+        const int32_t rows = int32_t(section.count);
+        return category && game::read_or<uint64_t>(source.data + uint64_t(i) * 8) == category &&
+            game::read_or<uint64_t>(active.data + uint64_t(i) * 8) == category &&
+            child(category, t::ui_mod_list_category::title) == live(section.title) &&
+            child(category, t::ui_mod_list_category::panel) == live(section.panel) &&
+            game::read_or<uint64_t>(category + t::ui_mod_list_category::owner) == host &&
+            game::read_or<int32_t>(category + t::ui_mod_list_category::span) == rows &&
+            same(game::read_or<Array>(category + t::ui_mod_list_category::rows), {section.rows_data, rows, rows});
+    };
+    const int32_t sections = int32_t(view.categories.count);
+    if (!host || !scroll || count > kUiFormLayoutRows + 1 ||
+        source.data != view.source_data || source.count != sections || source.capacity != sections ||
+        active.count != sections || active.capacity < sections || active.capacity > int32_t(kUiFormLayoutRows * 2) ||
+        !game::readable(active.data, uint64_t(sections) * 8) || native.count != int32_t(count) ||
+        native.capacity < native.count || native.capacity > int32_t(kUiFormLayoutRows * 2) ||
+        !game::readable(native.data, uint64_t(native.count) * sizeof(float)) || !owned()) return;
+    const float spacing = game::read_or<float>(scroll + t::ui_mod_list_scroll::spacing);
+    const float before_total = game::read_or<float>(scroll + t::ui_mod_list_scroll::total);
+    const float viewport = game::read_or<float>(scroll + t::ui_mod_list_scroll::viewport);
+    if (!ui_label_fit_detail::finite(before_total) || before_total <= 0 ||
+        !ui_label_fit_detail::finite(viewport) || viewport <= 0 || viewport >= 100000) return;
+    float heights[kUiFormLayoutRows + 1]{}, top = 0, scale = 0, total = 0;
+    uint32_t index = 0;
+    for (uint32_t i = 0; i < view.categories.count; ++i) {
+        const Category& section = view.categories[i];
+        const auto current = [&] { return owned() && owns_category(i); };
+        float section_top = 0, section_scale = 0, size = 0;
+        if (!current() || !measure_category(view, section, spacing, heights + index, section_top, section_scale, size, current)) return;
+        if (i) {
+            const float gap = (section_top - top) / scale - total;
+            if (ui_label_fit_detail::changed(section_scale, scale, .01f) ||
+                !ui_label_fit_detail::finite(gap) || gap < -.01f || heights[index - 1] + gap <= spacing) return;
+            // Slate applies the category slot padding separately from the scroller's
+            // uniform spacing. Account for the arranged gap in the preceding extent.
+            heights[index - 1] += gap - spacing;
+            total += gap;
+        } else { top = section_top; scale = section_scale; }
+        total += size;
+        index += section.count + 1;
+    }
+    if (index != count || !owned() || game::read_or<float>(scroll + t::ui_mod_list_scroll::spacing) != spacing ||
         game::read_or<float>(scroll + t::ui_mod_list_scroll::total) != before_total ||
         game::read_or<float>(scroll + t::ui_mod_list_scroll::viewport) != viewport) return;
     bool changed = ui_label_fit_detail::changed(total, before_total, .01f);
-    for (uint32_t i = 0; i <= count; ++i) {
+    for (uint32_t i = 0; i < count; ++i) {
         const float before = game::read_or<float>(native.data + uint64_t(i) * sizeof(float));
         if (!ui_label_fit_detail::finite(before) || before <= 0) return;
         changed = changed || ui_label_fit_detail::changed(heights[i], before, .01f);
     }
-    for (uint32_t i = 0; i < count; ++i)
-        if (!live(view.rows[i].widget) || game::read_or<uint64_t>(rows.data + uint64_t(i) * 8) != live(view.rows[i].widget)) return;
+    for (uint32_t i = 0; i < view.categories.count; ++i)
+        if (!owns_category(i)) return;
+    for (uint32_t i = 0, section = 0; section < view.categories.count; ++section) {
+        const Category& category = view.categories[section];
+        if (category.heading != kUiNoSelection) ++i;
+        for (uint32_t row = 0; row < category.count; ++row, ++i)
+            if (!live(view.rows[i].widget) || game::read_or<uint64_t>(category.rows_data + uint64_t(row) * 8) != live(view.rows[i].widget)) return;
+    }
     if (!changed || !game::writable(native.data, uint64_t(native.count) * sizeof(float)) ||
         !game::writable(scroll + t::ui_mod_list_scroll::total, sizeof(float)) || !owned()) return;
     // No native call occurs between the bounds checks and this publication.
     // Refresh rebuilds the original native extents when our source unwinds.
     memcpy(reinterpret_cast<void*>(native.data), heights, uint64_t(native.count) * sizeof(float));
     memcpy(reinterpret_cast<void*>(scroll + t::ui_mod_list_scroll::total), &total, sizeof total);
-    const uint32_t reading = !view.away && view.selected < count ? view.selected : view.reading;
-    if (reading >= count || !owned()) return;
-    t::fn::ui_mod_list_reveal(reinterpret_cast<void*>(scroll), reading + 1);
+    const uint32_t reading = !view.away && view.selected < view.rows.count ? view.selected : view.reading;
+    if (reading >= view.rows.count || !owned()) return;
+    t::fn::ui_mod_list_reveal(reinterpret_cast<void*>(scroll), extent(view, reading));
     if (!owned()) return;
     const uint64_t content = child(scroll, t::ui_mod_list_scroll::panel);
     if (!content) return;
@@ -567,11 +699,20 @@ bool update(void* pointer, const UiScreen& source) {
     bool okay = alive(view);
     const auto current = [&] { return okay && view->used == opened && model(*view); };
     if (current() && view->revision != revision) {
-        char title[641]; memcpy(title, source.title.get(), strlen(source.title.get()) + 1);
-        okay = label(*view, game::to_handle(child(live(view->category), t::ui_mod_list_category::title)), title);
+        for (uint32_t i = 0; i < view->categories.count && current(); ++i) {
+            const Category& section = view->categories[i];
+            if (section.heading != kUiNoSelection && view->revision != UINT32_MAX) continue;
+            const UiScreen* screen = ui_active_screen();
+            if (section.heading != kUiNoSelection && (section.heading >= screen->controls.count ||
+                screen->controls[section.heading].kind != UiKind::heading)) { okay = false; break; }
+            const char* name = section.heading == kUiNoSelection ? screen->title.get() : screen->controls[section.heading].label.get();
+            char title[641]; memcpy(title, name, strlen(name) + 1);
+            okay = label(*view, section.title, title);
+        }
         for (uint32_t i = 0; i < view->rows.count && current(); ++i) {
             const UiScreen* screen = ui_active_screen();
             if (i >= screen->controls.count || screen->controls[i].kind != view->rows[i].kind) { okay = false; break; }
+            if (view->rows[i].kind == UiKind::heading) continue;
             okay = sync_row(*view, view->rows[i], screen->controls[i]);
         }
         if (current()) view->revision = revision;
@@ -587,35 +728,39 @@ bool update(void* pointer, const UiScreen& source) {
         ui_footer_update(view->footer, view->host, guide);
         if (current() && view->selected != selected) {
             const uint64_t host = live(view->host);
-            const int32_t native_selected = selected < view->rows.count ? int32_t(selected) : -1;
-            const int32_t previous = view->selected < view->rows.count ? int32_t(view->selected) : -1;
+            const int32_t native_selected = focus_index(*view, selected);
+            const int32_t previous = focus_index(*view, view->selected);
             okay = game::write<int32_t>(host + t::ui_mod_list_menu::previous, previous) &&
                 game::write<int32_t>(host + t::ui_mod_list_menu::selected, native_selected);
-            if (okay && native_selected >= 0 && current()) t::fn::ui_mod_list_focus(reinterpret_cast<void*>(host));
+            if (okay && (native_selected >= 0 || previous >= 0) && current()) t::fn::ui_mod_list_focus(reinterpret_cast<void*>(host));
             // Focus redraws the real selector and may restore its arrows.
-            if (current() && previous >= 0) okay = row_art(*view, view->rows[uint32_t(previous)]);
-            if (current() && native_selected >= 0) okay = row_art(*view, view->rows[uint32_t(native_selected)]);
+            if (current() && previous >= 0) okay = row_art(*view, view->rows[view->selected]);
+            if (current() && native_selected >= 0) okay = row_art(*view, view->rows[selected]);
             if (current()) {
                 view->selected = selected;
                 view->away = false;
                 if (selected < view->rows.count) {
-                    uint32_t reveal = selected;
                     bool trailing = true;
-                    for (uint32_t i = selected + 1; i < view->rows.count; ++i) trailing = trailing && view->rows[i].kind == UiKind::text;
+                    if (const UiScreen* after = ui_active_screen())
+                        for (uint32_t i = selected + 1; i < after->controls.count; ++i)
+                            trailing = trailing && !ui_focusable(after->controls[i]);
+                    const uint32_t reveal = trailing ? view->rows.count - 1 : selected;
                     // Native scrolling owns row/category heights and its viewport.
-                    if (trailing) reveal = view->rows.count - 1;
-                    t::fn::ui_mod_list_reveal(reinterpret_cast<void*>(live(view->scroll)), reveal + 1);
+                    t::fn::ui_mod_list_reveal(reinterpret_cast<void*>(live(view->scroll)), extent(*view, reveal));
                     if (current() && reveal != selected)
-                        t::fn::ui_mod_list_reveal(reinterpret_cast<void*>(live(view->scroll)), selected + 1);
+                        t::fn::ui_mod_list_reveal(reinterpret_cast<void*>(live(view->scroll)), extent(*view, selected));
                 }
             }
         }
     }
     for (uint32_t i = 0; i < view->rows.count && current(); ++i)
         if (view->rows[i].kind == UiKind::text) okay = fit_message(*view, view->rows[i]);
-    if (current()) ui_fit_owned_label(view->heading_fit, live(view->scroll), child(live(view->category), t::ui_mod_list_category::title), true, current);
+    for (uint32_t i = 0; i < view->categories.count && current(); ++i) {
+        Category& section = view->categories[i];
+        ui_fit_owned_label(section.fit, live(view->scroll), live(section.title), true, current);
+    }
     for (uint32_t i = 0; i < view->rows.count && current(); ++i)
-        if (view->rows[i].kind != UiKind::text)
+        if (ui_interactive(view->rows[i].kind))
             ui_fit_owned_label(view->rows[i].fit, live(view->scroll), live(view->rows[i].label), false, current);
     if (current()) reconcile_layout(*view);
     if (current() && alive(view)) report(*view, view->report_warm, view->build_us, view->install_us);
@@ -647,7 +792,8 @@ TSUCHI_Result open(const UiScreen& screen, void** out) {
     if (opening || closing_depth) return TSUCHI_NOT_READY;
     struct Opening { Opening() { opening = true; } ~Opening() { opening = false; } } pending;
     if (!wrapped || !t::bound(t::fn::ui_create_widget) || !t::bound(t::fn::ui_add_child) || !t::bound(t::fn::ui_mod_list_bind_row) || !t::bound(t::fn::ui_mod_list_append_choice) ||
-        !t::bound(t::fn::ui_mod_list_refresh) || !t::bound(t::fn::ui_mod_list_focus) || !t::bound(t::fn::ui_mod_list_reveal) || !t::bound(t::fn::text_from_string) || !t::bound(t::fn::rich_text_set)) return TSUCHI_NOT_READY;
+        !t::bound(t::fn::ui_mod_list_refresh) || !t::bound(t::fn::ui_mod_list_focus) || !t::bound(t::fn::ui_mod_list_reveal) ||
+        !t::bound(t::fn::ui_mod_list_selector_style) || !t::bound(t::fn::text_from_string) || !t::bound(t::fn::rich_text_set)) return TSUCHI_NOT_READY;
     const uint64_t began = cost_now();
     TSUCHI_Mod* mod = screen.mod; const uint64_t screen_id = screen.id; const uint32_t initial = screen.selected;
     struct Shape { List<Row> rows; ~Shape() { free_rows(rows); } } shape;
@@ -658,7 +804,7 @@ TSUCHI_Result open(const UiScreen& screen, void** out) {
     ui_mod_list_native_footer_release(host_handle);
     for (uint32_t i = 0; i < cache_size; ++i) {
         View* kept = cache[i];
-        if (kept && (!mod_usable(kept->mod) || !associated(*kept) || !live(kept->category) ||
+        if (kept && (!mod_usable(kept->mod) || !associated(*kept) || !categories_live(*kept) ||
             (kept->mod == mod && kept->screen == screen_id && !same_layout(*kept, shape.rows)))) retire(kept);
     }
     View* view = nullptr; uint32_t free_slot = cache_size, oldest = cache_size;
@@ -700,14 +846,19 @@ TSUCHI_Result open(const UiScreen& screen, void** out) {
     if (view->have_scroll) { view->scroll_x = game::read_or<float>(panel + t::ui_mod_list_scroll::x); view->scroll_y = game::read_or<float>(panel + t::ui_mod_list_scroll::y); }
     if (!ui_mod_list_native_borrow(host_handle, view->before.data, view->source_data)) { retire(view); finish(view); return TSUCHI_NOT_READY; }
     view->borrowed = true; view->showing = true; view->installed = true;
-    bool okay = game::write(host + t::ui_mod_list_menu::source, Array{view->source_data, 1, 1});
+    const int32_t categories = int32_t(view->categories.count);
+    bool okay = game::write(host + t::ui_mod_list_menu::source, Array{view->source_data, categories, categories});
     if (okay) { invalidate_layout(*view); t::fn::ui_mod_list_refresh(reinterpret_cast<void*>(host)); }
     okay = okay && building(*view) && view->showing && installed(*view);
     if (!okay) { close(view); retire(view); finish(view); return TSUCHI_NOT_READY; }
-    for (uint32_t i = 0; i < view->rows.count; ++i) if (view->rows[i].kind == UiKind::text) view->rows[i].message_fit = false;
+    for (uint32_t i = 0; i < view->rows.count; ++i) {
+        Row& row = view->rows[i];
+        if (row.kind == UiKind::text) row.message_fit = false;
+        if (row.styled_disabled) row.rendered = false;
+    }
     view->used = next_use++; view->reading = 0; view->away = false; view->confirm_wait = true; view->previous_buttons = 0; view->selected = UINT32_MAX - 1; view->revision = UINT32_MAX;
     // No native enabled-row scan is allowed for an all-message screen.
-    game::write<int32_t>(host + t::ui_mod_list_menu::selected, initial < view->rows.count ? int32_t(initial) : -1);
+    game::write<int32_t>(host + t::ui_mod_list_menu::selected, focus_index(*view, initial));
     game::write<int32_t>(host + t::ui_mod_list_menu::previous, -1);
     view->report_warm = warm; view->build_us = built - began; view->install_us = cost_now() - built;
     report(*view, warm, view->build_us, view->install_us);
@@ -720,7 +871,7 @@ void reveal_reading(View* view, uint32_t previous) {
     const uint64_t opened = view->used;
     const uint64_t target = reading < view->rows.count ? view->rows[reading].widget : 0;
     const uint64_t widget = live(target);
-    t::fn::ui_mod_list_reveal(reinterpret_cast<void*>(live(view->scroll)), reading + 1);
+    t::fn::ui_mod_list_reveal(reinterpret_cast<void*>(live(view->scroll)), extent(*view, reading));
     // Reveal has no native focus cue. Keep passive rows unfocused, and do
     // not play for a clamped movement or a view replaced by its callback.
     if (reading != previous && widget && view->used == opened && alive(view) && model(*view) && view->reading == reading &&
@@ -746,9 +897,9 @@ bool screen_action(void* pointer, uint64_t host, uint32_t which) {
         const uint32_t previous = view->away ? view->reading : selected;
         bool further = false;
         if (which == 1)
-            for (uint32_t i = selected + 1; i < before->controls.count; ++i) further = further || before->controls[i].kind != UiKind::text;
+            for (uint32_t i = selected + 1; i < before->controls.count; ++i) further = further || ui_focusable(before->controls[i]);
         else
-            for (uint32_t i = 0; i < selected; ++i) further = further || before->controls[i].kind != UiKind::text;
+            for (uint32_t i = 0; i < selected; ++i) further = further || ui_focusable(before->controls[i]);
         uint32_t reading = previous;
         if (which == 1 && ((view->away && reading < selected) || (!further && reading + 1 < view->rows.count))) ++reading;
         if (which == 0 && ((view->away && reading > selected) || (!further && reading > 0))) --reading;

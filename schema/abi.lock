@@ -524,7 +524,8 @@
    "enter_portal",
    "treasure_count",
    "give_treasure",
-   "on_trip_requested"
+   "on_trip_requested",
+   "play_stage"
   ],
   "text": [
    "get",
@@ -602,7 +603,9 @@
    "release_icon_texture",
    "hold_control_hint",
    "release_control_hint",
-   "refresh_control_hints"
+   "refresh_control_hints",
+   "add_heading",
+   "set_enabled"
   ],
   "world": [
    "ground",

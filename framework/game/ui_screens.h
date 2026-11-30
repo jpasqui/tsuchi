@@ -8,7 +8,7 @@ namespace tsuchi {
 namespace ui { struct Backend; }
 // The runtime widget adapter adds its functions during framework startup.
 ui::Backend& ui_screen_backend();
-enum class UiKind : uint8_t { button, choice, integer, text };
+enum class UiKind : uint8_t { button, choice, integer, text, heading };
 constexpr uint32_t kUiNoSelection = UINT32_MAX;
 struct UiControl {
     char id[TSUCHI_ID_SIZE];
@@ -24,8 +24,11 @@ struct UiControl {
         double minimum, maximum, step, value;
         void (*format)(float, char*);
     } number;
+    bool disabled;
 };
 struct UiRenderer;
+inline bool ui_interactive(UiKind kind) { return kind != UiKind::text && kind != UiKind::heading; }
+inline bool ui_focusable(const UiControl& control) { return ui_interactive(control.kind) && !control.disabled; }
 struct UiScreen {
     uint64_t id;
     TSUCHI_Mod* mod;

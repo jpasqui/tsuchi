@@ -26,6 +26,8 @@
 #include "ground_contact.h"
 #include "names.h"
 #include "new_maps.h"
+#include "new_caves.h"
+#include "new_stages.h"
 #include "native_routes.h"
 #include "objects.h"
 #include "pikmin_content.h"
@@ -282,12 +284,16 @@ extern "C" void tsuchi_initialize() {
     if (serves(t::family::packages)) { packages_set_clock(https_platform::unix_seconds); packages_start(); }
     if (serves(t::family::mod_choices)) mod_choices_start();
     ui_start();
+    if (serves(t::family::new_maps)) new_maps_section(); // before "tables", whose values can be a map's number
     declared_start();
     if (serves(t::family::maps)) maps_start();
     else add_manifest_key_off("maps", t::families[t::family::maps]);
     if (serves(t::family::content)) content_start();
     else add_manifest_key_off("content", t::families[t::family::content]);
-    if (!serves(t::family::new_maps)) add_manifest_key_off("new_maps", t::families[t::family::new_maps]);
+    if (!serves(t::family::new_maps)) {
+        add_manifest_key_off("new_maps", t::families[t::family::new_maps]);
+        add_manifest_key_off("new_stages", t::families[t::family::new_maps]);
+    }
     content_service_start();
     if (serves(t::family::shaders)) shaders_start();
     else add_manifest_key_off("shaders", t::families[t::family::shaders]);
@@ -367,7 +373,11 @@ extern "C" void tsuchi_initialize() {
     if (serves(t::family::actor)) ordinary_lifecycle_start(self);
     if (serves(t::family::combat)) life_events_start(self);
     if (serves(t::family::save)) saves_start(self);
-    if (serves(t::family::new_maps)) new_maps_start(self);
+    if (serves(t::family::new_maps)) {
+        new_maps_start(self);
+        new_stages_start(self);
+        new_caves_start(self);
+    }
     if (serves(t::family::maps)) map_ai_start(self);
     if (serves(t::family::maps)) map_changes_start(self);
     if (serves(t::family::pikmin)) pikmin_content_start(self);

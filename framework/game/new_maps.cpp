@@ -2,18 +2,21 @@
 // and travels to, with progress of its own in the save.
 //
 //   "new_maps": {"course": {"name": "Terrain Course",
-//                           "builds": [{"world": "/Game/Mods/<id>/Area005_P", "scene": "/Game/Mods/<id>/SD_Area005.SD_Area005"}]}}
+//                           "world": "/Game/Mods/<id>/Area005_P", "scene": "/Game/Mods/<id>/SD_Area005.SD_Area005"}}
 //
 // The game numbers its areas, and a few of the numbers belong to no area. Everything it keeps of an area it finds
-// by a name with the number in it, and those names are inside a mod's built files, so a build is the map built for
-// one of the free numbers. The framework gives the numbers out as mods start and keeps what it gave in the player's
-// save, so a map has the same number in every run and no map comes into another's progress.
+// by a name with the number in it, and those names are inside a mod's built files: a map is built for one number
+// no area has, its built number. The framework gives the numbers out as mods start and keeps what it gave in the
+// player's save, so a map has the same number in every run and no map comes into another's progress. A map given
+// another number than its built one has its files renamed as they load (package_names.cpp).
 //
 // What the game is given for a map: its scene in the game's list of scenes, a row for its first base in the table
 // of bases, its name as text, and what the list of areas and the radar show for it, in rows of the game's tables.
 // While the game's menu of areas is open, the game's list of area numbers is its own followed by the maps'; see
 // "The menu of areas" below.
 #include "new_maps.h"
+#include "night_presets.h"
+#include "package_names.h"
 #include "asset_bundles.h"
 #include "content_path.h"
 #include "records.h"
@@ -47,7 +50,8 @@ using maps::join;
 using maps::tell;
 
 const Kind kMap{"new_maps.map"};
-constexpr uint32_t kAreas = sizeof t::tables::free_areas / sizeof t::tables::free_areas[0];
+constexpr uint32_t kFreeAreas = sizeof t::tables::free_areas / sizeof t::tables::free_areas[0];
+constexpr uint32_t kAreas = kFreeAreas + sizeof t::tables::patched_areas / sizeof t::tables::patched_areas[0];
 // The game's own names for what belongs to an area, with the area's number where the zeros are.
 constexpr char kLevelShape[] = "Area000_P", kSceneShape[] = "SD_Area000", kBaseRowShape[] = "Area000_00";
 // The first area's row in the table of bases: a new area's row starts as a copy of it.
@@ -59,6 +63,7 @@ constexpr char kNameSpace[] = "MapName";
 // Where the framework keeps which map has which number.
 constexpr char kRecord[] = "save:/tsuchi/new_maps.json";
 constexpr uint32_t kNameUnits = 160; // the longest name of an area
+constexpr uint32_t kMessageUnits = 600; // the longest line the guide says beside an area
 constexpr uint32_t kMostTotal = 10000;
 
 game::ClassRef scene_keeper_class{"GameSceneMgr"};
@@ -132,13 +137,22 @@ int32_t area_in(const char *shape, const char *text, size_t length) {
     return area;
 }
 
-// The place of a number among the game's free areas, or -1.
+// The numbers a map can have, each by its place: the game's free areas, then those the framework's patch adds.
+uint64_t number_at(uint32_t slot) { return slot < kFreeAreas ? t::tables::free_areas[slot] : t::tables::patched_areas[slot - kFreeAreas]; }
+// The place of a number among them, or -1.
 int32_t slot_of(int32_t area) {
     for (uint32_t i = 0; i < kAreas; ++i)
-        if (area >= 0 && t::tables::free_areas[i] == uint64_t(area)) return int32_t(i);
+        if (area >= 0 && number_at(i) < t::absent_value && number_at(i) == uint64_t(area)) return int32_t(i);
     return -1;
 }
-uint32_t area_of(uint32_t slot) { return uint32_t(t::tables::free_areas[slot]); }
+uint32_t area_of(uint32_t slot) { return uint32_t(number_at(slot)); }
+// Whether a map can be given the number in this game: a free area, or one the right patch widens the bases for.
+bool usable(uint32_t slot) { return slot < kFreeAreas || (number_at(slot) < t::absent_value && patch_found() == Patch::right); }
+uint32_t usable_count() {
+    uint32_t total = 0;
+    for (uint32_t slot = 0; slot < kAreas; ++slot) total += usable(slot);
+    return total;
+}
 
 // The number a level is built for: its package's name is the game's name for an area's level.
 int32_t area_of_world(const char *path) {
@@ -198,42 +212,82 @@ bool radar_well_formed(const Json &radar, const char *map, Text &wrong) {
     return true;
 }
 
+bool has_explore(const Json &entry) {
+    const Json *explore = entry.find("explore");
+    return !explore || explore->boolean;
+}
+
+bool has_olimar(const Json &entry) {
+    const Json *olimar = entry.find("olimar");
+    return olimar && olimar->boolean;
+}
+
+// Whether the area starts unlocked: its first base open in a story record Tsuchi makes (DESIGN.md, "Unlocked from
+// the start").
+bool starts_unlocked(const Json &entry) {
+    const Json *unlocked = entry.find("unlocked");
+    return unlocked && unlocked->boolean;
+}
+
 bool map_well_formed(const Json &map, Text &wrong) {
-    static const char *const keys[] = {"name", "builds", "preview", "radar", "pikmin", "totals"};
+    static const char *const keys[] = {"name", "world", "scene", "preview", "radar", "pikmin", "totals", "explore", "olimar", "night", "camp_name", "unlocked", "message", "night_message"};
     const char *stray = nullptr;
     if (!valid_mod_id(map.name)) return join(wrong, "\"new_maps\": a map's name is spelled as a mod's ID is: ", map.name), false;
-    if (map.kind != Json::Kind::object) return join(wrong, "\"new_maps\": ", map.name, " is an object with \"name\" and \"builds\""), false;
-    if (!only_keys(map, keys, 6, stray)) return join(wrong, "\"new_maps\": ", map.name, " has a key the framework does not know: ", stray), false;
-    const Json *name = map.find("name"), *builds = map.find("builds");
+    if (map.kind != Json::Kind::object) return join(wrong, "\"new_maps\": ", map.name, " is an object with \"name\", \"world\" and \"scene\""), false;
+    if (map.find("builds"))
+        return join(wrong, "\"new_maps\": ", map.name, ": a map is built once now: give its \"world\" and \"scene\" in place of \"builds\""), false;
+    if (!only_keys(map, keys, sizeof keys / sizeof keys[0], stray))
+        return join(wrong, "\"new_maps\": ", map.name, " has a key the framework does not know: ", stray), false;
+    const Json *name = map.find("name");
     size_t units = 0;
     if (!whole_text(name) || !game::utf8_to_units(name->text, nullptr, 0, units) || units > kNameUnits)
         return join(wrong, "\"new_maps\": ", map.name, ": \"name\" is the area's name, as text of up to 160 characters"), false;
-    if (!builds || builds->kind != Json::Kind::list || !builds->count || builds->count > kAreas)
-        return join(wrong, "\"new_maps\": ", map.name, ": \"builds\" is a list of the map's builds, one for each of the game's free areas it is built for"),
+    const Json *world = map.find("world"), *scene = map.find("scene");
+    const Json *paths[] = {world, scene};
+    for (const Json *path : paths)
+        if (whole_text(path) && path->text[0] == '/') {
+            if (const char *why = content_path::wrong(path->text, path->bytes, content_path::Names::either))
+                return join(wrong, "\"new_maps\": ", map.name, ": ", path->text, why), false;
+        }
+    if (!path_text(world) || !path_text(scene))
+        return join(wrong, "\"new_maps\": ", map.name, ": \"world\" is the package of the map's level, and \"scene\" the path of its scene"), false;
+    const int32_t slot = slot_of(area_of_world(world->text));
+    if (slot < 0)
+        return join(wrong, "\"new_maps\": ", map.name, ": ", world->text,
+                    " is no level named for an area number the game has none of, as Area005_P is: 5, 7, 8, 9, or 13 to 31"), false;
+    if (area_of_scene(scene->text) != int32_t(area_of(uint32_t(slot))))
+        return join(wrong, "\"new_maps\": ", map.name, ": ", scene->text, " is no scene named for the area of its level, as SD_Area005 is for Area005_P"),
                false;
-    bool built[kAreas] = {};
-    for (const Json *build = builds->first; build; build = build->next) {
-        const Json *world = build->kind == Json::Kind::object ? build->find("world") : nullptr, *scene = world ? build->find("scene") : nullptr;
-        const Json *paths[] = {world, scene};
-        for (const Json *path : paths)
-            if (whole_text(path) && path->text[0] == '/') {
-                if (const char *why = content_path::wrong(path->text, path->bytes, content_path::Names::either))
-                    return join(wrong, "\"new_maps\": ", map.name, ": ", path->text, why), false;
-            }
-        if (!path_text(world) || !path_text(scene) || build->count != 2)
-            return join(wrong, "\"new_maps\": ", map.name, ": a build is \"world\", the package of the map's level, and \"scene\", the path of its scene"),
-                   false;
-        const int32_t slot = slot_of(area_of_world(world->text));
-        if (slot < 0)
-            return join(wrong, "\"new_maps\": ", map.name, ": ", world->text, " is no level named for one of the game's free areas, as Area005_P is"), false;
-        if (area_of_scene(scene->text) != int32_t(area_of(uint32_t(slot))))
-            return join(wrong, "\"new_maps\": ", map.name, ": ", scene->text, " is no scene named for the area of its level, as SD_Area005 is for Area005_P"),
-                   false;
-        if (built[slot]) return join(wrong, "\"new_maps\": ", map.name, ": two builds are for the same area: ", world->text), false;
-        built[slot] = true;
-    }
     if (const Json *preview = map.find("preview"))
         if (!path_text(preview)) return join(wrong, "\"new_maps\": ", map.name, ": \"preview\" is the path of a texture"), false;
+    if (const Json *explore = map.find("explore"))
+        if (explore->kind != Json::Kind::boolean) return join(wrong, "\"new_maps\": ", map.name, ": \"explore\" is true or false"), false;
+    if (const Json *olimar = map.find("olimar"))
+        if (olimar->kind != Json::Kind::boolean) return join(wrong, "\"new_maps\": ", map.name, ": \"olimar\" is true or false"), false;
+    if (const Json *unlocked = map.find("unlocked"))
+        if (unlocked->kind != Json::Kind::boolean) return join(wrong, "\"new_maps\": ", map.name, ": \"unlocked\" is true or false"), false;
+    if (const Json *night = map.find("night")) {
+        if (night->kind != Json::Kind::list || !night->count || night->count > kNightPresetLimit)
+            return join(wrong, "\"new_maps\": ", map.name, ": \"night\" lists one to three expeditions"), false;
+        for (const Json *mission = night->first; mission; mission = mission->next) {
+            const Json *preset = mission->find("preset"), *row = mission->find("row"), *difficulty = mission->find("difficulty");
+            if (mission->kind != Json::Kind::object || mission->count != 3 || !path_text(preset) || !whole_text(row) ||
+                !difficulty || !difficulty->whole || !number_in(difficulty, 0, 5))
+                return join(wrong, "\"new_maps\": ", map.name, ": a night needs a preset table path, its row, and difficulty from 0 to 5"), false;
+        }
+    }
+    if (const Json *camp = map.find("camp_name")) {
+        if (!map.find("night") || !whole_text(camp) || !game::utf8_to_units(camp->text, nullptr, 0, units) || units > kNameUnits)
+            return join(wrong, "\"new_maps\": ", map.name, ": \"camp_name\" names the first camp for night, up to 160 characters"), false;
+    }
+    if (const Json *message = map.find("message"))
+        if (!has_explore(map) || !whole_text(message) || !game::utf8_to_units(message->text, nullptr, 0, units) || units > kMessageUnits)
+            return join(wrong, "\"new_maps\": ", map.name, ": \"message\" is the guide's line beside the area in Explore, up to 600 characters"), false;
+    if (const Json *message = map.find("night_message"))
+        if (!map.find("night") || !whole_text(message) || !game::utf8_to_units(message->text, nullptr, 0, units) || units > kMessageUnits)
+            return join(wrong, "\"new_maps\": ", map.name, ": \"night_message\" is the guide's line beside the area for its \"night\", up to 600 characters"), false;
+    if (!has_explore(map) && !has_olimar(map) && !map.find("night"))
+        return join(wrong, "\"new_maps\": ", map.name, ": enable at least one expedition menu"), false;
     if (const Json *radar = map.find("radar"))
         if (!radar_well_formed(*radar, map.name, wrong)) return false;
     if (const Json *pikmin = map.find("pikmin")) {
@@ -261,6 +315,12 @@ bool well_formed(const Json &section, Text &wrong) {
     if (section.kind != Json::Kind::object) return wrong.set("\"new_maps\" is an object: each of the mod's maps by a short name"), false;
     for (const Json *map = section.first; map; map = map->next)
         if (!map_well_formed(*map, wrong)) return false;
+    // The framework tells a map's files by the number they are built for, so a mod's maps are built for different ones.
+    for (const Json *map = section.first; map; map = map->next)
+        for (const Json *other = section.first; other != map; other = other->next)
+            if (area_of_world(other->find("world")->text) == area_of_world(map->find("world")->text))
+                return join(wrong, "\"new_maps\": ", map->name, " is built for the same area number as ", other->name,
+                            ": a mod's maps are each built for a number of their own"), false;
     return true;
 }
 
@@ -374,51 +434,70 @@ bool will_run(const char *id) {
     return declared && declared->kind == Json::Kind::object && declared->find(name);
 }
 
-const Json *build_for(const Json &map, uint32_t slot) {
-    for (const Json *build = map.find("builds")->first; build; build = build->next)
-        if (slot_of(area_of_world(build->find("world")->text)) == int32_t(slot)) return build;
-    return nullptr;
-}
+// The number a map's files are built for.
+uint32_t built_number(const Json &map) { return uint32_t(area_of_world(map.find("world")->text)); }
 
-// Picks the number for one map from a plan of who has which, and notes it there. The place of the number among
-// the free areas, or -1 with the reason.
+// Picks the number for one map from a plan of who has which, and notes it there. The place of the number, or -1
+// with the reason.
 int32_t pick(Kept plan[kAreas], const char *id, const Json &map, Line &why) {
+    // A map with nights is given only the free numbers, until it's known why one at a patched number never started
+    // (DESIGN.md, "Night expeditions at the free numbers").
+    const bool night = map.find("night") != nullptr;
     for (uint32_t slot = 0; slot < kAreas; ++slot) {
         if (strcmp(plan[slot].id, id)) continue;
         if (preview_claims[slot].key) {
             why.add("area ").number(area_of(slot)).add(" is reserved for a transient preview");
             return -1;
         }
-        if (build_for(map, slot)) return int32_t(slot); // the number it has, in every run
+        if (night && slot >= kFreeAreas && plan[slot].used) {
+            why.add("the player's progress in it is kept under area ").number(area_of(slot))
+                .add(", and Tsuchi runs maps with night expeditions only at areas 5, 7, 8 and 9");
+            return -1;
+        }
+        if (night && slot >= kFreeAreas) {
+            plan[slot] = Kept{}; // it never got as far as a save: it takes a free number instead
+            continue;
+        }
+        if (usable(slot)) return int32_t(slot); // the number it has, in every run
         if (plan[slot].used) {
-            why.add("the player's progress in it is kept under the game's area ").number(area_of(slot)).add(", and it has no build for that area");
+            why.add("the player's progress in it is kept under area ").number(area_of(slot))
+                .add(", which this game cannot give without the framework's patch");
             return -1;
         }
         plan[slot] = Kept{}; // it never got as far as a save, so the number is free again
     }
-    const Json *builds = map.find("builds");
-    // A number no map has, and failing that the number of a map that is not here and never got as far as a save.
-    for (int pass = 0; pass < 2; ++pass) {
-        for (const Json *build = builds->first; build; build = build->next) {
-            const uint32_t slot = uint32_t(slot_of(area_of_world(build->find("world")->text)));
-            if (preview_claims[slot].key) continue;
-            if (pass == 0 ? plan[slot].id[0] != 0 : plan[slot].used || will_run(plan[slot].id)) continue;
+    // Its built number, which needs no renaming. Then, for a map with nights, the lowest other free number; for any
+    // other map the lowest patched number, which leaves the free ones to maps with nights, and then the lowest free
+    // one. Each first among the numbers no map has, then among those of a map that is not here and never got as far
+    // as a save.
+    const int32_t own = slot_of(int32_t(built_number(map)));
+    int32_t order[kAreas + 1];
+    uint32_t count = 0;
+    const auto add = [&](int32_t slot) {
+        if (slot < 0 || slot >= int32_t(kAreas) || (night && slot >= int32_t(kFreeAreas))) return;
+        for (uint32_t i = 0; i < count; ++i)
+            if (order[i] == slot) return;
+        order[count++] = slot;
+    };
+    add(own);
+    if (!night)
+        for (uint32_t slot = kFreeAreas; slot < kAreas; ++slot) add(int32_t(slot));
+    for (uint32_t slot = 0; slot < kFreeAreas; ++slot) add(int32_t(slot));
+    // The built number first, reclaimed too, then the others (order[0] is the built number where it may have it).
+    const uint32_t first = count && order[0] == own ? 1 : 0;
+    for (int pass = 0; pass < 4; ++pass) {
+        const bool own_only = pass < 2, reclaim = pass % 2 == 1;
+        for (uint32_t i = own_only ? 0 : first; i < (own_only ? first : count); ++i) {
+            const int32_t slot = order[i];
+            if (!usable(uint32_t(slot)) || preview_claims[slot].key) continue;
+            if (!reclaim ? plan[slot].id[0] != 0 : plan[slot].used || will_run(plan[slot].id)) continue;
             memset(&plan[slot], 0, sizeof plan[slot]);
             memcpy(plan[slot].id, id, strlen(id) + 1);
-            return int32_t(slot);
+            return slot;
         }
     }
-    why.add("the game has no free area for it: ");
-    for (const Json *build = builds->first; build; build = build->next) {
-        const uint32_t slot = uint32_t(slot_of(area_of_world(build->find("world")->text)));
-        why.add(build == builds->first ? "area " : ", area ").number(area_of(slot));
-        if (preview_claims[slot].key)
-            why.add(" is reserved for a transient preview");
-        else if (will_run(plan[slot].id))
-            why.add(" is ").add(plan[slot].id).add("'s");
-        else
-            why.add(" is kept for ").add(plan[slot].id).add(", which is not running, with the player's progress there");
-    }
+    if (night) why.add("no area is left for a map with night expeditions: Tsuchi runs those only at areas 5, 7, 8 and 9");
+    else why.add("the game has no free area for it: all ").number(usable_count()).add(" are other maps'");
     return -1;
 }
 
@@ -429,17 +508,20 @@ struct Map {
     TSUCHI_Mod *mod;
     char id[kIdBytes];
     const Json *entry; // in the mod's manifest
-    const Json *build; // the build for the number it was given
-    uint32_t slot;     // the place of that number among the game's free areas
+    uint32_t built;    // the number its files are built for
+    uint32_t slot;     // the place of the number it was given
     bool given;        // its scene is in the game's list
     bool named;        // its name is the game's text for the area
     bool failed = false;
     bool prepared = false; // pictures, types, totals and radar are ready
     uint32_t messages = 0; // completed day rows, so a retry touches only missing rows
+    uint32_t night_messages = 0; // the same by night
+    bool own_message = false, own_night_message = false; // the map's own lines, given
     bool shown;            // what the list of areas and the radar show for it is in the game's tables
     uint64_t radar;        // the picture of its radar, as a handle, or 0
 };
 List<Map> maps_running; // in the order they were given their numbers
+uint64_t map_revision = 0;
 bool running_map(const char* id) {
     for (uint32_t i = 0; i < maps_running.count; ++i)
         if (!maps_running[i].failed && mod_running(maps_running[i].mod) && !strcmp(maps_running[i].id, id)) return true;
@@ -494,11 +576,39 @@ struct SceneAdded {
 List<SceneAdded> scenes_added;
 enum class Given { done, waiting, refused };
 
+Given append_scene(uint64_t keeper, SceneList list, uint64_t scene, Line &why) {
+    if (!list.sound) return Given::waiting;
+    const uint64_t at = keeper + t::scene_manager::scenes;
+    const int32_t index = list.count;
+    if (index >= int32_t(t::constant::max_scenes) || !game::write<int32_t>(at + t::array::count, index + 1)) return Given::waiting;
+    if (index >= list.max) t::fn::scene_array_grow(reinterpret_cast<void *>(at));
+    list = scene_list(keeper);
+    if (!list.sound || list.count != index + 1 || list.max <= index || !game::write<uint64_t>(list.data + 8ull * uint64_t(index), scene)) {
+        game::write<int32_t>(at + t::array::count, index);
+        return why.add("the game's list of scenes could not be made longer"), Given::refused;
+    }
+    scenes_added.add(SceneAdded{game::to_handle(keeper), game::to_handle(scene), index});
+    counts.scene_list = uint32_t(index + 1);
+    ++counts.scenes_added;
+    return Given::done;
+}
+
+bool scene_opens(uint64_t scene, const char *world) {
+    char level[game::kNameBytes] = "";
+    const size_t length = strlen(world);
+    return game::name_text(game::read_or<game::Name>(scene + t::scene_data::world), level, sizeof level) && strlen(level) >= length &&
+           content_path::same(level, length, world, length) && (!level[length] || level[length] == '.');
+}
+
 // The map's scene into the game's list, which the game looks an area's scene up in by name.
 Given give_scene(Map &map, Line &why) {
     const uint64_t keeper = scene_keeper();
     if (!keeper || !t::bound(t::fn::scene_array_grow)) return Given::waiting;
-    const char *path = map.build->find("scene")->text, *world = map.build->find("world")->text;
+    // The paths as the game knows them once the map's files are renamed for its number.
+    char path[512], world[512];
+    if (!renumber_area(map.entry->find("scene")->text, map.built, area_of(map.slot), path, sizeof path) ||
+        !renumber_area(map.entry->find("world")->text, map.built, area_of(map.slot), world, sizeof world))
+        return why.add("its paths are too long"), Given::refused;
     char wanted[sizeof kSceneShape];
     area_name(kSceneShape, area_of(map.slot), wanted);
     TSUCHI_Object asset{};
@@ -507,12 +617,8 @@ Given give_scene(Map &map, Line &why) {
     const uint64_t scene = loaded == TSUCHI_OK ? game::from_handle(asset.id) : 0;
     if (!scene) return why.add("its scene could not be loaded: ").add(path), Given::refused;
     // The asset is a scene of that name, for the level the build names, with what every scene of an area has.
-    char level[game::kNameBytes] = "";
-    const size_t length = strlen(world);
-    const bool names_level = game::name_text(game::read_or<game::Name>(scene + t::scene_data::world), level, sizeof level) && strlen(level) >= length &&
-                             content_path::same(level, length, world, length) && (!level[length] || level[length] == '.');
     const uint64_t parent = game::read_or<uint64_t>(scene + t::scene_data::parent), tally = game::read_or<uint64_t>(scene + t::scene_data::counts);
-    if (!game::is_a(scene, scene_class) || !game::name_is(game::name_of(scene), wanted) || !names_level || !parent || !game::live(parent) ||
+    if (!game::is_a(scene, scene_class) || !game::name_is(game::name_of(scene), wanted) || !scene_opens(scene, world) || !parent || !game::live(parent) ||
         !game::is_a(parent, scene_class) || !tally || !game::live(tally) || !game::is_a(tally, counts_class))
         return why.add(path).add(" is no scene named ").add(wanted).add(" for the level ").add(world), Given::refused;
     SceneList list = scene_list(keeper);
@@ -536,21 +642,9 @@ Given give_scene(Map &map, Line &why) {
             return why.add("the game already has a scene named ").add(wanted).add(", from another package"), Given::refused;
         }
     }
-    // One more: the count first, then room for it from the game's own function, as the game adds one.
-    const uint64_t at = keeper + t::scene_manager::scenes;
-    const int32_t index = list.count;
-    if (index >= int32_t(t::constant::max_scenes) || !game::write<int32_t>(at + t::array::count, index + 1)) return Given::waiting;
-    if (index >= list.max) t::fn::scene_array_grow(reinterpret_cast<void *>(at));
-    list = scene_list(keeper);
-    if (!list.sound || list.count != index + 1 || list.max <= index || !game::write<uint64_t>(list.data + 8ull * uint64_t(index), scene)) {
-        game::write<int32_t>(at + t::array::count, index);
-        return why.add("the game's list of scenes could not be made longer"), Given::refused;
-    }
-    scenes_added.add(SceneAdded{game::to_handle(keeper), game::to_handle(scene), index});
-    host.asset->load(self, path, &asset);
-    counts.scene_list = uint32_t(index + 1);
-    ++counts.scenes_added;
-    return Given::done;
+    const Given result = append_scene(keeper, list, scene, why);
+    if (result == Given::done) host.asset->load(self, path, &asset);
+    return result;
 }
 
 // The game's table of bases: loaded by its path, or the one of that name the game has loaded when the path
@@ -819,7 +913,15 @@ void give_name(Map &map) {
 // in the table of bases. What a map puts in them is its mod's, through the calls a mod's own code would make, so
 // it goes back when the mod stops, and the rows are empty again for whichever map has the number next.
 
-constexpr char kAreaShape[] = "Area000", kMessageRowShape[] = "Tsuchi_Area000_Day0";
+constexpr char kAreaShape[] = "Area000", kHeroAreaShape[] = "Hero_Area000", kNightAreaShape[] = "Night_Area000";
+constexpr char kMessageRowShape[] = "Tsuchi_Area000_Day0", kNightRowShape[] = "Tsuchi_Area000_Night0";
+// A map's own line beside its area, by day before the first visit and by night: rows and labels of the framework's,
+// copies of these rows of the game's, and the namespaces of their text.
+constexpr char kOwnLineShape[] = "Tsuchi_Area000_Open", kOwnNightLineShape[] = "Tsuchi_Area000_NightOwn";
+constexpr char kOwnLineFrom[] = "AreaSelect_AreaOpen_Area002_00", kOwnNightLineFrom[] = "AreaNight_OnlyStage1_00";
+constexpr char kDayTextSpace[] = "AreaSelectDay", kNightTextSpace[] = "AreaSelectNight";
+constexpr uint32_t kNightMessages_ = sizeof t::row::area_night_messages / sizeof t::row::area_night_messages[0];
+static_assert(kNightMessages_ <= 10, "a message's row is told apart by one digit");
 // The first area's row in the tables of pictures, of types and of the radar: a new area's row starts as a copy.
 constexpr char kAreaRowToCopy[] = "Area001";
 constexpr uint32_t kMessages = sizeof t::row::area_messages / sizeof t::row::area_messages[0];
@@ -830,9 +932,11 @@ constexpr int64_t kNoPlace = 255;
 // What a radar is given where the manifest says nothing.
 constexpr double kRadarSize = 12000, kRadarAngle = -90, kRadarScale = 3.75;
 
-enum UiTable : uint32_t { kPictures, kTypes, kTotals, kRadar, kDayMessages, kUiTables };
+enum UiTable : uint32_t { kPictures, kTypes, kTotals, kRadar, kDayMessages, kNightMessages, kUiTables };
+constexpr uint32_t kLastTotalsRow = 10;                // the table of areas has a row for each number to this one
+constexpr char kTotalsRowToCopy[] = "Area005_P";       // a free area's row, which every new row starts as a copy of
 constexpr const char *kUiTablePaths[kUiTables] = {t::asset::area_pictures_table, t::asset::area_types_table, t::asset::area_totals_table, t::asset::radar_table,
-                                                  t::asset::area_message_table};
+                                                  t::asset::area_message_table, t::asset::area_night_message_table};
 TSUCHI_Object ui_tables[kUiTables];
 
 TSUCHI_Value whole_value(int64_t whole) {
@@ -871,6 +975,48 @@ bool own_row(TSUCHI_Object table, const char *row, const char *from, const char 
     return made;
 }
 
+constexpr char kPicturesField[] = "ImageTextureList";
+
+TSUCHI_Result preview_row(Map &map, TSUCHI_Object table, const char *row, TSUCHI_Object picture) {
+    if (!picture.id) return TSUCHI_OK;
+    const TSUCHI_Value value = object_value(picture);
+    const TSUCHI_Result resized = table_resize(map.mod, table, row, kPicturesField, 1);
+    return resized == TSUCHI_OK ? host.datatable->override(map.mod, table, row, "ImageTextureList[0]", &value) : resized;
+}
+
+const void *night_owner(const Map &map) { return reinterpret_cast<const void *>(uintptr_t(map.key)); }
+
+Given prepare_nights(Map &map, const Json &nights, const char *level, TSUCHI_Object types, const char *area, Line &why) {
+    game::Name level_name{};
+    if (game::name_from_utf8(level, level_name) != TSUCHI_OK) return Given::waiting;
+    uint32_t index = 0;
+    for (const Json *mission = nights.first; mission; mission = mission->next, ++index) {
+        const char *path = mission->find("preset")->text, *row = mission->find("row")->text;
+        char renamed[512];
+        bool changed = false;
+        if (!renumber_area(path, map.built, area_of(map.slot), renamed, sizeof renamed, &changed))
+            return why.add("its night preset path is too long"), Given::refused;
+        TSUCHI_Object table{};
+        TSUCHI_Result result = host.asset->load(map.mod, renamed, &table);
+        if (changed && result == TSUCHI_NOT_FOUND) result = host.asset->load(map.mod, path, &table);
+        if (result == TSUCHI_OK) result = publish_night_preset(night_owner(map), level_name, index, table, row, 0);
+        if (result == TSUCHI_NOT_READY) return Given::waiting;
+        if (result != TSUCHI_OK) return why.add("the game would not take its night preset ").add(row).add(" from ").add(path), Given::refused;
+        Line field;
+        field.add("DifficultList[").number(index).add("]");
+        const TSUCHI_Value difficulty = whole_value(mission->find("difficulty")->integer);
+        if (host.datatable->override(map.mod, types, area, field.text, &difficulty) != TSUCHI_OK)
+            return why.add("the game would not take its night difficulty"), Given::refused;
+    }
+    const Json *camp = map.entry->find("camp_name");
+    Line key, label;
+    key.add(area).add("_BaseCamp_0");
+    label.add("{Num}. ").add(camp ? camp->text : map.entry->find("name")->text);
+    const TSUCHI_Result named = host.text->override(map.mod, kNameSpace, key.text, label.text);
+    if (named == TSUCHI_NOT_READY) return Given::waiting;
+    return named == TSUCHI_OK ? Given::done : (why.add("the game would not take its night camp name"), Given::refused);
+}
+
 // The two rows every area in the list has, emptied: no picture, no type of Pikmin, for no place in the list, and
 // the three numbers the game reads for an area's nights at nothing. The game takes the pictures by a row's place
 // among the rows it finds, so an area with no row would show the next area's.
@@ -886,6 +1032,22 @@ bool area_rows(const char *area) {
         right = host.datatable->override(self, types, area, field, &zero) == TSUCHI_OK;
     }
     return right;
+}
+
+// A line of the map's own beside its area (DESIGN.md, "What a highlighted area or stage says"): a row of the
+// framework's for the area's number, a copy of one of the game's, that is for no area until the map's mod says it
+// is for its area. Its label is the row's name, and the label's text is the map's. `clear_quests` empties the copy's
+// list of quests that must not be cleared yet, which the game's row has for its own story.
+bool own_line(Map &map, TSUCHI_Object table, const char *row, const char *from, const char *space, const char *text, bool clear_quests) {
+    const TSUCHI_Value none = whole_value(0), mine = whole_value(int64_t(1) << area_of(map.slot));
+    if (!own_row(table, row, from, "AreaBitFlags") || host.datatable->override(self, table, row, "AreaBitFlags", &none) != TSUCHI_OK) return false;
+    if (clear_quests && table_resize(map.mod, table, row, "QuestNotClearedList", 0) != TSUCHI_OK) return false;
+    const bool given = host.datatable->override_text(map.mod, table, row, "MessageLabel", row) == TSUCHI_OK &&
+                       host.datatable->override_text(map.mod, table, row, "MessageLabelList[0]", row) == TSUCHI_OK &&
+                       host.text->override(map.mod, space, row, text) == TSUCHI_OK &&
+                       host.datatable->override(map.mod, table, row, "AreaBitFlags", &mine) == TSUCHI_OK;
+    if (given) ++counts.messages_set;
+    return given;
 }
 
 // The messages the list shows under an area by day. Each row of the game's says which areas it is for, one bit
@@ -908,6 +1070,41 @@ bool message_rows(Map &map) {
         }
         map.messages |= uint32_t(1) << k;
         ++counts.messages_set;
+    }
+    const Json *own = map.entry->find("message");
+    if (complete && own && !map.own_message) {
+        char line[sizeof kOwnLineShape];
+        area_name(kOwnLineShape, area, line);
+        complete = map.own_message = own_line(map, table, line, kOwnLineFrom, kDayTextSpace, own->text, false);
+    }
+    return complete;
+}
+
+// The same by night: the rows the game shows for all of its areas with Night Expeditions, and the map's own line.
+bool night_message_rows(Map &map) {
+    const TSUCHI_Object table = ui_table(kNightMessages);
+    if (!table.id) return false;
+    const uint32_t area = area_of(map.slot);
+    const TSUCHI_Value none = whole_value(0), mine = whole_value(int64_t(1) << area);
+    char row[sizeof kNightRowShape];
+    area_name(kNightRowShape, area, row);
+    bool complete = true;
+    for (uint32_t k = 0; k < kNightMessages_; ++k) {
+        if (map.night_messages & (uint32_t(1) << k)) continue;
+        row[sizeof row - 2] = char('0' + k);
+        if (!own_row(table, row, t::row::area_night_messages[k], "AreaBitFlags") || host.datatable->override(self, table, row, "AreaBitFlags", &none) != TSUCHI_OK ||
+            host.datatable->override(map.mod, table, row, "AreaBitFlags", &mine) != TSUCHI_OK) {
+            complete = false;
+            continue;
+        }
+        map.night_messages |= uint32_t(1) << k;
+        ++counts.messages_set;
+    }
+    const Json *own = map.entry->find("night_message");
+    if (complete && own && !map.own_night_message) {
+        char line[sizeof kOwnNightLineShape];
+        area_name(kOwnNightLineShape, area, line);
+        complete = map.own_night_message = own_line(map, table, line, kOwnNightLineFrom, kNightTextSpace, own->text, true);
     }
     return complete;
 }
@@ -938,21 +1135,51 @@ Given prepare_show(Map &map, Line &why) {
     if (map.prepared) return Given::done;
     const Json &entry = *map.entry;
     const Json *preview = entry.find("preview"), *radar = entry.find("radar"), *pikmin = entry.find("pikmin"), *totals = entry.find("totals");
-    for (uint32_t which = 0; which < kUiTables; ++which)
-        if ((which != kTotals || totals) && (which != kRadar || radar) && !ui_table(UiTable(which)).id) return ++counts.ui_waits, Given::waiting;
-    const TSUCHI_Object pictures = ui_table(kPictures), types = ui_table(kTypes);
     const uint32_t area = area_of(map.slot);
+    for (uint32_t which = 0; which < kUiTables; ++which)
+        if ((which != kTotals || totals || area > kLastTotalsRow) && (which != kRadar || radar) && (which != kDayMessages || has_explore(entry)) &&
+            (which != kNightMessages || entry.find("night")) &&
+            !ui_table(UiTable(which)).id) return ++counts.ui_waits, Given::waiting;
+    const TSUCHI_Object pictures = ui_table(kPictures), types = ui_table(kTypes);
     char name[sizeof kAreaShape], level[sizeof kLevelShape];
     area_name(kAreaShape, area, name), area_name(kLevelShape, area, level);
     if (!area_rows(name)) return why.add("the game's tables of what the list of areas shows would not take rows for area ").number(area), Given::refused;
+    // The list finds an area's record through the name in the table of areas' row at the area's own place, and the
+    // game has rows to 10. A number past them gets rows up to its own, in order, each the framework's: a copy of a
+    // free area's row with its level's name. A row is never taken out.
+    if (area > kLastTotalsRow) {
+        const TSUCHI_Object table = ui_table(kTotals);
+        for (uint32_t number = kLastTotalsRow + 1; number <= area; ++number) {
+            char row[sizeof kLevelShape];
+            area_name(kLevelShape, number, row);
+            if (!own_row(table, row, kTotalsRowToCopy, "AreaName") || host.datatable->override_text(self, table, row, "AreaName", row) != TSUCHI_OK)
+                return why.add("the game's table of areas would not take a row for area ").number(number), Given::refused;
+        }
+    }
+    const bool has_hero = has_olimar(entry);
+    const Json *nights = entry.find("night");
+    char hero_name[sizeof kHeroAreaShape];
+    char night_name[sizeof kNightAreaShape];
+    area_name(kHeroAreaShape, area, hero_name);
+    area_name(kNightAreaShape, area, night_name);
+    if (has_hero && (!own_row(pictures, hero_name, "Hero_Area001", kPicturesField) ||
+                     table_resize(self, pictures, hero_name, kPicturesField, 0) != TSUCHI_OK))
+        return why.add("the game's slideshow table would not take its Olimar row"), Given::refused;
+    if (nights && (!own_row(pictures, night_name, "Night_Area001", kPicturesField) ||
+                   table_resize(self, pictures, night_name, kPicturesField, 0) != TSUCHI_OK))
+        return why.add("the game's slideshow table would not take its night row"), Given::refused;
+    if (nights) {
+        const Given prepared = prepare_nights(map, *nights, level, types, name, why);
+        if (prepared != Given::done) return prepared;
+    }
 
     if (preview) {
         TSUCHI_Object picture{};
         const Given loaded = load_picture(map, preview->text, "preview", picture, why);
         if (loaded != Given::done) return loaded;
-        const TSUCHI_Value value = object_value(picture);
-        TSUCHI_Result taken = table_resize(map.mod, pictures, name, "ImageTextureList", 1);
-        if (taken == TSUCHI_OK) taken = host.datatable->override(map.mod, pictures, name, "ImageTextureList[0]", &value);
+        TSUCHI_Result taken = preview_row(map, pictures, name, picture);
+        if (has_hero && taken == TSUCHI_OK) taken = preview_row(map, pictures, hero_name, picture);
+        if (nights && taken == TSUCHI_OK) taken = preview_row(map, pictures, night_name, picture);
         if (taken != TSUCHI_OK)
             return why.add(taken == TSUCHI_INVALID ? "its preview is no picture the list of areas can show: " : "the game would not take its preview: ")
                        .add(preview->text),
@@ -976,8 +1203,7 @@ Given prepare_show(Map &map, Line &why) {
     }
 
     if (totals) {
-        // The game has a row here for every number below eleven, in the order of the numbers, and reads the rows
-        // by their place: one is never added.
+        // The game reads the rows by their place, one for each number in order: the rows past its own are above.
         static const char *const kinds[][2] = {{"treasures", "GroundOtakara"}, {"castaways", "SURVIVOR"}, {"flarlic", "Wasurena"}};
         const TSUCHI_Object table = ui_table(kTotals);
         TSUCHI_Result taken = host.datatable->override_text(self, table, level, "AreaName", level);
@@ -1037,7 +1263,8 @@ Given show(Map &map, Line &why) {
     if (map.shown) return Given::done;
     const Given prepared = prepare_show(map, why);
     if (prepared != Given::done) return prepared;
-    if (!message_rows(map)) return ++counts.ui_waits, Given::waiting;
+    if (has_explore(*map.entry) && !message_rows(map)) return ++counts.ui_waits, Given::waiting;
+    if (map.entry->find("night") && !night_message_rows(map)) return ++counts.ui_waits, Given::waiting;
     map.shown = true;
     return Given::done;
 }
@@ -1073,16 +1300,18 @@ uint32_t waiting_now() {
 
 // A world has begun: what was not ready as a map's mod started is tried again, and each area's row is looked for
 // again, since the game may have loaded its table anew.
+void fail_map(Map &map, const Line &why) {
+    map.failed = true, map.given = false;
+    if (map.entry->find("night")) remove_night_presets(night_owner(map));
+    if (!kept[map.slot].used) kept[map.slot] = Kept{}, kept_dirty = true;
+    tell(map.mod, "new_maps: ", map.entry->name, ": ", why.text);
+}
+
 void at_world() {
     for (uint32_t i = 0; i < maps_running.count; ++i) {
         Line why;
         Map &map = maps_running[i];
-        if (map.failed) continue;
-        if (give(map, why) == Given::refused) {
-            map.failed = true, map.given = false;
-            if (!kept[map.slot].used) kept[map.slot] = Kept{}, kept_dirty = true;
-            tell(map.mod, "new_maps: ", map.entry->name, ": ", why.text);
-        }
+        if (!map.failed && give(map, why) == Given::refused) fail_map(map, why);
     }
 }
 
@@ -1097,12 +1326,96 @@ void (*destruct_before)(void *) = nullptr;
 
 struct Lent {
     bool active = false;
+    bool day = false;
     uint64_t menu = 0, panel = 0; // the menu the list was changed for, and its panel when that is drawn smaller
     uint64_t data = 0;            // the game's own list
     int32_t count = 0, max = 0;
 } lent;
 List<int32_t> shown;     // the numbers the menu lists: the game's own, then the maps'
 List<uint32_t> shown_of; // for each number after the game's own, its map's place in `maps_running`
+
+bool hero_badges_supported() {
+    return t::present(t::hero_explore::snapshot_in_instance) && t::present(t::hero_explore::snapshot_flag) &&
+           t::present(t::hero_explore::camp_seen);
+}
+
+struct HeroBadges {
+    uint64_t story = 0, array = 0, data = 0;
+    uint32_t areas[kAreas]{}, count = 0;
+
+    uint64_t seen(uint32_t area) const { return data + uint64_t(area) * t::area_bases::size + t::hero_explore::camp_seen; }
+
+    void restore() {
+        if (!count) return;
+        // The story is the menu's own, which on Olimar's first menu is not yet the one the game plays.
+        if (game::live(story) && game::read_or<uint64_t>(array + t::array::data) == data) {
+            const int32_t camps = game::read_or<int32_t>(array + t::array::count);
+            for (uint32_t i = 0; i < count; ++i) {
+                const uint32_t area = areas[i];
+                if (int32_t(area) < camps && game::read_or<uint8_t>(seen(area)) == 1) game::write(seen(area), uint8_t(0));
+            }
+        }
+        count = 0;
+    }
+
+    bool suppress(uint64_t menu, uint64_t active_story, uint32_t stock_rows) {
+        if (!hero_badges_supported()) return false;
+        uint8_t uses_snapshot = 0;
+        if (!game::read(menu + t::hero_explore::snapshot_flag, uses_snapshot)) return false;
+        if (!uses_snapshot) return true;
+        const uint64_t instance = game::global<uint64_t>(t::data::game_instance);
+        const uint64_t snapshot = instance ? game::read_or<uint64_t>(instance + t::hero_explore::snapshot_in_instance) : 0;
+        if (snapshot == active_story) return true;
+        if (!game::live(snapshot) || game::type_of(snapshot) != game::type_of(active_story)) return false;
+        story = active_story;
+        array = story + t::story_save::area_bases;
+        data = game::read_or<uint64_t>(array + t::array::data);
+        const int32_t camps = game::read_or<int32_t>(array + t::array::count);
+        if (!data || camps <= 0) return false;
+        for (uint32_t i = stock_rows; i < shown.count; ++i) {
+            const uint32_t area = uint32_t(shown[i]);
+            if (int32_t(area) >= camps || count >= kAreas) return false;
+            char level[sizeof kLevelShape];
+            area_name(kLevelShape, area, level);
+            game::Name key{};
+            if (game::name_from_utf8(level, key) != TSUCHI_OK) return false;
+            if (t::fn::story_find_area(reinterpret_cast<void *>(snapshot), &key)) continue;
+            uint8_t value = 0;
+            if (!game::read(seen(area), value)) return false;
+            if (value) continue;
+            if (!game::write(seen(area), uint8_t(1))) return false;
+            areas[count++] = area;
+        }
+        return true;
+    }
+};
+
+bool pad_hero_slides(uint32_t stock_rows) {
+    const TSUCHI_Object pictures = ui_table(kPictures);
+    if (!pictures.id) return false;
+    static uint64_t previous_table = 0;
+    static uint32_t pending = 0;
+    if (previous_table != pictures.id) previous_table = pictures.id, pending = 0;
+    for (uint32_t i = 0; i < stock_rows; ++i) {
+        const int32_t area = shown[i];
+        if (area < 0 || area >= 32) return false;
+        const uint32_t bit = uint32_t(1) << area;
+        char row[sizeof kHeroAreaShape];
+        area_name(kHeroAreaShape, uint32_t(area), row);
+        TSUCHI_Value there{};
+        const TSUCHI_Result found = host.datatable->get(self, pictures, row, kPicturesField, &there);
+        if (found == TSUCHI_NOT_FOUND) {
+            if (!own_row(pictures, row, "Hero_Area001", kPicturesField)) return false;
+            pending |= bit;
+        } else if (found != TSUCHI_OK) {
+            return false;
+        }
+        if (!(pending & bit)) continue;
+        if (table_resize(self, pictures, row, kPicturesField, 0) != TSUCHI_OK) return false;
+        pending &= ~bit;
+    }
+    return true;
+}
 
 uint64_t areas_at() { return game::main_base() + t::data::explore_areas; }
 
@@ -1143,9 +1456,74 @@ bool grow_zooms(uint64_t menu, uint32_t rows) {
     return true;
 }
 
-// What a row needs of the story: a record of the area, tied to its scene as the game ties its own after loading,
-// and the area's first base open, which is the game's rule for listing an area.
-bool ready_story(uint64_t story, uint32_t slot) {
+// The story keeps an entry of bases for each area's number in an array, which the game makes with an entry for each
+// of its own numbers and reads by the number with no look at its length. The framework's patch lets the numbers 13
+// to 31 have entries of their own, so a story that has a map of those numbers has the array made long enough for
+// all of them before the game reads one. The new entries are empty: no base open. False when it could not be made.
+bool reach_bases(uint64_t story, uint32_t area) {
+    const uint64_t bases = story + t::story_save::area_bases;
+    const uint64_t data = game::read_or<uint64_t>(bases + t::array::data);
+    const int32_t count = game::read_or<int32_t>(bases + t::array::count, -1);
+    if (count < 0) return false;
+    if (int32_t(area) < count) return true;
+    const uint32_t wanted = uint32_t(area_of(kAreas - 1)) + 1, entry = uint32_t(t::area_bases::size);
+    if (area >= wanted) return false;
+    void *grown = game::engine_memory(uint64_t(wanted) * entry);
+    if (!grown) return false;
+    memset(grown, 0, size_t(wanted) * entry);
+    if (data && count) memcpy(grown, reinterpret_cast<const void *>(data), size_t(count) * entry);
+    if (!game::write(bases + t::array::data, reinterpret_cast<uint64_t>(grown)) || !game::write(bases + t::array::count, int32_t(wanted)) ||
+        !game::write(bases + t::array::max, int32_t(wanted)))
+        return false;
+    if (data) game::release_engine_memory(reinterpret_cast<void *>(data));
+    ++counts.bases_grown;
+    return true;
+}
+
+// The stories the game plays and lists, with their bases long enough for every map's number.
+void reach_stories() {
+    uint32_t most = 0;
+    for (uint32_t i = 0; i < maps_running.count; ++i)
+        if (maps_running[i].slot >= kFreeAreas && area_of(maps_running[i].slot) > most) most = area_of(maps_running[i].slot);
+    if (!most) return;
+    const uint64_t instance = game::global<uint64_t>(t::data::game_instance);
+    const uint64_t story = instance ? game::read_or<uint64_t>(instance + t::game_instance::story_save) : 0;
+    if (story && game::live(story)) reach_bases(story, most);
+    if (hero_badges_supported() && instance) {
+        const uint64_t snapshot = game::read_or<uint64_t>(instance + t::hero_explore::snapshot_in_instance);
+        if (snapshot && game::live(snapshot)) reach_bases(snapshot, most);
+    }
+}
+
+bool first_base_open(uint64_t story, uint32_t area) {
+    const uint64_t bases = story + t::story_save::area_bases;
+    const uint64_t data = game::read_or<uint64_t>(bases + t::array::data);
+    const int32_t count = game::read_or<int32_t>(bases + t::array::count);
+    return data && int32_t(area) < count &&
+           game::read_or<uint8_t>(data + uint64_t(area) * t::area_bases::size + t::area_bases::first_state) ==
+               t::constant::base_open;
+}
+
+// Opens the area's first base, as a quest's UnlockArea does.
+bool open_first_base(uint64_t story, uint32_t area) {
+    const uint64_t bases = story + t::story_save::area_bases;
+    const uint64_t data = game::read_or<uint64_t>(bases + t::array::data);
+    if (!data || int32_t(area) >= game::read_or<int32_t>(bases + t::array::count)) return false;
+    const uint64_t state = data + uint64_t(area) * t::area_bases::size + t::area_bases::first_state;
+    uint8_t current = 0;
+    if (!game::read(state, current)) return false;
+    if (current) return true;
+    if (!game::write(state, uint8_t(t::constant::base_open))) return false;
+    ++counts.bases_opened;
+    return true;
+}
+
+// Register the area's record and link it to its scene. Native quests and results open the base and night stages. A
+// map that starts unlocked has its first base open in a record made here, and only there (DESIGN.md, "Unlocked from
+// the start").
+bool ready_story(uint64_t story, const Map &map, bool hero = false, uint32_t nights = 0) {
+    const uint32_t slot = map.slot;
+    const bool by_day = has_explore(*map.entry);
     if (!story || !t::bound(t::fn::story_find_area) || !t::bound(t::fn::story_add_area) || !t::bound(t::fn::story_link_area)) return false;
     if (!kept[slot].used) {
         const bool was_dirty = kept_dirty;
@@ -1157,35 +1535,46 @@ bool ready_story(uint64_t story, uint32_t slot) {
         }
     }
     const uint32_t area = area_of(slot);
+    if (!reach_bases(story, area)) return false;
     char level[sizeof kLevelShape];
     area_name(kLevelShape, area, level);
     game::Name key{};
     if (game::name_from_utf8(level, key) != TSUCHI_OK) return false;
-    if (!t::fn::story_find_area(reinterpret_cast<void *>(story), &key)) {
+    const bool created = !t::fn::story_find_area(reinterpret_cast<void *>(story), &key);
+    if (created) {
         t::fn::story_add_area(reinterpret_cast<void *>(story), &key, int32_t(t::constant::story_area_bases));
-        t::fn::story_link_area(reinterpret_cast<void *>(story), &key, 0);
         ++counts.area_records_made;
     }
-    const uint64_t bases = story + t::story_save::area_bases;
-    const uint64_t data = game::read_or<uint64_t>(bases + t::array::data);
-    const uint64_t state = data + uint64_t(area) * t::area_bases::size + t::area_bases::first_state;
-    if (data && int32_t(area) < game::read_or<int32_t>(bases + t::array::count) && game::read_or<uint8_t>(state, 1) == 0 &&
-        game::write(state, uint8_t(t::constant::base_open)))
-        ++counts.bases_opened;
-    // From here on a save may hold the map's progress under this number.
-    return true;
+    if (created || hero || nights) {
+        const bool linked = t::fn::story_link_area(reinterpret_cast<void *>(story), &key, hero ? 1 : 0);
+        if ((hero || nights) && !linked) return false;
+    }
+    if (created && starts_unlocked(*map.entry)) open_first_base(story, area); // one it cannot open stays locked
+    // The game opens the expeditions of an area the player has visited by day and whose camp is open. One that is
+    // never visited by day has them opened here, once its first base is open.
+    if (!nights) return true;
+    if (by_day || !first_base_open(story, area)) return night_area_ready(reinterpret_cast<void *>(story), key, nights);
+    return night_area_open(reinterpret_cast<void *>(story), key, nights);
 }
 
 // Before the game builds the rows. True when the menu lists new areas.
-bool list_maps(uint64_t menu) {
+bool list_maps(uint64_t menu, HeroBadges &badges) {
     give_list_back(); // a menu that never ended
     const uint64_t context = game::game_context(), story = game::read_or<uint64_t>(menu + t::explore_menu::story);
     if (!maps_running.count || !context || !story || !t::bound(t::fn::story_flags) || !t::bound(t::fn::story_find_area) || !t::bound(t::fn::story_add_area) || !t::bound(t::fn::story_link_area))
         return false;
-    // Night expeditions and Olimar's Shipwreck Tale have lists of their own.
-    if ((t::fn::story_flags(reinterpret_cast<void *>(context)) & t::constant::story_of_olimar) || game::read_or<uint8_t>(menu + t::explore_menu::hero) ||
-        game::read_or<uint8_t>(menu + t::explore_menu::night))
-        return false;
+    const bool active_hero = (t::fn::story_flags(reinterpret_cast<void *>(context)) & t::constant::story_of_olimar) != 0;
+    const bool hero = active_hero || game::read_or<uint8_t>(menu + t::explore_menu::hero);
+    const bool night = !hero && game::read_or<uint8_t>(menu + t::explore_menu::night);
+    if (hero || night) {
+        const uint64_t instance = game::global<uint64_t>(t::data::game_instance);
+        if (!instance) return false;
+        const uint64_t played = game::read_or<uint64_t>(instance + t::game_instance::story_save);
+        // Olimar's first menu, opened from the hub, lists his story before the game plays it: that story is
+        // the menu's own. Once his tale is played, the menu's story is the one being played.
+        const bool own_story = hero && !active_hero && game::live(story) && played && game::type_of(story) == game::type_of(played);
+        if (story != played && !own_story) return false;
+    }
     const uint64_t at = areas_at();
     const uint64_t data = game::read_or<uint64_t>(at + t::array::data);
     const int32_t own = game::read_or<int32_t>(at + t::array::count), max = game::read_or<int32_t>(at + t::array::max);
@@ -1193,14 +1582,23 @@ bool list_maps(uint64_t menu) {
     shown.count = shown_of.count = 0;
     for (int32_t i = 0; i < own; ++i)
         if (!shown.add(game::read_or<int32_t>(data + 4ull * uint64_t(i)))) return false;
+    const uint64_t revision = map_revision;
     for (uint32_t i = 0; i < maps_running.count; ++i) {
-        const int32_t area = int32_t(area_of(maps_running[i].slot));
-        bool there = !maps_running[i].given || maps_running[i].failed || (maps_running[i].prepared && !maps_running[i].shown);
+        const Map &map = maps_running[i];
+        const int32_t area = int32_t(area_of(map.slot));
+        const Json *nights = night ? map.entry->find("night") : nullptr;
+        bool there = !map.given || map.failed || (map.prepared && !map.shown) ||
+                     (hero && (!map.prepared || !has_olimar(*map.entry))) || (night && (!map.prepared || !nights)) ||
+                     (!hero && !night && !has_explore(*map.entry));
         for (int32_t j = 0; j < own && !there; ++j) there = shown[uint32_t(j)] == area; // something else lists it
-        if (there || !ready_story(story, maps_running[i].slot)) continue;
+        if (there) continue;
+        const bool ready = ready_story(story, map, hero, nights ? nights->count : 0);
+        if (map_revision != revision) return false;
+        if (!ready || (!night && !first_base_open(story, uint32_t(area)))) continue;
         if (!(shown.add(area) && shown_of.add(i))) return false;
     }
     if (!shown_of.count) return false;
+    if (hero && (!pad_hero_slides(uint32_t(own)) || !badges.suppress(menu, story, uint32_t(own)))) return false;
     if (!grow_zooms(menu, shown.count)) return ++counts.zooms_failed, false;
     // The game must be able to resolve each new row before it sees the borrowed list.
     for (uint32_t i = 0; i < shown_of.count; ++i) {
@@ -1208,7 +1606,7 @@ bool list_maps(uint64_t menu) {
         for (uint32_t j = 0; j < i; ++j) place_row(area_of(maps_running[shown_of[j]].slot), kNoPlace);
         return false;
     }
-    lent.active = true, lent.menu = menu, lent.data = data, lent.count = own, lent.max = max;
+    lent.active = true, lent.day = !hero && !night, lent.menu = menu, lent.data = data, lent.count = own, lent.max = max;
     if (!game::write(at + t::array::data, reinterpret_cast<uint64_t>(shown.items)) || !game::write(at + t::array::count, int32_t(shown.count)) ||
         !game::write(at + t::array::max, int32_t(shown.count))) {
         give_list_back();
@@ -1234,20 +1632,184 @@ bool make_text(const char *text, game::EngineText &out) {
     return true;
 }
 
-// The panel is laid out for the game's own rows and does not scroll: it is drawn smaller from its top edge by as
-// much as the rows need to fit, and at its own size again when the menu ends.
-void draw_panel(uint64_t panel, double scale) {
-    if (!panel || !game::live(panel) || !game::is_a(panel, widget_class)) return;
-    {
-        game::EngineCall pivot(panel, "SetRenderTransformPivot");
-        if (pivot.ready() != TSUCHI_OK || pivot.set("Pivot.X", game::number_value(0.5)) != TSUCHI_OK ||
-            pivot.set("Pivot.Y", game::number_value(0)) != TSUCHI_OK || pivot.invoke() != TSUCHI_OK)
-            return;
+// The panel is laid out for the game's own rows and does not scroll. With more rows than that it scrolls the way
+// the game's longer lists do: it shows as many rows as it is laid out for, at their own size, and as the player
+// moves past either end of them the panel moves by whole rows and the rows outside it are hidden. Hidden rows
+// keep their room, so the rows the panel shows stay where the game put them. How far apart the rows are is read
+// from the panel's height once the engine has laid it out. When the menu ends the panel is where it was and each
+// row is shown as the game had it.
+bool call_with(uint64_t object, const char *function, const char *argument, const game::Value &value);
+int64_t shown_how(uint64_t widget);
+
+struct Scroll {
+    uint64_t panel = 0, menu = 0;
+    uint64_t moved = 0; // what is moved to scroll: the panel's box of rows, or the panel where the game's code is unknown
+    bool native = false; // the panel is the game's own scrolling list, whose scroll bar its code draws
+    int32_t shown_before = 0, count_before = 0, count_given = -1; // the list's window and rows as the game had them, and as given
+    int32_t window = 0, rows = 0, first = -1; // `window` and `first` count the rows that take room
+    double step = 0; // how far apart the rows are, once known
+    bool again = false; // the player's row was not one that takes room yet: look again next frame
+    List<int64_t> shown; // how the game shows each row, apart from the framework's hiding
+    List<bool> hidden; // the rows the framework hid
+    List<int32_t> placed; // the rows that take room in the panel, in order: the game collapses a row it leaves out
+};
+Scroll scroll;
+
+bool move_panel(uint64_t panel, double y) {
+    game::EngineCall move(panel, "SetRenderTranslation");
+    return move.ready() == TSUCHI_OK && move.set("Translation.X", game::number_value(0)) == TSUCHI_OK &&
+           move.set("Translation.Y", game::number_value(y)) == TSUCHI_OK && move.invoke() == TSUCHI_OK;
+}
+
+uint64_t panel_row(uint64_t panel, int32_t i) {
+    return t::bound(t::fn::explore_row) ? reinterpret_cast<uint64_t>(t::fn::explore_row(reinterpret_cast<void *>(panel), i)) : 0;
+}
+
+// The game's own list is told how many rows it has and how many its window shows, and draws its scroll bar for
+// them where its box of rows is.
+bool native_scroll() {
+    return t::bound(t::fn::ui_mod_list_set_count) && t::bound(t::fn::ui_mod_list_scrollbar) &&
+           t::present(t::ui_mod_list_scroll::panel) && t::present(t::ui_mod_list_scroll::window);
+}
+
+void give_rows(int32_t shown, int32_t count) {
+    if (!scroll.native || !game::write(scroll.panel + t::ui_mod_list_scroll::window, shown)) return;
+    t::fn::ui_mod_list_set_count(reinterpret_cast<void *>(scroll.panel), count);
+    scroll.count_given = count;
+}
+
+void draw_bar() {
+    if (scroll.native) t::fn::ui_mod_list_scrollbar(reinterpret_cast<void *>(scroll.panel));
+}
+
+void scroll_back() {
+    if (!scroll.panel) return;
+    const uint64_t panel = scroll.panel;
+    if (game::live(panel)) {
+        if (scroll.first > 0 && game::live(scroll.moved)) move_panel(scroll.moved, 0);
+        if (scroll.native) give_rows(scroll.shown_before, scroll.count_before), draw_bar();
+        for (uint32_t k = 0; k < scroll.placed.count; ++k) {
+            const int32_t i = scroll.placed[k];
+            const uint64_t row = panel_row(panel, i);
+            if (row && game::live(row) && scroll.hidden[uint32_t(i)] && scroll.shown[uint32_t(i)] >= 0)
+                call_with(row, "SetVisibility", "InVisibility", game::integer_value(scroll.shown[uint32_t(i)]));
+        }
     }
-    game::EngineCall size(panel, "SetRenderScale");
-    if (size.ready() != TSUCHI_OK || size.set("Scale.X", game::number_value(scale)) != TSUCHI_OK || size.set("Scale.Y", game::number_value(scale)) != TSUCHI_OK)
+    scroll.shown.clear();
+    scroll.hidden.clear();
+    scroll.placed.clear();
+    scroll = Scroll{};
+}
+
+// The game may show or collapse a row after the list is made: on 2.0.0 the row the player starts on is collapsed
+// while the menu fades in, and shown once it has. Each row's own state is read again, apart from the rows the
+// framework hid that the game left hidden, and the rows that take room are counted again. The player's row counts
+// as one, so the panel scrolls to it from the first frame.
+void read_rows(int32_t player_row) {
+    scroll.placed.clear();
+    for (int32_t i = 0; i < scroll.rows && uint32_t(i) < scroll.shown.count; ++i) {
+        const uint64_t row = panel_row(scroll.panel, i);
+        const int64_t how = row && game::live(row) ? shown_how(row) : -1;
+        if (!scroll.hidden[uint32_t(i)] || how != int64_t(t::constant::widget_hidden)) {
+            scroll.hidden[uint32_t(i)] = false;
+            scroll.shown[uint32_t(i)] = how;
+        }
+        if (i == player_row || scroll.shown[uint32_t(i)] != int64_t(t::constant::widget_collapsed)) scroll.placed.add(i);
+    }
+}
+
+// The rows from `first` on are the ones shown.
+void scroll_to(int32_t first) {
+    const uint64_t panel = scroll.panel;
+    if (!panel || !game::live(panel)) return scroll_back();
+    if (scroll.step <= 0) {
+        // The engine lays the panel out a frame after the rows are made: until then nothing is known to move by.
+        game::EngineCall size(panel, "GetDesiredSize");
+        game::Value height;
+        if (size.ready() != TSUCHI_OK || size.invoke() != TSUCHI_OK || size.get("ReturnValue.Y", height) != TSUCHI_OK ||
+            height.kind != game::ValueKind::number || height.number <= 0)
+            return;
+        scroll.step = height.number / double(scroll.placed.count);
+        // The panel's height has its padding in it too. The menu says how far apart its rows are, and that is used
+        // when it is near what the height gives.
+        game::Place place;
+        game::Value pitch;
+        if (scroll.menu && game::find_place(game::type_of(scroll.menu), scroll.menu, "ButtonSizeY", place) == TSUCHI_OK &&
+            game::read_value(place, pitch) == TSUCHI_OK && pitch.kind == game::ValueKind::number && pitch.number > 0 &&
+            pitch.number <= scroll.step * 1.1 && pitch.number >= scroll.step * 0.8)
+            scroll.step = pitch.number;
+    }
+    // At the top as the menu opens, the rows are where the game put them.
+    if (first != scroll.first && (first || scroll.first > 0) && !move_panel(scroll.moved, -double(first) * scroll.step)) return;
+    const bool moved = first != scroll.first && (first || scroll.first > 0);
+    for (uint32_t k = 0; k < scroll.placed.count; ++k) {
+        const int32_t i = scroll.placed[k];
+        const uint64_t row = panel_row(panel, i);
+        if (!row || !game::live(row) || scroll.shown[uint32_t(i)] < 0) continue;
+        const bool inside = int32_t(k) >= first && int32_t(k) < first + scroll.window;
+        if (inside == !scroll.hidden[uint32_t(i)]) continue;
+        if (call_with(row, "SetVisibility", "InVisibility",
+                      game::integer_value(inside ? scroll.shown[uint32_t(i)] : int64_t(t::constant::widget_hidden))))
+            scroll.hidden[uint32_t(i)] = !inside;
+    }
+    scroll.first = first;
+    if (moved) ++counts.panels_scrolled, draw_bar();
+}
+
+// The panel has room for the game's own rows that take room, `own` being how many rows the game has. The rows it
+// collapses, such as areas Olimar's tale has not reached, take none, and the scrolling passes over them.
+void scroll_begin(uint64_t menu, uint64_t panel, int32_t own, int32_t rows) {
+    scroll_back();
+    if (!panel || !game::live(panel) || !game::is_a(panel, widget_class) || own <= 0 || rows <= own ||
+        !scroll.shown.reserve(uint32_t(rows)) || !scroll.hidden.reserve(uint32_t(rows)) || !scroll.placed.reserve(uint32_t(rows)))
         return;
-    if (size.invoke() == TSUCHI_OK && scale != 1) lent.panel = panel, ++counts.panels_fitted;
+    int32_t window = 0;
+    for (int32_t i = 0; i < rows; ++i) {
+        const uint64_t row = panel_row(panel, i);
+        const int64_t how = row ? shown_how(row) : -1;
+        scroll.shown.add(how), scroll.hidden.add(false);
+        if (how == int64_t(t::constant::widget_collapsed)) continue;
+        scroll.placed.add(i);
+        if (i < own) ++window;
+    }
+    if (window <= 0 || rows <= window) {
+        scroll.shown.clear(), scroll.hidden.clear(), scroll.placed.clear();
+        return;
+    }
+    scroll.panel = panel, scroll.menu = menu, scroll.window = window, scroll.rows = rows, scroll.moved = panel;
+    // The menu makes its list's window as tall as all its rows, so the list never scrolls and its scroll bar stays
+    // collapsed. Its window is the game's own rows again, and its rows all those that take room.
+    const uint64_t box = native_scroll() ? game::read_or<uint64_t>(panel + t::ui_mod_list_scroll::panel) : 0;
+    if (box && game::live(box) && game::read(panel + t::ui_mod_list_scroll::window, scroll.shown_before)) {
+        scroll.native = true, scroll.moved = box;
+        scroll.count_before = rows;
+        give_rows(window, int32_t(scroll.placed.count));
+    }
+    lent.panel = panel;
+    ++counts.panels_fitted;
+    scroll_to(0);
+    draw_bar();
+}
+
+// The row the player is on stays inside the rows the panel shows.
+void scroll_follow(int32_t row) {
+    if (!scroll.panel || row < 0) return;
+    if (!game::live(scroll.panel)) return scroll_back();
+    read_rows(row);
+    int32_t at = -1; // the row's place among those that take room
+    for (uint32_t k = 0; k < scroll.placed.count && at < 0; ++k)
+        if (scroll.placed[k] == row) at = int32_t(k);
+    scroll.again = at < 0;
+    if (at < 0) return;
+    const int32_t placed = int32_t(scroll.placed.count);
+    if (scroll.native && placed != scroll.count_given) give_rows(scroll.window, placed), draw_bar();
+    int32_t first = scroll.first < 0 ? 0 : scroll.first;
+    if (at < first) first = at;
+    if (at >= first + scroll.window) first = at - scroll.window + 1;
+    if (first > placed - scroll.window) first = placed - scroll.window;
+    if (first < 0) first = 0;
+    if (scroll.step <= 0) scroll.first = -1; // not laid out yet: try again
+    scroll_to(first);
 }
 
 // After the game has built the rows: the new rows get their maps' names.
@@ -1263,7 +1825,7 @@ void name_rows(uint64_t menu) {
         game::drop_shared(name.counter());
         ++counts.rows_named;
     }
-    draw_panel(panel, double(own) / double(shown.count));
+    scroll_begin(menu, panel, int32_t(own), int32_t(shown.count));
 }
 
 // ---- The small map beside the list, and the counts --------------------------------------------------
@@ -1433,6 +1995,7 @@ void watch_menu() {
     const uint64_t menu = lent.menu;
     if (!game::live(menu)) return inset_back(); // a menu that went without its end being seen
     const int32_t row = game::read_or<int32_t>(menu + t::explore_menu::selected, -1);
+    if (scroll.panel && (scroll.step <= 0 || scroll.again || row != watched_row)) scroll_follow(row);
     if (row == watched_row && watch_wait) return void(--watch_wait);
     watched_row = row, watch_wait = 8;
     const int32_t place = row - lent.count;
@@ -1441,16 +2004,19 @@ void watch_menu() {
         show_inset(menu, map->radar);
     else
         inset_back();
-    if (map) write_counts(menu, *map);
+    if (map && lent.day) write_counts(menu, *map);
 }
 
 void on_setup(void *menu) {
     ++counts.menus_opened;
     inset_back(); // a menu that never ended
     watched_row = -1, watch_wait = 0;
-    const bool listed = list_maps(reinterpret_cast<uint64_t>(menu));
+    HeroBadges badges;
+    const bool listed = list_maps(reinterpret_cast<uint64_t>(menu), badges);
+    if (!listed) badges.restore();
     setup_before(menu);
-    if (!listed) return;
+    badges.restore();
+    if (!listed || !lent.active || lent.menu != reinterpret_cast<uint64_t>(menu)) return;
     ++counts.menus_listed;
     name_rows(reinterpret_cast<uint64_t>(menu));
     if (kept_dirty) write_wait = 0; // the game is not saving while its menu opens: the record is written at the next frame
@@ -1459,7 +2025,7 @@ void on_setup(void *menu) {
 void on_destruct(void *menu) {
     if (lent.active && lent.menu == reinterpret_cast<uint64_t>(menu)) {
         inset_back();
-        if (lent.panel) draw_panel(lent.panel, 1);
+        scroll_back();
         give_list_back();
     }
     destruct_before(menu);
@@ -1487,8 +2053,10 @@ void hook_menu() {
 void end_map(void *, uint64_t key) {
     for (uint32_t i = 0; i < maps_running.count; ++i) {
         if (maps_running[i].key != key) continue;
+        if (maps_running[i].entry->find("night")) remove_night_presets(night_owner(maps_running[i]));
         for (uint32_t j = i; j + 1 < maps_running.count; ++j) maps_running[j] = maps_running[j + 1]; // the others keep their order
         --maps_running.count;
+        ++map_revision;
         // A menu that is open keeps its rows until it ends; it is told nothing more of this map.
         shown_of.count = 0;
         inset_back();
@@ -1507,6 +2075,10 @@ TSUCHI_Result begin(TSUCHI_Mod *mod, const Json &section, Text &problem) {
         char id[kIdBytes];
         if (!id_join(mod_id(mod), entry->name, id)) return TSUCHI_INVALID;
         if (running_map(id)) return refuse(problem, TSUCHI_BUSY, entry->name, "the map is already declared");
+        if (has_olimar(*entry) && !hero_badges_supported())
+            return refuse(problem, TSUCHI_UNSUPPORTED, entry->name, "this game build cannot add areas to Olimar's travel menu");
+        if (entry->find("night") && !night_presets_supported())
+            return refuse(problem, TSUCHI_UNSUPPORTED, entry->name, "this game build cannot add night expeditions");
     }
     counts.declared += section.count;
     // The record is read as the first map of a run is given its number. While maps run, and while a change waits
@@ -1530,13 +2102,20 @@ TSUCHI_Result begin(TSUCHI_Mod *mod, const Json &section, Text &problem) {
                           why.add("\"pikmin\": ").add(unknown).add(" is no type of Pikmin the list of areas shows").text);
         const int32_t slot = pick(plan, map.id, *entry, why);
         if (slot < 0) return refuse(problem, TSUCHI_CAPACITY, entry->name, why.text);
-        map.slot = uint32_t(slot), map.build = build_for(*entry, map.slot);
+        map.slot = uint32_t(slot), map.built = built_number(*entry);
+        const TSUCHI_Result renamed = rename_map_files(self, mod_id(mod), map.built, area_of(map.slot));
+        if (renamed != TSUCHI_OK)
+            return refuse(problem, renamed, entry->name,
+                          why.add("its files are built for area ").number(map.built).add(" and it was given ").number(area_of(map.slot))
+                              .add(renamed == TSUCHI_UNSUPPORTED ? ", which this build of the game cannot rename them for" : ", and they could not be renamed")
+                              .text);
         Map *running = maps_running.add(map);
         const TSUCHI_Result owned = running ? own(mod, kMap, map.key, end_map, nullptr) : TSUCHI_NO_MEMORY;
         if (owned != TSUCHI_OK) {
             if (running) --maps_running.count;
             return owned;
         }
+        ++map_revision;
         ++next_key;
     }
     // Then the game is given each. A scene the game will not take blocks the mod; a game that is not ready for
@@ -1558,16 +2137,130 @@ TSUCHI_Result begin(TSUCHI_Mod *mod, const Json &section, Text &problem) {
     return TSUCHI_OK;
 }
 
+// Scenes of a stage or a cave whose mod starts before the game has made its list of scenes, as on the Switch 2
+// Edition (DESIGN.md, "Stage and cave scenes wait for the game's list"): checked and kept loaded as the mod starts,
+// and put in the list once it is there, as a map's scene waits.
+struct WaitingScene {
+    TSUCHI_Mod *owner;
+    uint64_t scene; // a handle
+};
+List<WaitingScene> scenes_waiting;
+uint32_t waiting_frames = 0;
+constexpr uint32_t kMostScenes = 17; // a cave's scene and sixteen floors
+
+// The scenes into the game's list: those it does not have yet, each kept loaded by the framework. TSUCHI_OK too when
+// the list is not there yet, and they wait for it.
+TSUCHI_Result admit_scenes(TSUCHI_Mod *owner, uint32_t count, const char *const *names, const char *const *paths,
+                           const TSUCHI_Object *handles, const uint64_t *objects) {
+    if (count > kMostScenes) return TSUCHI_INVALID;
+    const uint64_t keeper = scene_keeper();
+    const SceneList list = keeper ? scene_list(keeper) : SceneList{};
+    bool found[kMostScenes]{};
+    if (list.sound) {
+        for (int32_t i = 0; i < list.count; ++i) {
+            const uint64_t other = game::read_or<uint64_t>(list.data + 8ull * uint64_t(i));
+            if (!other || !game::live(other)) continue;
+            for (uint32_t j = 0; j < count; ++j) {
+                if (!game::name_is(game::name_of(other), names[j])) continue;
+                if (other != objects[j]) return TSUCHI_BUSY;
+                found[j] = true;
+            }
+        }
+        int32_t need = 0;
+        for (uint32_t i = 0; i < count; ++i) need += int32_t(!found[i]);
+        if (int32_t(t::constant::max_scenes) - list.count < need) return TSUCHI_CAPACITY;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        if (found[i]) continue;
+        TSUCHI_Object pinned{};
+        const TSUCHI_Result held = host.asset->load(self, paths[i], &pinned);
+        if (held != TSUCHI_OK || pinned.id != handles[i].id) return TSUCHI_NOT_READY;
+    }
+    if (!mod_usable(owner)) return TSUCHI_NOT_READY;
+    if (!list.sound) {
+        if (!scenes_waiting.reserve(scenes_waiting.count + count)) return TSUCHI_NO_MEMORY;
+        for (uint32_t i = 0; i < count; ++i) scenes_waiting.add(WaitingScene{owner, game::to_handle(objects[i])});
+        ++counts.scenes_waited;
+        return TSUCHI_OK;
+    }
+    if (scene_keeper() != keeper) return TSUCHI_NOT_READY;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (found[i]) continue;
+        Line why;
+        const Given appended = append_scene(keeper, scene_list(keeper), objects[i], why);
+        if (appended != Given::done) return appended == Given::waiting ? TSUCHI_NOT_READY : TSUCHI_INVALID;
+    }
+    return TSUCHI_OK;
+}
+
+// Once the list is there, each waiting scene goes in it, unless its mod has stopped or the list has another scene of
+// its name, which the mod is told of. Looked at when a world begins, and twice a second until then.
+void admit_waiting_scenes(bool world_began) {
+    if (!scenes_waiting.count) return;
+    if (!world_began && ++waiting_frames < 30) return;
+    waiting_frames = 0;
+    const uint64_t keeper = scene_keeper();
+    if (!keeper || !scene_list(keeper).sound) return;
+    for (uint32_t i = scenes_waiting.count; i-- > 0;) {
+        WaitingScene &waiting = scenes_waiting[i];
+        const uint64_t scene = game::from_handle(waiting.scene);
+        bool drop = !scene || !mod_usable(waiting.owner);
+        const SceneList list = scene_list(keeper);
+        for (int32_t j = 0; !drop && j < list.count; ++j) {
+            const uint64_t other = game::read_or<uint64_t>(list.data + 8ull * uint64_t(j));
+            if (!other || !game::live(other) || game::name_of(other).index != game::name_of(scene).index ||
+                game::name_of(other).number != game::name_of(scene).number)
+                continue;
+            if (other != scene) tell(waiting.owner, "new_stages and new_caves: the game already has another scene of the name of one of this mod's");
+            drop = true;
+        }
+        if (!drop) {
+            Line why;
+            const Given appended = append_scene(keeper, list, scene, why);
+            if (appended == Given::waiting) continue;
+            if (appended == Given::refused) tell(waiting.owner, "new_stages and new_caves: ", why.text);
+        }
+        scenes_waiting.remove(&waiting);
+    }
+}
+
 uint64_t world_seen = 0;
 uint32_t messages_wait = 0;
 
+// Olimar's first menu lists his story before the game plays it, and the game plays his tale on a story it makes
+// afterward, without the record that menu's story was given. A map's world that begins in his tale has its
+// record made on the story being played.
+void ready_hero_world(game::Name level) {
+    const uint64_t context = game::game_context();
+    if (!context || !t::bound(t::fn::story_flags) ||
+        !(t::fn::story_flags(reinterpret_cast<void *>(context)) & t::constant::story_of_olimar))
+        return;
+    const uint64_t instance = game::global<uint64_t>(t::data::game_instance);
+    const uint64_t played = instance ? game::read_or<uint64_t>(instance + t::game_instance::story_save) : 0;
+    if (!played || !game::live(played)) return;
+    for (uint32_t i = 0; i < maps_running.count; ++i) {
+        const Map &map = maps_running[i];
+        if (!map.given || map.failed || !has_olimar(*map.entry)) continue;
+        char name[sizeof kLevelShape];
+        area_name(kLevelShape, area_of(map.slot), name);
+        if (!game::name_is(level, name)) continue;
+        ready_story(played, map, true);
+        return;
+    }
+}
+
 void step() {
+    {
+        const uint64_t now = game::loaded_world();
+        admit_waiting_scenes((now ? game::to_handle(now) : 0) != world_seen);
+    }
     if (kept_dirty && kept_record.state == Record::State::read) {
         if (write_wait)
             --write_wait;
         else
             write_kept();
     }
+    reach_stories();
     watch_menu();
     const uint64_t world = game::loaded_world();
     const uint64_t handle = world ? game::to_handle(world) : 0;
@@ -1578,30 +2271,43 @@ void step() {
             messages_wait = 30;
             for (uint32_t i = 0; i < maps_running.count; ++i) {
                 Map &map = maps_running[i];
-                if (map.prepared && !map.shown && !map.failed) {
+                if (map.given && !map.shown && !map.failed && (map.prepared || map.entry->find("night") || has_olimar(*map.entry))) {
                     Line why;
-                    show(map, why);
+                    if (show(map, why) == Given::refused) fail_map(map, why);
                 }
             }
         }
         return;
     }
     world_seen = handle;
-    if (handle && maps_running.count) at_world();
+    if (!handle) return;
+    const game::Name level = game::read_or<game::Name>(world + t::world::level_name);
+    if (!lent.active && (game::name_is(level, "Area500_P") || game::name_is(level, "Title_P"))) reap_night_presets();
+    if (maps_running.count) at_world(), ready_hero_world(level);
 }
 
 } // namespace
 
+void new_maps_section() { add_manifest_section({"new_maps", well_formed, begin}); }
+
 void new_maps_start(TSUCHI_Mod *own_context) {
     self = own_context;
-    add_manifest_section({"new_maps", well_formed, begin});
     each_frame(step);
+}
+
+TSUCHI_Result new_map_number(const char *id, uint32_t *number) {
+    for (uint32_t i = 0; i < maps_running.count; ++i) {
+        if (strcmp(maps_running[i].id, id)) continue;
+        if (number) *number = area_of(maps_running[i].slot);
+        return maps_running[i].failed ? TSUCHI_NOT_FOUND : TSUCHI_OK;
+    }
+    return TSUCHI_NOT_FOUND;
 }
 
 TSUCHI_Result new_map_level(const char *id, char level[10]) {
     for (uint32_t i = 0; i < maps_running.count; ++i) {
         if (strcmp(maps_running[i].id, id)) continue;
-        if (maps_running[i].failed) return TSUCHI_NOT_FOUND;
+        if (maps_running[i].failed || !has_explore(*maps_running[i].entry)) return TSUCHI_NOT_FOUND;
         if (!maps_running[i].given) return TSUCHI_NOT_READY;
         area_name(kLevelShape, area_of(maps_running[i].slot), level);
         return TSUCHI_OK;
@@ -1613,8 +2319,12 @@ TSUCHI_Result prepare_new_map(const char *id, uint64_t story) {
     for (uint32_t i = 0; i < maps_running.count; ++i) {
         const Map &map = maps_running[i];
         if (strcmp(map.id, id)) continue;
-        if (map.failed) return TSUCHI_NOT_FOUND;
-        return map.given && ready_story(story, map.slot) ? TSUCHI_OK : TSUCHI_NOT_READY;
+        if (map.failed || !has_explore(*map.entry)) return TSUCHI_NOT_FOUND;
+        // A map that starts unlocked gets its record, and so its open base, before travel looks for one.
+        if (!story || !map.given) return TSUCHI_NOT_READY;
+        const bool ready = starts_unlocked(*map.entry) ? ready_story(story, map) && first_base_open(story, area_of(map.slot))
+                                                       : first_base_open(story, area_of(map.slot)) && ready_story(story, map);
+        return ready ? TSUCHI_OK : TSUCHI_NOT_READY;
     }
     return TSUCHI_NOT_FOUND;
 }
@@ -1627,6 +2337,86 @@ bool new_map_id(const char *level, char id[kIdBytes]) {
         return true;
     }
     return false;
+}
+
+TSUCHI_Result give_stage_scenes(TSUCHI_Mod *owner, const char *key, const char *stock_parent, const char *scene_path,
+                               const char *floor_path, const char *world, uint64_t &scene, uint64_t &floor) {
+    if (!t::bound(t::fn::scene_array_grow)) return TSUCHI_NOT_READY;
+    Line scene_name, floor_name;
+    scene_name.add("SD_").add(key);
+    floor_name.add(scene_name.text).add("_F00");
+    const char *const names[] = {scene_name.text, floor_name.text};
+    const char *const paths[] = {scene_path, floor_path};
+    TSUCHI_Object handles[2]{};
+    uint64_t objects[2]{};
+    for (uint32_t i = 0; i < 2; ++i) {
+        const TSUCHI_Result loaded = host.asset->load(owner, paths[i], &handles[i]);
+        if (loaded != TSUCHI_OK) return loaded;
+        objects[i] = game::from_handle(handles[i].id);
+        if (!objects[i] || !game::is_a(objects[i], scene_class) || !game::name_is(game::name_of(objects[i]), names[i])) return TSUCHI_INVALID;
+    }
+    const uint64_t root = game::read_or<uint64_t>(objects[0] + t::scene_data::parent);
+    const uint64_t tally = game::read_or<uint64_t>(objects[1] + t::scene_data::counts);
+    if (!root || !game::live(root) || !game::is_a(root, scene_class) || !game::name_is(game::name_of(root), stock_parent) ||
+        game::read_or<uint64_t>(objects[1] + t::scene_data::parent) != objects[0] || !scene_opens(objects[1], world) ||
+        !tally || !game::live(tally) || !game::is_a(tally, counts_class)) return TSUCHI_INVALID;
+    game::Place variable;
+    game::Value selector;
+    if (game::find_place(game::type_of(objects[1]), objects[1], "bVariableOpenLevel", variable) != TSUCHI_OK ||
+        game::read_value(variable, selector) != TSUCHI_OK || selector.kind != game::ValueKind::boolean || selector.boolean)
+        return TSUCHI_INVALID;
+    const TSUCHI_Result admitted = admit_scenes(owner, 2, names, paths, handles, objects);
+    if (admitted != TSUCHI_OK) return admitted;
+    scene = objects[0];
+    floor = objects[1];
+    return TSUCHI_OK;
+}
+
+TSUCHI_Result give_cave_scenes(TSUCHI_Mod *owner, const char *key, const char *scene_path, const char *const *floor_paths,
+                              const char *const *worlds, uint32_t floors, uint64_t *objects) {
+    constexpr uint32_t kMost = kMostScenes;
+    if (!t::bound(t::fn::scene_array_grow)) return TSUCHI_NOT_READY;
+    if (!floors || floors + 1 > kMost) return TSUCHI_INVALID;
+    const uint32_t count = floors + 1;
+    struct Name {
+        char text[game::kNameBytes];
+    } names[kMost];
+    const char *paths[kMost];
+    const size_t length = strlen(key);
+    if (length + sizeof "SD__F00" > sizeof names[0].text) return TSUCHI_INVALID;
+    memcpy(names[0].text, "SD_", 3), memcpy(names[0].text + 3, key, length + 1);
+    paths[0] = scene_path;
+    for (uint32_t i = 1; i < count; ++i) {
+        char *at = names[i].text;
+        memcpy(at, names[0].text, length + 3);
+        at += length + 3;
+        *at++ = '_', *at++ = 'F', *at++ = char('0' + (i - 1) / 10), *at++ = char('0' + (i - 1) % 10), *at = 0;
+        paths[i] = floor_paths[i - 1];
+    }
+    TSUCHI_Object handles[kMost]{};
+    for (uint32_t i = 0; i < count; ++i) {
+        const TSUCHI_Result loaded = host.asset->load(owner, paths[i], &handles[i]);
+        if (loaded != TSUCHI_OK) return loaded;
+        objects[i] = game::from_handle(handles[i].id);
+        if (!objects[i] || !game::is_a(objects[i], scene_class) || !game::name_is(game::name_of(objects[i]), names[i].text)) return TSUCHI_INVALID;
+    }
+    // The cave hangs from SD_Cave, as a hub stage does, and each floor from the cave, opening its own world.
+    const uint64_t root = game::read_or<uint64_t>(objects[0] + t::scene_data::parent);
+    if (!root || !game::live(root) || !game::is_a(root, scene_class) || !game::name_is(game::name_of(root), "SD_Cave")) return TSUCHI_INVALID;
+    for (uint32_t i = 1; i < count; ++i) {
+        const uint64_t tally = game::read_or<uint64_t>(objects[i] + t::scene_data::counts);
+        if (game::read_or<uint64_t>(objects[i] + t::scene_data::parent) != objects[0] || !scene_opens(objects[i], worlds[i - 1]) ||
+            !tally || !game::live(tally) || !game::is_a(tally, counts_class))
+            return TSUCHI_INVALID;
+        game::Place variable;
+        game::Value selector;
+        if (game::find_place(game::type_of(objects[i]), objects[i], "bVariableOpenLevel", variable) != TSUCHI_OK ||
+            game::read_value(variable, selector) != TSUCHI_OK || selector.kind != game::ValueKind::boolean || selector.boolean)
+            return TSUCHI_INVALID;
+    }
+    const char *name_texts[kMost];
+    for (uint32_t i = 0; i < count; ++i) name_texts[i] = names[i].text;
+    return admit_scenes(owner, count, name_texts, paths, handles, objects);
 }
 
 TSUCHI_Result reserve_preview_area(uint64_t key, uint32_t* area) {
@@ -1648,7 +2438,7 @@ TSUCHI_Result reserve_preview_area(uint64_t key, uint32_t* area) {
         game::to_handle(now_story) != story_handle || game::to_handle(now_keeper) != keeper_handle) return TSUCHI_NOT_READY;
     const SceneList list = scene_list(keeper);
     if (!list.sound) return TSUCHI_NOT_READY;
-    for (slot = 0; slot < kAreas; ++slot) {
+    for (slot = 0; slot < kFreeAreas; ++slot) { // a preview is of files built for its number, one of the free areas
         if (kept[slot].id[0] || preview_claims[slot].key) continue;
         bool occupied = false;
         for (uint32_t i = 0; i < maps_running.count; ++i) occupied |= maps_running[i].slot == slot;

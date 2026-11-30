@@ -7,7 +7,7 @@ description: Load a concrete UserWidget class through asset, create an instance 
   and show it with hold_widget. Native child widgets and Button events belong to your mod.
   These widgets keep their own layout and behaviour, independently of Settings.
   Use glyph for native button icons in generated labels, messages, footers and owned rich-text widgets.
-  For a generated settings form, create a screen and add buttons, choices, integers, or read-only text. Open it while the
+  For a generated settings form, create a screen and add headings, buttons, choices, integers, or read-only text. Open it while the
   game's Settings menu takes input. Screen content scrolls. Their controls and values belong
   to your mod and end when it stops. Every event is delivered at the next world step to the screen's
   owner. Compare its screen handle when you define more than one screen.
@@ -858,6 +858,37 @@ functions:
   doc: Rebuilds existing localized icon text and action hint columns on the next engine frame, after a batch of text replacements.
   users: [mod-settings-screens, custom-mod-menus]
 
+- name: add_heading
+  doc: Adds a named divider using the game's Settings category style. A heading at the start of
+    the screen supplies the first category's name. Focus skips headings.
+  params:
+  - {name: screen, type: "handle<screen>", doc: Your generated screen.}
+  - {name: control, type: "enum<Control>", doc: The heading's unique ID within the screen.}
+  - {name: label, type: text, doc: "The heading label as UTF-8 with optional exact glyph tokens, at most 640 bytes."}
+  fails:
+    not_found: The screen no longer exists.
+    invalid: The ID or label has the wrong form, or the ID is already in use.
+    denied: Another mod owns the screen.
+    no_memory: The game is out of memory.
+    busy: The screen is open. Close it before adding controls.
+  owns: true
+  completes: add_text
+- name: set_enabled
+  doc: |
+    Sets player access to a button, choice, or integer. If `false`, the row displays
+    **Setting Disabled** and focus skips it. If the row had focus, focus moves to the
+    first enabled control or clears. Mods can still read and set the row's value.
+    Use this call before or during display. The call emits no player event.
+  params:
+  - {name: screen, type: "handle<screen>", doc: Your generated screen.}
+  - {name: control, type: "enum<Control>", doc: The button or selector's ID.}
+  - {name: enabled, type: bool, doc: "If `true`, the player can use the control."}
+  fails:
+    not_found: The screen or control no longer exists.
+    invalid: The control is a heading or read-only text.
+    denied: Another mod owns the screen.
+  owns: true
+  completes: add_choice
 events:
 - name: activated
   doc: Emitted when the player selects a button. Only the screen's owning mod receives this event.

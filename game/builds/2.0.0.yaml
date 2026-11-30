@@ -98,6 +98,7 @@ data:
   story_play_table: 144918880
   leave_request_table: 145279096
   portal_request_table: 144421272
+  stage_menu_message_table: 144907920
   sound_system: 154880544
   creature_group: 154916216
   status_words: 177368432
@@ -269,6 +270,8 @@ constants:
   loader_list_wide: 0
   pause_blocks_travel: 2147421195
   request_from_menu: 4
+  travel_mode_challenge: 5
+  travel_mode_battle: 6
   leave_request_id: 16
   travel_request_id: 0xF
   portal_request_id: 11
@@ -637,6 +640,7 @@ structs:
       choice: 1340
       wrap: 1336
       enabled: 1352
+      visual: 0x598
       redraw: 1448
       valid: 1464
   ui_mod_list_tab:
@@ -651,6 +655,7 @@ structs:
       panel: 1280
       heights: 1304
       spacing: 1336
+      window: 1320
       extent_count: 1352
       total: 1360
       variable_height: 1364
@@ -752,6 +757,29 @@ structs:
       stride: 148
   native_map:
     size: 80
+    fields:
+      first_free: 48
+      hash_far: 64
+  async_loader:
+    fields:
+      interface: 8
+      event_specs: 8390184
+  async_package:
+    fields:
+      id: 24
+      name_map: 416
+      custom_name: 48
+  quest_manager:
+    fields:
+      rows: 48
+  quest_row_entry:
+    size: 24
+    fields:
+      name: 0
+      row: 8
+  quest_row:
+    fields:
+      enabled: 8
   native_enum:
     fields:
       names: 64
@@ -823,6 +851,9 @@ structs:
       captain: 56
       area: 64
       base: 72
+      mode: 89
+  stage_menu_message: {fields: {mode: 112}}
+  stage_menu_message_table: {fields: {destroy: 8}}
   leave_request:
     size: 56
   portal_request:
@@ -864,6 +895,7 @@ structs:
       face_messages: 2992
       actor_access: 944
       announcer: 752
+      cave_infos: 3448
   face_message_manager: {fields: {labels: 0x30, label_buckets: 0x68}}
   ui_actor_access: {fields: {captain: 0x30}}
   announcer:
@@ -1049,8 +1081,17 @@ structs:
       stopped: 72
       status: 76
       pending: 176
+  night_preset_cache: {fields: {manager_in_instance: 824, rows_in_manager: 408}}
+  native_sparse_hash: {fields: {max_slots: 12, max_bits: 44, first_free: 48, inline_bucket: 56, heap_buckets: 64, bucket_count: 72}}
+  night_preset_pair: {size: 272, fields: {row: 8, next: 264, bucket: 268}}
+  night_preset_row: {size: 256, fields: {camp: 8, points: 12, first_player: 16, second_player: 96}}
+  night_preset_color: {size: 24, fields: {leaves: 4, next: 16, bucket: 20}}
+  night_area_info: {fields: {unlocked: 126, stages: 320}}
+  hero_explore: {fields: {snapshot_in_instance: 576, snapshot_flag: 1363, camp_seen: 1}}
+  night_stage_pair: {size: 32, fields: {unlocked: 4, next: 24, bucket: 28}}
   game_instance:
     fields:
+      quest_manager: 1080
       scene_manager: 432
       config_save: 496
       story_save: 504
@@ -1136,6 +1177,20 @@ structs:
       hero: 1361
       panel: 1736
       selected: 1800
+  local_battle_stage_menu:
+    fields: {names: 1528, mode: 1752}
+  hub_dandori_cave:
+    size: 280
+    fields: {scene: 8, number: 16, rule: 208, unlocked: 209, total_floors: 240,
+             floor_number: 244, floors: 256}
+  hub_dandori_floor:
+    size: 168
+    fields: {cave: 0, name: 8, scene: 16, totals: 24}
+  hub_dandori_ui_row:
+    size: 184
+    fields: {fixed_number: 116}
+  hub_dandori_scene:
+    fields: {variable_level: 104, counts_value: 40, context_cave: 176}
   pause_manager:
     size: 88
     fields:
@@ -2142,6 +2197,8 @@ functions:
   ui_mod_list_adjust: 38385984
   ui_mod_list_bind_row: 38153040
   ui_mod_list_append_choice: 38154176
+  ui_mod_list_selector_arrows: 0x022A9650
+  ui_mod_list_selector_style: 0x022A9900
   ui_mod_list_play_animation: 80109888
   ui_mod_list_transform: 80512032
   ui_mod_list_scrollbar: 36435472
@@ -2255,8 +2312,20 @@ functions:
   story_find_area: 34615776
   story_add_area: 34793584
   story_link_area: 34832672
+  stage_menu_answer: 32354720
+  quest_rows_put: 33918240
+  package_summary_step: 59165248
+  quest_rows_remove: 33924912
+  night_preset_find: 33722384
+  night_preset_alloc_slot: absent
+  night_preset_free_slot: 33912656
+  night_preset_construct: 54516512
+  night_preset_copy: 54518064
+  night_preset_destroy: 33889344
+  story_set_night_area_unlocked: 34795696
   explore_row: 36434272
   explore_row_label: 35662400
+  ui_mod_list_set_count: 36433168
   generator_destroy: 29625952
   generator_copy: 29778112
   generator_array_grow: 29774896
@@ -2411,6 +2480,14 @@ slots:
     table: 145002792
     offset: 32
     stock: 35014144
+  package_exists:
+    table: 149105544
+    offset: 0
+    stock: 59264704
+  package_load:
+    table: 149104040
+    offset: 40
+    stock: 59222176
   explore_setup:
     table: 145307664
     offset: 1440
@@ -2419,6 +2496,12 @@ slots:
     table: 145307664
     offset: 856
     stock: 37800400
+  local_battle_stage_fill:
+    table: 145235080
+    offset: 1544
+    stock: 36978800
+  hub_dandori_battle_list: {table: 145235080, offset: 1560, stock: 37018992}
+  hub_dandori_challenge_list: {table: 145236792, offset: 1560, stock: 37018992}
   throw_list_update:
     table: 145491864
     offset: 1432
@@ -2556,6 +2639,26 @@ tables:
   - 7
   - 8
   - 9
+  patched_areas:
+  - 13
+  - 14
+  - 15
+  - 16
+  - 17
+  - 18
+  - 19
+  - 20
+  - 21
+  - 22
+  - 23
+  - 24
+  - 25
+  - 26
+  - 27
+  - 28
+  - 29
+  - 30
+  - 31
   collision_record_flags:
   - 16
   - 19
@@ -2791,6 +2894,12 @@ slot_groups:
     - 47655904
     - 48609744
 code_sites:
+  hub_dandori_cave_lookup:
+    address: 34806160
+    instruction: 3109048330
+  hub_dandori_ui_lookup:
+    address: 31528992
+    instruction: 3108864008
   map_initial_flush:
     address: 95921568
     instruction: 2483168404
@@ -2969,6 +3078,75 @@ conditional_sites:
     next_instruction: 1409320362
     register: 1
     threshold: 17
+word_patches:
+  area_cap_1a0ca74:
+    address: 27470116
+    instruction: 1895837759
+    replacement: 1895858239
+  area_cap_1c266b4:
+    address: 29673408
+    instruction: 1895838015
+    replacement: 1895858495
+  area_cap_1c26a78:
+    address: 29674356
+    instruction: 1895838015
+    replacement: 1895858495
+  area_cap_1c279d8:
+    address: 29688308
+    instruction: 1895838015
+    replacement: 1895858495
+  area_cap_1c2eb80:
+    address: 29715336
+    instruction: 1895838367
+    replacement: 1895858847
+  area_cap_1c480a0:
+    address: 29680768
+    instruction: 1895837983
+    replacement: 1895858463
+  area_cap_1c4820c:
+    address: 29681132
+    instruction: 1895838015
+    replacement: 1895858495
+  area_cap_1c4a398:
+    address: 29685148
+    instruction: 1895838015
+    replacement: 1895858495
+  area_cap_1c55170:
+    address: 30069460
+    instruction: 1895837727
+    replacement: 1895858207
+  area_cap_2009edc:
+    address: 33771756
+    instruction: 1895837727
+    replacement: 1895858207
+  area_cap_20ff3e0:
+    address: 34796320
+    instruction: 1895837759
+    replacement: 1895858239
+  area_cap_20ff688:
+    address: 34797000
+    instruction: 1895838335
+    replacement: 1895858815
+  area_cap_20ff7c8:
+    address: 34797320
+    instruction: 1895838335
+    replacement: 1895858815
+  area_cap_20ffc28:
+    address: 34798444
+    instruction: 1895837727
+    replacement: 1895858207
+  area_cap_2104fd0:
+    address: 34819984
+    instruction: 1895837759
+    replacement: 1895858239
+  area_cap_2105018:
+    address: 34820056
+    instruction: 1895837759
+    replacement: 1895858239
+  area_cap_21050c4:
+    address: 34820228
+    instruction: 1895837727
+    replacement: 1895858207
 native_routes:
   package_store_entry:
     address: 59295688
@@ -3055,4 +3233,4 @@ patch_space:
   - [0x25a5e74, 12]
   - [0x25a60d8, 8]
   - [0x25a69f4, 12]
-patch_checked: "01c2f104d92577a9"
+patch_checked: "dbac903e07e2daec"

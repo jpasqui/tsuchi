@@ -160,6 +160,9 @@ def patch_hash(table):
     if not table['code_sites'] and not table.get('native_routes') and not table.get('conditional_sites') and not table['constants'].get('dynamic_hook_slots', 0):
         return 0
     made_from = '\n'.join(assembly(table, 0))
+    words = [site for site in table.get('word_patches', {}).values() if not site.get('absent')]
+    if words:  # an instruction the patch replaces outright is part of what it is
+        made_from += ''.join(f'\nword {site["address"]:#x} {site["instruction"]:#010x} {site["replacement"]:#010x}' for site in words)
     return int.from_bytes(hashlib.sha256(made_from.encode('utf-8')).digest()[:8], 'little') or 1
 
 

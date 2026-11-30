@@ -977,6 +977,26 @@ class Generated(unittest.TestCase):
              '-I', BASE, '-I', GAME, GAME / 'pikmin_native.cpp', ROOT / 'tests' / 'game' / 'pikmin_native_test.cpp', '-o', program])
         run([program])
 
+    def test_added_night_presets(self):
+        """Owned preset publication keeps stock rows and checks night progression against the stand-in."""
+        fixture = self.fixture()
+        program = BUILD / f'night_preset_cache_test{EXE}'
+        run([shutil.which('clang++'), *CXX, '-I', GEN / 'include', '-I', fixture / 'framework',
+             '-I', GEN / 'framework', '-I', BASE, '-I', CORE, '-I', GAME, GAME / 'night_presets.cpp',
+             ROOT / 'tests' / 'game' / 'night_presets_test.cpp', '-o', program])
+        run([program])
+
+    def test_added_hub_dandori_stages(self):
+        """An added hub stage gets an uncleared record in the story, the list shows it once the game clears it, and
+        story.play_stage answers the journey's request for the list as Start does (against the stand-in)."""
+        fixture = self.fixture()
+        program = BUILD / f'hub_dandori_stages_test{EXE}'
+        run([shutil.which('clang++'), *CXX, '-I', GEN / 'include', '-I', fixture / 'framework',
+             '-I', GEN / 'framework', '-I', BASE, '-I', CORE, '-I', GAME, '-I', ROOT / 'tests' / 'base',
+             BASE / 'names.cpp', BASE / 'objects.cpp', BASE / 'reflect.cpp', CORE / 'registry.cpp', CORE / 'ids.cpp',
+             GAME / 'pikmin_native.cpp', ROOT / 'tests' / 'game' / 'hub_dandori_stages_test.cpp', '-o', program])
+        run([program])
+
     def test_added_pikmin_save_storage(self):
         """Added colors survive native storage growth and explicit lifecycle resets."""
         program = BUILD / f'pikmin_save_test{EXE}'
@@ -1120,9 +1140,14 @@ class Generated(unittest.TestCase):
             word = 0x14000000 | (((site['entry'] - site['address']) >> 2) & 0x03FFFFFF)
             self.assertEqual(changed[site['address']], word.to_bytes(4, 'little'))
             self.assertNotIn(site['address'] + 4, changed)
+        # An instruction the patch replaces outright is its replacement, and is no part of the block.
+        for site in table.get('word_patches', {}).values():
+            if not site.get('absent'):
+                self.assertEqual(changed[site['address']], site['replacement'].to_bytes(4, 'little'))
         sites = {*[s['address'] for s in table['code_sites'].values()],
                  *[s['address'] for s in table.get('conditional_sites', {}).values()],
-                 *[s['address'] for s in table.get('native_routes', {}).values()]}
+                 *[s['address'] for s in table.get('native_routes', {}).values()],
+                 *[s['address'] for s in table.get('word_patches', {}).values()]}
         block = [a for a in changed if a not in sites]
         base = table['constants']['stub_base']
         self.assertEqual(min(block), base)
@@ -1152,7 +1177,7 @@ class Generated(unittest.TestCase):
             said = stubs.patch_hash(table)
             self.assertEqual(said, stubs.patch_hash(game_table.load(path)))
             self.assertTrue(0 < said < 1 << 64)
-            first, second = list(table['code_sites'])[:2]
+            first, second = [name for name, site in table['code_sites'].items() if not site.get('absent')][:2]
 
             def other(change):
                 changed = copy.deepcopy(table)
@@ -1161,17 +1186,20 @@ class Generated(unittest.TestCase):
 
             def swap(changed):
                 sites = list(changed['code_sites'].items())
-                changed['code_sites'] = dict([sites[1], sites[0]] + sites[2:])
+                names = list(changed['code_sites'])
+                left, right = names.index(first), names.index(second)
+                sites[left], sites[right] = sites[right], sites[left]
+                changed['code_sites'] = dict(sites)
 
             def another_place(changed):
                 changed['code_sites'][first]['address'] += 4
 
             def another_instruction(changed):
-                site = next(s for s in changed['code_sites'].values() if not s['call'])
+                site = next(s for s in changed['code_sites'].values() if not s['call'] and not s.get('absent'))
                 site['instruction'] ^= 0x400
 
             def another_callee(changed):
-                next(s for s in changed['code_sites'].values() if s['call'])['target'] += 4
+                next(s for s in changed['code_sites'].values() if s['call'] and not s.get('absent'))['target'] += 4
 
             def one_less(changed):
                 del changed['code_sites'][second]

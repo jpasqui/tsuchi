@@ -166,6 +166,15 @@ ModRecord* find_mod(const char*) { return nullptr; }
 bool add_manifest_section(const ManifestSection&) { std::abort(); }
 bool each_frame(void (*)()) { std::abort(); }
 TSUCHI_Result hook_wrap(TSUCHI_Mod*, uint64_t, uint64_t, void*, uint32_t, uint64_t*, void**) { std::abort(); }
+Patch patch_found() { return Patch::right; }
+// A preview's map keeps the number it is built for, so nothing is renamed here.
+TSUCHI_Result rename_map_files(TSUCHI_Mod*, const char*, uint32_t built, uint32_t given) { return built == given ? TSUCHI_OK : TSUCHI_UNSUPPORTED; }
+bool renumber_area(const char* text, uint32_t from, uint32_t to, char* out, size_t capacity, bool* changed) {
+    if (changed) *changed = false;
+    if (from != to || strlen(text) >= capacity) return false;
+    memcpy(out, text, strlen(text) + 1);
+    return true;
+}
 TSUCHI_Result table_resize(TSUCHI_Mod*, TSUCHI_Object, const char*, const char*, uint32_t) { std::abort(); }
 namespace pikmin { Vocabulary PikminType_vocabulary{}; }
 const TSUCHI_Host host = [] {
@@ -219,9 +228,14 @@ int main(int argc, char** argv) {
         CHECK(reserve_preview_area(9, &area) == TSUCHI_OK && area == 9); release_preview_area(9);
         maps_running.count = 0; kept[0] = {}; fake::put<int32_t>(at + game::table::array::count, 0);
         CHECK(reserve_preview_area(1, &area) == TSUCHI_OK && area == 5);
-        const char* text = "{\"builds\":[{\"world\":\"/Game/A/Area005_P\",\"scene\":\"/Game/A/SD_Area005\"},{\"world\":\"/Game/A/Area007_P\",\"scene\":\"/Game/A/SD_Area007\"}]}";
+        // 5 is the preview's. A map built for it takes the lowest patched number, which leaves the free ones to maps
+        // with nights; a map with nights takes the lowest other free number.
+        const char* text = "{\"world\":\"/Game/A/Area005_P\",\"scene\":\"/Game/A/SD_Area005\"}";
         const Json* map = read_json(text, strlen(text)); Kept plan[kAreas]{}; Line why;
-        CHECK(map && pick(plan, "ordinary:map", *map, why) == 1); release_json(map); release_preview_area(1);
+        CHECK(map && pick(plan, "ordinary:map", *map, why) == int32_t(kFreeAreas) && area_of(kFreeAreas) == 13); release_json(map);
+        const char* nights = "{\"world\":\"/Game/A/Area005_P\",\"scene\":\"/Game/A/SD_Area005\",\"night\":[]}";
+        map = read_json(nights, strlen(nights)); Kept night_plan[kAreas]{};
+        CHECK(map && pick(night_plan, "night:map", *map, why) == 1 && area_of(1) == 7); release_json(map); release_preview_area(1);
     } else {
         CHECK(reserve_preview_area(1, &area) == TSUCHI_OK && area == 5);
         const auto first = fixture::candidate('P');

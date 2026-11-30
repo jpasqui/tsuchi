@@ -173,6 +173,33 @@ TSUCHI_Result table_resize(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row
 TSUCHI_Result table_restore_length(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row, const char* path);
 // How many such says mods have now.
 unsigned table_lengths();
+// One entry of a map, as a manifest gives it: the key as text, and the value as text or as a value.
+struct TableMapEntry {
+    const char* key;
+    const char* text; // the value as text, for a name or an enum's member; null for `value`
+    TSUCHI_Value value;
+};
+// A mod's say on what a map in a row of a table holds: exactly these entries, while the say stands. It is a
+// hold like a length: the say of the mod started last is in force, and with none left the row has the map it
+// had at first, untouched. Keys and values are names, numbers, enums, or true or false. TSUCHI_NOT_FOUND for a
+// table, a row or a path that is not there, TSUCHI_INVALID for a field that is no map, for no entries, or for
+// a key or value of the wrong kind, TSUCHI_UNSUPPORTED for a map of other kinds.
+TSUCHI_Result table_set_map(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row, const char* path, const TableMapEntry* entries, uint32_t count);
+// Takes the mod's say back. TSUCHI_NOT_FOUND when it has none on that map.
+TSUCHI_Result table_restore_map(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row, const char* path);
+// How many such says mods have now.
+unsigned table_maps();
+// Gives a quest row a manifest added, or changed, to the game's quest manager, the way the game gives it the rows of
+// its quest tables at boot, and takes it back when the mod stops. Nothing for a row of a table that holds no
+// quests, or a row that is not enabled. TSUCHI_UNSUPPORTED on a build without the quest manager's entries.
+TSUCHI_Result quest_row_added(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row);
+// How many rows mods have given the quest manager now.
+unsigned quest_rows();
+// How many times a mod's OnFirstGame quest row has been put on the save's list of quests to take on, because the
+// save had not taken it on (DESIGN.md, "A quest starts listening in saves made before the mod").
+unsigned quest_rows_taken_on();
+// Does now what each world of the story that loads does: puts those rows on the list.
+void quest_rows_take_on();
 
 // The carry service: carried objects, their carriers and destination, and collection credit.
 void carry_start(TSUCHI_Mod* self);

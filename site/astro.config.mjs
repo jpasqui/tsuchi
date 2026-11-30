@@ -65,6 +65,8 @@ const sidebars = {
         { label: 'Change a map', slug: 'develop/change-a-map', badge: { text: 'WIP', variant: 'caution' } },
         { label: 'Add placements', slug: 'develop/add-placements' },
         { label: 'Add a map', slug: 'develop/add-a-map', badge: { text: 'WIP', variant: 'caution' } },
+        { label: 'Add a cave', slug: 'develop/add-a-cave', badge: { text: 'WIP', variant: 'caution' } },
+        { label: 'Add a Dandori stage', slug: 'develop/add-a-dandori-stage' },
       ],
     },
     {

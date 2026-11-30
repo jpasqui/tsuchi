@@ -10,6 +10,7 @@
 #include "json.h"
 #include "list.h"
 #include "mods.h"
+#include "new_maps.h"
 #include "objects.h"
 #include "reflect.h"
 #include "registry.h"
@@ -54,12 +55,26 @@ const char* why(TSUCHI_Result result) {
 // ---- "tables": {"<table's path>": {"<row>": {"<path to a field>": value}}} ----------------------------------
 //
 // A row the table does not have is added as a copy of one it has, and is named for the mod:
-// {"<mod id>:<name>": {"from": "<row to copy>", "<path>": value}}. An array's length is {"<path>": {"length": n}}.
+// {"<mod id>:<name>": {"from": "<row to copy>", "<path>": value}}. An array's length is {"<path>": {"length": n}}, and
+// a map's entries are {"<path>": {"entries": {"<key>": value}}}.
 
 bool length_value(const Json& value) {
     if (value.kind != Json::Kind::object || value.count != 1 || !value.first->name || strcmp(value.first->name, "length")) return false;
     const Json& length = *value.first;
     return length.kind == Json::Kind::number && length.whole && length.integer >= 0 && length.integer <= int64_t(UINT32_MAX);
+}
+
+bool plain_value(const Json& value) {
+    return value.kind == Json::Kind::boolean || value.kind == Json::Kind::number || whole_text(value);
+}
+
+bool entries_value(const Json& value) {
+    if (value.kind != Json::Kind::object || value.count != 1 || !value.first->name || strcmp(value.first->name, "entries")) return false;
+    const Json& entries = *value.first;
+    if (entries.kind != Json::Kind::object || !entries.first) return false;
+    for (const Json* entry = entries.first; entry; entry = entry->next)
+        if (!entry->name || !entry->name[0] || !plain_value(*entry)) return false;
+    return true;
 }
 
 bool tables_well_formed(const Json& section, Text& wrong) {
@@ -75,12 +90,16 @@ bool tables_well_formed(const Json& section, Text& wrong) {
             for (const Json* field = row->first; field; field = field->next) {
                 if (field == from) continue;
                 if (field->kind == Json::Kind::object && field->name && field->name[0]) {
+                    if (field->first && field->first->name && !strcmp(field->first->name, "entries")) {
+                        if (!entries_value(*field))
+                            return wrong.set("\"tables\": a map's entries are {\"entries\": {\"<key>\": value}}, with at least one entry, each value a number, true or false, or text"), false;
+                        continue;
+                    }
                     if (!length_value(*field)) return wrong.set("\"tables\": an array's length is {\"length\": n}, where n is a whole number from 0"), false;
                     continue;
                 }
-                const bool plain = field->kind == Json::Kind::boolean || field->kind == Json::Kind::number || whole_text(*field);
-                if (!field->name || !field->name[0] || !plain)
-                    return wrong.set("\"tables\": a field is named by its path, and its new value is a number, true or false, text, or {\"length\": n} for an array"), false;
+                if (!field->name || !field->name[0] || !plain_value(*field))
+                    return wrong.set("\"tables\": a field is named by its path, and its new value is a number, true or false, text, {\"length\": n} for an array, or {\"entries\": {...}} for a map"), false;
             }
         }
     }
@@ -152,6 +171,72 @@ TSUCHI_Result add_row(TSUCHI_Mod* mod, const Json& table, TSUCHI_Object asset, c
     return TSUCHI_OK;
 }
 
+// A plain value of a manifest as the framework passes one.
+TSUCHI_Value value_of(const Json& field) {
+    TSUCHI_Value value{};
+    value.kind = field.kind == Json::Kind::boolean ? TSUCHI_VALUE_BOOLEAN : field.whole ? TSUCHI_VALUE_INTEGER : TSUCHI_VALUE_NUMBER;
+    if (field.kind == Json::Kind::boolean) value.as.boolean = field.boolean;
+    else if (field.whole) value.as.integer = field.integer; // a whole number will do where a number is wanted
+    else value.as.number = field.number;
+    return value;
+}
+
+// Why a map's entries were not set.
+const char* why_map(TSUCHI_Result result) {
+    switch (result) {
+    case TSUCHI_INVALID: return "it is no map, or a key or a value is of the wrong kind for it";
+    case TSUCHI_UNSUPPORTED: return "its keys or values are of a kind other than names, numbers, enums, or true or false";
+    default: return why(result);
+    }
+}
+
+// A map's ID, where a number goes, is the number the map was given (DESIGN.md, "A map's number in a table"). The
+// mod's own maps and those of the mods it asks for have theirs by the time its tables are set, since "new_maps"
+// comes first and those mods start before it.
+enum class MapNumber { none, given, refused };
+MapNumber map_number(TSUCHI_Mod* mod, const char* text, TSUCHI_Value& value, const char*& why_not) {
+    char owner[kModIdBytes];
+    const char* name = nullptr;
+    if (!text || id_form(text) != IdForm::added || !id_split(text, owner, &name)) return MapNumber::none;
+    const ModRecord* theirs = find_mod(owner);
+    const Json* declared = theirs && theirs->manifest ? theirs->manifest->find("new_maps") : nullptr;
+    if (!declared || declared->kind != Json::Kind::object || !declared->find(name)) return MapNumber::none; // a row's name, say
+    bool asked = !strcmp(owner, mod_id(mod));
+    const ModRecord* mine = find_mod(mod_id(mod));
+    const char* const kinds[] = {"requires", "optional"};
+    for (const char* kind : kinds) {
+        const Json* needs = mine && mine->manifest ? mine->manifest->find(kind) : nullptr;
+        if (needs && needs->kind == Json::Kind::object && needs->find(owner)) asked = true;
+    }
+    uint32_t number = 0;
+    if (!asked) return why_not = "a map's ID there is one of the mod's own maps or of a mod it asks for", MapNumber::refused;
+    if (new_map_number(text, &number) != TSUCHI_OK) return why_not = "the map of that ID has no number: its mod is not running", MapNumber::refused;
+    value = TSUCHI_Value{};
+    value.kind = TSUCHI_VALUE_INTEGER, value.as.integer = number;
+    return MapNumber::given;
+}
+
+TSUCHI_Result set_map(TSUCHI_Mod* mod, const Json& table, TSUCHI_Object asset, const Json& row, const Json& field, Text& problem) {
+    const Json& entries = *field.first;
+    List<TableMapEntry> made;
+    if (!made.reserve(entries.count)) return refuse(problem, TSUCHI_NO_MEMORY, "\"tables\": ", table.name, ", row ", row.name, ", field ", field.name, ": ", why(TSUCHI_NO_MEMORY));
+    for (const Json* entry = entries.first; entry; entry = entry->next) {
+        TableMapEntry each{entry->name, entry->kind == Json::Kind::text ? entry->text : nullptr, {}};
+        const char* why_not = nullptr;
+        const MapNumber number = map_number(mod, each.text, each.value, why_not);
+        if (number == MapNumber::refused) {
+            made.clear();
+            return refuse(problem, TSUCHI_NOT_FOUND, "\"tables\": ", table.name, ", row ", row.name, ", field ", field.name, ": ", why_not);
+        }
+        if (number == MapNumber::given) each.text = nullptr;
+        else if (!each.text) each.value = value_of(*entry);
+        made.add(each);
+    }
+    const TSUCHI_Result result = table_set_map(mod, asset, row.name, field.name, made.items, made.count);
+    made.clear();
+    return result == TSUCHI_OK ? result : refuse(problem, result, "\"tables\": ", table.name, ", row ", row.name, ", field ", field.name, ": ", why_map(result));
+}
+
 // Why an array's length was not set.
 const char* why_length(TSUCHI_Result result) {
     switch (result) {
@@ -186,23 +271,35 @@ TSUCHI_Result tables_begin(TSUCHI_Mod* mod, const Json& section, Text& problem) 
             }
             // Lengths first, so that a path into an element the array did not have before is there to change.
             for (const Json* field = row->first; field; field = field->next) {
-                if (field == from || field->kind != Json::Kind::object) continue;
+                if (field == from || field->kind != Json::Kind::object || entries_value(*field)) continue;
                 result = host.datatable->resize(mod, asset, row->name, field->name, uint32_t(field->first->integer));
                 if (result != TSUCHI_OK) return refuse(problem, result, "\"tables\": ", table->name, ", row ", row->name, ", field ", field->name, ": ", why_length(result));
             }
             for (const Json* field = row->first; field; field = field->next) {
                 if (field == from || field->kind == Json::Kind::object) continue;
-                if (field->kind == Json::Kind::text) {
+                TSUCHI_Value number{};
+                const char* why_not = nullptr;
+                const MapNumber map = field->kind == Json::Kind::text ? map_number(mod, field->text, number, why_not) : MapNumber::none;
+                if (map == MapNumber::refused)
+                    return refuse(problem, TSUCHI_NOT_FOUND, "\"tables\": ", table->name, ", row ", row->name, ", field ", field->name, ": ", why_not);
+                if (map == MapNumber::given) {
+                    result = host.datatable->override(mod, asset, row->name, field->name, &number);
+                } else if (field->kind == Json::Kind::text) {
                     result = host.datatable->override_text(mod, asset, row->name, field->name, field->text);
                 } else {
-                    TSUCHI_Value value{};
-                    value.kind = field->kind == Json::Kind::boolean ? TSUCHI_VALUE_BOOLEAN : field->whole ? TSUCHI_VALUE_INTEGER : TSUCHI_VALUE_NUMBER;
-                    if (field->kind == Json::Kind::boolean) value.as.boolean = field->boolean;
-                    else if (field->whole) value.as.integer = field->integer; // a whole number will do where a number is wanted
-                    else value.as.number = field->number;
+                    const TSUCHI_Value value = value_of(*field);
                     result = host.datatable->override(mod, asset, row->name, field->name, &value);
                 }
                 if (result != TSUCHI_OK) return refuse(problem, result, "\"tables\": ", table->name, ", row ", row->name, ", field ", field->name, ": ", why(result));
+            }
+            // Maps after the other fields, which cannot lead into one.
+            for (const Json* field = row->first; field; field = field->next)
+                if (field != from && entries_value(*field) && (result = set_map(mod, *table, asset, *row, *field, problem)) != TSUCHI_OK) return result;
+            // A quest row is the game's quest manager's once its fields are as the mod wants them.
+            if (from && (result = quest_row_added(mod, asset, row->name)) != TSUCHI_OK) {
+                const char* reason = result == TSUCHI_BUSY ? "the game already has a quest of that name"
+                                   : result == TSUCHI_UNSUPPORTED ? "this build of the game takes no new quests" : why(result);
+                return refuse(problem, result, "\"tables\": ", table->name, ", row ", row->name, ": ", reason);
             }
         }
     }

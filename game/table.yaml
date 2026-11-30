@@ -122,6 +122,8 @@ data:
   # The function tables of two requests the story takes: out of a cave, and through a portal.
   leave_request_table: 0x8A196C8
   portal_request_table: 0x89470C0
+  # The function table of the message with which the journey to a Dandori stage asks for Jin's or Corgwin's list.
+  stage_menu_message_table: 0x89BD7A8
   sound_system: 0x9334FA0           # pointer to what plays the game's sounds
   creature_group: 0x933DAE8         # the name of the group the game keeps its enemies in
   status_words: 0xA8A4D60           # two unused words after the game's data, where the framework publishes its status
@@ -306,6 +308,8 @@ constants:
   loader_list_wide: 0               # 1: the system's list of modules carries 3072-bit keys, the form of the Switch 2 builds
   pause_blocks_travel: 0x7FFF0C0B   # the pause kinds under any of which the story takes no request for travel
   request_from_menu: 4              # where a request says it comes from, as the game's own menus say
+  travel_mode_challenge: 5          # a journey's mode: to a Dandori Challenge stage from Jin's list
+  travel_mode_battle: 6             # and to a Dandori Battle stage from Corgwin's
   leave_request_id: 16
   travel_request_id: 0xF               # what a travel request (from the map, or the game's own) says it is
   portal_request_id: 0xB
@@ -519,12 +523,14 @@ names:
   stage_extra_play: ExtraCaveGame
   cave_prefix: Cave
   area_level_shape: Area000_P
+  hub_world: Area500_P              # the level of the base where Jin and Corgwin are
   actor_class: GActor               # every actor of the game's own
   primitive_class: PrimitiveComponent   # a part that can collide
   avatar_class: AvatarComponent     # the part of a captain that decides for it
   life_class: LifeComponent         # the part that keeps life
   creature_ai_class: TekiAIComponent  # the part that decides for a creature
   data_table_class: DataTable
+  quest_row_struct: QuestDataTable   # what the rows of every quest table are made from
   navmesh_class: RecastNavMesh
   nav_modifier_class: CarrotNavModifierComponent  # a part that marks the navmesh under it
   rigid_body: PxRigidBody           # what the physics engine calls a body that carries shapes
@@ -583,6 +589,10 @@ assets:
   radar_table: /Game/Carrot4/Core/UI/DT_UIRadarTextureParameter.DT_UIRadarTextureParameter
   # The messages the list of areas shows under an area by day, each with the areas it is for.
   area_message_table: /Game/Carrot4/Core/UI/DT_UIMoveAreaDayMessage.DT_UIMoveAreaDayMessage
+  # The same by night: what the list of Night Expeditions shows under an area.
+  area_night_message_table: /Game/Carrot4/Core/UI/DT_UIMoveAreaNightMessage.DT_UIMoveAreaNightMessage
+  # A row for each Dandori stage, under its world's name or a title battle's key: the three pictures its panel shows.
+  stage_pictures_table: /Game/Carrot4/Core/UI/DT_UICaveInfoItem_1024_512_Table.DT_UICaveInfoItem_1024_512_Table
 
 # Rows of the game's own tables that the framework asks for by name.
   treasure_series_table: /Game/Carrot4/Core/UI/DT_OtakaraSeriesParameter.DT_OtakaraSeriesParameter
@@ -593,6 +603,8 @@ rows:
   area_messages: [AreaSelect_Common_IncreasePikmin_00, AreaSelect_Common_CollectPikmin_00, AreaSelect_Common_OpenCamp_00,
                   AreaSelect_Common_CollectOnyon_00, AreaSelect_Common_Rescue_00, AreaSelect_Common_CollectOtakara_00,
                   AreaSelect_Common_Complete_00]
+  # The same by night: the rows the game shows for every area of its own with Night Expeditions.
+  area_night_messages: [AreaNight_NotCleared_00, AreaNight_Cleared_00, AreaNight_Complete_00, AreaNight_SearchCamp_00]
 
 structs:
   # FFileIoStore and immutable reader/map layouts, checked against native mount,
@@ -751,6 +763,7 @@ structs:
       choice: 1340
       wrap: 1336
       enabled: 1352
+      visual: {at: 0x598, args: [pointer, bool]}
       redraw:
         at: 1448
         args:
@@ -773,6 +786,7 @@ structs:
       panel: 1280
       heights: 1304
       spacing: 1336
+      window: 1320
       extent_count: 1352
       total: 1360
       variable_height: 0x554
@@ -849,6 +863,21 @@ structs:
     fields: {key: 0x78, value: 0x80, value_offset: 0x88, stride: 0x94}
   native_map:
     size: 0x50
+    fields: {first_free: 0x30,        # the first free slot, -1 for none: the only part of an empty map that is not 0
+             hash_far: 0x40}          # the hash's buckets, when they are more than the one kept inline
+  async_loader:                     # the engine's loader of packages, FAsyncLoadingThread2
+    fields: {interface: 0x8,         # where its IAsyncPackageLoader is, which the engine calls it through
+             event_specs: 0x800628}  # its steps: an array of 0x18-byte entries, the function first; the first step reads a package's summary
+  async_package:                    # one package as it loads
+    fields: {id: 0x18, name_map: 0x1A0,   # the identity it is read by, and its names: an array of name indexes
+             custom_name: 0x30}           # the name the load gave the package, when it reads another's file; none otherwise
+  quest_manager:
+    fields: {rows: 0x30}              # every quest by its row's name: a set of quest_row_entry, read from DT_QuestList's tables at boot
+  quest_row_entry:
+    size: 0x18
+    fields: {name: 0x0, row: 0x8}
+  quest_row:                        # a row of a quest table
+    fields: {enabled: 0x8}            # bEnable: boot keeps only the rows that have it
   native_enum:
     fields: {names: 0x40, cpp_form: 0x50, flags: 0x54}
   enum_name:
@@ -883,7 +912,12 @@ structs:
     fields: {self: 0x18, id: 0x2C, source: 0x30}
   travel_request:
     size: 0x68
-    fields: {captain: 0x38, area: 0x40, base: 0x48}
+    fields: {captain: 0x38, area: 0x40, base: 0x48,
+             mode: 0x59}              # one byte: 0 a plain journey, travel_mode_challenge or travel_mode_battle
+  stage_menu_message:               # sent by the journey to a Dandori stage; the list answers through stage_menu_answer
+    fields: {mode: 0x70}              # one byte: the journey's mode
+  stage_menu_message_table:
+    fields: {destroy: {at: 0x8, args: [pointer]}}   # releases the message and its answer, and frees it
   leave_request:
     size: 0x38
   portal_request:
@@ -912,7 +946,8 @@ structs:
              face_messages: 0xBB0,     # FaceMessageMgr: the crew's radio messages, by the names of its table's rows
              academy_courses: absent, academy_training_courses: absent,  # Switch 2 Edition: a sparse_array of academy_course_entry, the Academy's copy of
                                        # each exam period's row of its course table, made once as the game starts
-             academy_data: absent}     # pointer to the Academy's data asset
+             academy_data: absent,     # pointer to the Academy's data asset
+             cave_infos: 0xD78}       # the rows of DT_UICaveInfo by cave key, copied at its start: a TMap of name to row
   academy_data:                     # the Academy's data asset: its tables and limits
     fields: {test_courses: absent, training_courses: absent} # soft pointers to the course tables
   face_message_manager:             # FaceMessageMgr
@@ -1130,9 +1165,28 @@ structs:
     fields: {child: 0x60, name: 0x78,
              stopped: 0x48, status: 0x4C,  # a stage runs while it is not stopped and its status is 1
              pending: 0xB0}                # a stage waiting to become its child
+  night_preset_cache:
+    fields: {manager_in_instance: 0x320, rows_in_manager: 0x198}
+  native_sparse_hash:
+    fields: {max_slots: 0xC, max_bits: 0x2C, first_free: 0x30, inline_bucket: 0x38, heap_buckets: 0x40, bucket_count: 0x48}
+  night_preset_pair:
+    size: 0xC0
+    fields: {row: 0x8, next: 0xB8, bucket: 0xBC}
+  night_preset_row:
+    size: 0xB0
+    fields: {camp: 0x8, points: 0xC, first_player: 0x10, second_player: 0x60}
+  night_preset_color:
+    size: 0x18
+    fields: {leaves: 0x4, next: 0x10, bucket: 0x14}
+  night_area_info:
+    fields: {unlocked: 0x7E, stages: 0x140}
+  night_stage_pair:
+    size: 0x20
+    fields: {unlocked: 0x4, next: 0x18, bucket: 0x1C}
   game_instance:
     fields: {scene_manager: 0x1B0, config_save: 0x1F0, story_save: 0x1F8, controllers: 0x2E8, pause_manager: 0x538,
              fade: 0x450,                # the fade manager that outlasts a level: its fade to black is the loading screen
+             quest_manager: 0x420,      # QuestMgr: the quests it read at boot, and their triggers
              saves: 0x1F0,               # CarrotSaveGames: one object pointer for each of the save_kinds, config first
              academy_save: absent,       # Switch 2 Edition: pointer to the Dandori Academy's save (CarrotSaveGames.DDK)
              title_extra: absent}        # Switch 2 Edition: u8, 1 while the title menu lists one more entry of the game's own; the game adds it to title_view's hidden and hidden_other
@@ -1174,9 +1228,27 @@ structs:
              hero: 0x551,             # nonzero in Olimar's Shipwreck Tale
              panel: 0x6C8,            # the panel that holds its rows
              selected: 0x708}         # the place in the list of the row the player is on
+  hero_explore:
+    fields: {snapshot_in_instance: 0x238, # GameInstance's separate Olimar story save
+             snapshot_flag: 0x553,       # the menu uses that save's new-area markers
+             camp_seen: 0x1}             # within one area's base states, beside the first camp's state
   pause_manager:
     size: 0x58
     fields: {counters: 0x20, active: 0x34}            # the kinds of thing that are paused now, one bit each
+  local_battle_stage_menu:
+    fields: {names: 0x5F8, mode: 0x6D8}              # selectable scene names, mode zero for title-screen battles
+  hub_dandori_cave:
+    size: 0x118
+    fields: {scene: 0x8, number: 0x10, rule: 0xD0, unlocked: 0xD1, total_floors: 0xF0,
+             floor_number: 0xF4, floors: 0x100}
+  hub_dandori_floor:
+    size: 0xA8
+    fields: {cave: 0x0, name: 0x8, scene: 0x10, totals: 0x18}
+  hub_dandori_ui_row:
+    size: 0xB8
+    fields: {fixed_number: 0x74}
+  hub_dandori_scene:
+    fields: {variable_level: 0x68, counts_value: 0x28, context_cave: 0xB0}
   streaming_level:
     fields: {state: 0xB8, policy: 0xBA, loaded: 0x128, pending_unload: 0x130}
   engine_level:
@@ -1855,6 +1927,8 @@ functions:
     args:
     - pointer
     - pointer
+  ui_mod_list_selector_arrows: {address: 0x02275150, args: [pointer, bool]}
+  ui_mod_list_selector_style: {address: 0x02275400, args: [pointer, bool]} # enabled on Switch, disabled on Switch 2
   ui_mod_list_play_animation:
     address: 79729408
     returns: pointer
@@ -2010,8 +2084,20 @@ functions:
   story_find_area: {address: 0x20D2E50, returns: pointer, args: [pointer, pointer]}      # the story, the name of an area's level -> its record of the area, or null
   story_add_area: {address: 0x20FE930, returns: void, args: [pointer, pointer, i32]}     # the story, the name of an area's level, its bases: a new record
   story_link_area: {address: 0x2108160, returns: bool, args: [pointer, pointer, u64]}    # the story, the name, 0: the record is tied to the area's scene
+  stage_menu_answer: {address: 0x1EB2C00, returns: void, args: [pointer, u64, i32]}      # the journey's stage, the chosen floor's level name, -1: what Start in the list does
+  quest_rows_put: {address: 0x202D430, returns: void, args: [pointer, pointer]}         # the quest manager's rows, {&name, &row}: adds the row, or replaces one of that name
+  package_summary_step: {address: 0x380DB50, returns: i32, args: [pointer, pointer, i32]}  # the loader's first step for a package: its summary and names
+  quest_rows_remove: {address: 0x202EE40, returns: void, args: [pointer, i32]}          # the same set, a slot in use: takes it out of the hash and frees it
+  night_preset_find: {address: 0x1FFDE00, returns: pointer, args: [pointer, u64, i32]}
+  night_preset_alloc_slot: {address: 0xC16550, returns: i32, args: [pointer]}
+  night_preset_free_slot: {address: 0x202BE60, returns: void, args: [pointer, i32]}
+  night_preset_construct: {address: 0x33A2450, returns: void, args: [pointer, pointer]}
+  night_preset_copy: {address: 0x33A2800, returns: bool, args: [pointer, pointer, const_pointer, i32]}
+  night_preset_destroy: {address: 0x2026A40, returns: void, args: [pointer]}
+  story_set_night_area_unlocked: {address: 0x20FF170, returns: void, args: [pointer, const_pointer, bool, bool]}
   explore_row: {address: 0x228AA90, returns: pointer, args: [pointer, i32]}              # the menu's panel, a place -> the row there
   explore_row_label: {address: 0x21CE600, returns: void, args: [pointer, pointer]}       # a row, a text: the name it shows
+  ui_mod_list_set_count: {address: 0x228A640, returns: void, args: [pointer, i32]}   # the game's scrolling list, its rows: their height and its window's
   generator_destroy: {address: 0x1C038C0, returns: void, args: [pointer]}                  # owned generator storage only; actors are destroyed separately
   generator_copy: {address: 0x1C13E20, returns: void, args: [pointer, pointer]}              # room for a generator, a generator: a copy of it there, with copies of all it holds
   generator_array_grow: {address: 0x1C13190, returns: void, args: [pointer]}                 # an array of generators whose count was raised: room for that many
@@ -2144,6 +2230,7 @@ tables:
   # In a collision record, the yes-or-no bytes that make its part a target, an attacker, or something to latch on to.
   story_rules: [1, 2, 3, 4, 5, 7]   # the rules in which the story's stores are kept
   free_areas: [5, 7, 8, 9]          # the numbers below ten that no area of the game's has
+  patched_areas: [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]   # the numbers a map can have where the patch widens the story's bases (word_patches)
   collision_record_flags: [0x10, 0x13, 0x15, 0x16, 0x18, 0x19, 0x1A, 0x1B, 0x21, 0x22, 0x23, 0x24, 0x26]
   # The function tables of the kinds of AI part whose values the framework knows the shape of: any creature's, a
   # Bulborb's, and a Bulborb Larva's.
@@ -2228,8 +2315,17 @@ slots:
   save_exists_result: {table: 0x89D4730, offset: 0x10, stock: 0x2131500, returns: i32, args: [pointer, text16, i32]}
   save_read: {table: 0x89D4730, offset: 0x20, stock: 0x2131EC0, returns: bool, args: [pointer, bool, text16, i32, pointer]}
   # The menu the player chooses an area in: (menu) builds its rows from the list of areas, and (menu) ends it.
+  # The loader's call that starts a load: (loader, the package's name, its GUID, the name of the file to read it from or
+  # none, what to call when done, flags, the editor's instance, priority) -> the request's number.
+  # The loader's answer to whether a package of that name exists: (store's owner, the package's name) -> it does. Level
+  # streaming asks it before it loads a sublevel.
+  package_exists: {table: 0x8DB3FC0, offset: 0x0, stock: 0x3825FD0, returns: bool, args: [pointer, u64]}
+  package_load: {table: 0x8DB39E0, offset: 0x28, stock: 0x381B9B0, returns: i32, args: [pointer, pointer, pointer, pointer, pointer, u32, i32, i32]}
   explore_setup: {table: 0x8A1E8A8, offset: 0x5A0, stock: 0x23DE370}
   explore_destruct: {table: 0x8A1E8A8, offset: 0x358, stock: 0x23DD7B0}
+  local_battle_stage_fill: {table: 0x8A0D290, offset: 0x608, stock: 0x230F9F0, args: [pointer]}
+  hub_dandori_battle_list: {table: 0x8A0D290, offset: 0x618, stock: 0x23196F0, args: [pointer]}
+  hub_dandori_challenge_list: {table: 0x8A0D940, offset: 0x618, stock: 0x23196F0, args: [pointer]}
   # The throw list beside L and R on the story's HUD: (widget) builds its entries and selects one.
   throw_list_update: {table: 0x8A3E2A8, offset: 0x598, stock: 0x2557270, args: [pointer]}
   # The engine's drawing of its viewports, once for each picture: (engine, show the picture).
@@ -2395,8 +2491,33 @@ code_sites:
   carry_credit: {address: 0x1ED7D00, instruction: 0xD10603FF, returns: i32, args: [bool, pointer, i32, u32, pointer, pointer]}
 
   ui_settings_action: {address: 0x246FE90, instruction: 0xD10643FF, returns: bool, args: [pointer, u32]}
+  hub_dandori_cave_lookup: {address: 0x02101A30, instruction: 0xB950000A, returns: u64, args: [u64, const_pointer]}
+  hub_dandori_ui_lookup: {address: 0x01DE9500, instruction: 0xB94D8008, returns: u64, args: [u64, const_pointer]}
 conditional_sites:
   throw_color_admission: {address: 0x2557EE4, instruction: 0x7100443F, next_instruction: 0x540085AA, register: 1, threshold: 17, admit: [19, 21]}
+
+# Instructions the patch replaces outright, with no route into the framework and no room in the block.
+# Each is the game's `if (area > 11) area = 12` as it picks an area's entry in the story's bases, or reads an
+# area's number from a level's name: the compare with 12 becomes one with 32, so the numbers 13 to 31 have
+# entries of their own and 500 is still 12. Without the framework no area has those numbers.
+word_patches:
+  area_cap_1a0ca74: {address: 0x01A0CA74, instruction: 0x7100303F, replacement: 0x7100803F}
+  area_cap_1c266b4: {address: 0x01C266B4, instruction: 0x7100313F, replacement: 0x7100813F}
+  area_cap_1c26a78: {address: 0x01C26A78, instruction: 0x7100313F, replacement: 0x7100813F}
+  area_cap_1c279d8: {address: 0x01C279D8, instruction: 0x7100313F, replacement: 0x7100813F}
+  area_cap_1c2eb80: {address: 0x01C2EB80, instruction: 0x7100329F, replacement: 0x7100829F}
+  area_cap_1c480a0: {address: 0x01C480A0, instruction: 0x7100311F, replacement: 0x7100811F}
+  area_cap_1c4820c: {address: 0x01C4820C, instruction: 0x7100313F, replacement: 0x7100813F}
+  area_cap_1c4a398: {address: 0x01C4A398, instruction: 0x7100313F, replacement: 0x7100813F}
+  area_cap_1c55170: {address: 0x01C55170, instruction: 0x7100301F, replacement: 0x7100801F}
+  area_cap_2009edc: {address: 0x02009EDC, instruction: 0x7100301F, replacement: 0x7100801F}
+  area_cap_20ff3e0: {address: 0x020FF3E0, instruction: 0x7100303F, replacement: 0x7100803F}
+  area_cap_20ff688: {address: 0x020FF688, instruction: 0x7100327F, replacement: 0x7100827F}
+  area_cap_20ff7c8: {address: 0x020FF7C8, instruction: 0x7100327F, replacement: 0x7100827F}
+  area_cap_20ffc28: {address: 0x020FFC28, instruction: 0x7100301F, replacement: 0x7100801F}
+  area_cap_2104fd0: {address: 0x02104FD0, instruction: 0x7100303F, replacement: 0x7100803F}
+  area_cap_2105018: {address: 0x02105018, instruction: 0x7100303F, replacement: 0x7100803F}
+  area_cap_21050c4: {address: 0x021050C4, instruction: 0x7100301F, replacement: 0x7100801F}
 
 # Places inside a function where the framework reads or changes the registers, with every register kept.
 native_routes:

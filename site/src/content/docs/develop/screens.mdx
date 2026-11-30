@@ -11,7 +11,7 @@ Open **Settings** before you show the screen. If the menu isn't taking input,
 
 ## Controls
 
-For example, create a screen with a button, a choice, an integer, and a read-only
+For example, create a screen with a heading, a button, two selectors, and a read-only
 text row. Give each control an ID, then use that ID in its events.
 
 <Tabs syncKey="language">
@@ -19,10 +19,12 @@ text row. Give each control an ID, then use that ID in its events.
 
 ```lua title="main.lua"
 local screen = assert(ui.create("Garden"))
+assert(ui.add_heading(screen, "rules", "Garden rules"))
 assert(ui.add_button(screen, "done", "Done"))
 assert(ui.add_choice(screen, "difficulty", "Difficulty",
     '[{"id":"normal","label":"Normal"},{"id":"hard","label":"Hard"}]', "normal"))
 assert(ui.add_integer(screen, "count", "Pikmin count", 0, 100, 5, 20))
+assert(ui.set_enabled(screen, "count", false))
 assert(ui.add_text(screen, "note", "Status", "Ready"))
 
 ui.on_activated(function(event)
@@ -58,10 +60,12 @@ end)
 
 ```javascript title="main.js"
 const screen = ui.create("Garden");
+ui.add_heading(screen, "rules", "Garden rules");
 ui.add_button(screen, "done", "Done");
 ui.add_choice(screen, "difficulty", "Difficulty",
     '[{"id":"normal","label":"Normal"},{"id":"hard","label":"Hard"}]', "normal");
 ui.add_integer(screen, "count", "Pikmin count", 0n, 100n, 5n, 20n);
+ui.set_enabled(screen, "count", false);
 ui.add_text(screen, "note", "Status", "Ready");
 
 ui.on("activated", (event) => {
@@ -133,10 +137,12 @@ static void on_frame(void *user, const TSUCHI_TimePresented *event) {
 TSUCHI_Result tsuchi_mod_start(const TSUCHI_Host *given, TSUCHI_Mod *mod) {
     host = given; self = mod;
     TRY(host->ui->create(self, "Garden", &screen));
+    TRY(host->ui->add_heading(self, screen, "rules", "Garden rules"));
     TRY(host->ui->add_button(self, screen, "done", "Done"));
     TRY(host->ui->add_choice(self, screen, "difficulty", "Difficulty",
         "[{\"id\":\"normal\",\"label\":\"Normal\"},{\"id\":\"hard\",\"label\":\"Hard\"}]", "normal"));
     TRY(host->ui->add_integer(self, screen, "count", "Pikmin count", 0, 100, 5, 20));
+    TRY(host->ui->set_enabled(self, screen, "count", false));
     TRY(host->ui->add_text(self, screen, "note", "Status", "Ready"));
     TRY(host->ui->on_activated(self, on_activated, 0, &activated));
     TRY(host->ui->on_choice_changed(self, on_choice, 0, &choices));
@@ -148,9 +154,10 @@ TSUCHI_Result tsuchi_mod_start(const TSUCHI_Host *given, TSUCHI_Mod *mod) {
 </TabItem>
 </Tabs>
 
-After you open **Settings**, you should see **Garden**. Use the arrows to change a
-selector, or select **Done** to close the screen. The game restores **Settings**
-when the screen closes.
+After you open **Settings**, you should see **Garden rules**. Use the arrows to
+change **Difficulty**, or select **Done** to close the screen. **Pikmin count**
+shows **Setting Disabled** and focus skips it. The game restores **Settings** when
+the screen closes.
 
 Events arrive on the game thread at the next world step. Only your mod receives
 your screen's events. Compare `event.screen` to distinguish your own screens. Choice and integer
@@ -161,6 +168,18 @@ Use `ui.add_text` for information that has no action. Generated messages wrap
 within the row, and the native scroller accounts for their arranged height.
 On a page containing only messages, Up and Down scroll through the information;
 Confirm and left/right do not activate a row. Back closes the page.
+
+## Sections and disabled controls
+
+Use [`ui.add_heading`](/reference/ui/#add_heading) to start a section with a native
+Settings divider. When you add a heading first, that heading names the first
+section. Controls before the first heading appear under the screen's title.
+
+Call [`ui.set_enabled`](/reference/ui/#set_enabled) with `false` to disable a
+button, choice, or integer. The mod can still read and set the value while the
+row is disabled. Pass `true` to let the player use it again. For example, when
+one choice enables another, call `ui.set_enabled` when you create the screen and
+again in the choice's change handler.
 
 ## Button icons and footer guides
 
@@ -210,6 +229,7 @@ use the same controls and renderer.
   "title": "Garden",
   "footer": "[PictureFont:IconData key=\"B_Button\" scale=\"0.76\"/] Back",
   "controls": [
+    {"id": "rules", "kind": "heading", "label": "Garden rules"},
     {"id": "done", "kind": "button", "label": "Done"},
     {
       "id": "difficulty",
@@ -228,7 +248,8 @@ use the same controls and renderer.
       "minimum": 0,
       "maximum": 100,
       "step": 5,
-      "initial": 20
+      "initial": 20,
+      "enabled": false
     },
     {"id": "note", "kind": "text", "label": "Status", "initial": "Ready"}
   ]
@@ -238,6 +259,7 @@ use the same controls and renderer.
 The optional `footer` uses the same text format as `ui.set_footer`. The example
 contains the exact token returned by `ui.glyph("b")`, with its quotes escaped for
 JSON. Omit `footer`, or set it to an empty string, to use the automatic guide.
+Buttons and selectors can start disabled with `"enabled": false`.
 
 Replace the creation and control calls in the example with the file loader, then
 keep the listeners and opening callback:

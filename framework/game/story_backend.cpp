@@ -8,6 +8,7 @@
 #include "frame.h"
 #include "game.h"
 #include "hooks.h"
+#include "hub_dandori_stages.h"
 #include "ids.h"
 #include "names.h"
 #include "new_maps.h"
@@ -221,17 +222,20 @@ bool area_level(const char* id, char level[10]) {
 
 TSUCHI_Result travel(const char* area, int32_t base) {
     char level[10];
+    char added_id[kIdBytes];
+    const char* added = nullptr;
     if (!area_level(area, level)) {
         const TSUCHI_Result mapped = new_map_level(area, level); // whatever the game is doing: an ID names an area or it does not
         if (mapped != TSUCHI_OK) return mapped;
-    }
+        added = area;
+    } else if (new_map_id(level, added_id)) added = added_id;
     bool cave = false;
     const TSUCHI_Result ready = ready_to_travel(cave);
     if (ready != TSUCHI_OK) return ready;
     if (cave || !can_post() || !t::bound(t::fn::travel_request)) return TSUCHI_NOT_READY;
-    if(id_form(area)==IdForm::added) {
-        const TSUCHI_Result prepared=prepare_new_map(area,story_save());
-        if(prepared!=TSUCHI_OK) return prepared;
+    if (added) {
+        const TSUCHI_Result prepared = prepare_new_map(added, story_save());
+        if (prepared != TSUCHI_OK) return prepared;
     }
     game::Name name{};
     if (game::name_from_utf8(level, name) != TSUCHI_OK) return TSUCHI_NOT_READY;
@@ -339,9 +343,52 @@ void tell_trip() {
     story::emit_trip_requested({told.kind, area, told.base, TSUCHI_Actor{portal ? game::to_handle(portal) : 0}});
 }
 
-const story::Backend service{day, time_of_day, set_time, travel, leave_cave, enter_portal, treasure_count, give_treasure};
+// True at the base, where Jin and Corgwin start their stages.
+bool at_hub() {
+    game::Name world{};
+    return game::world_name(world) && game::name_is(world, t::name::hub_world);
+}
+
+// The journey Start in Jin's or Corgwin's list sets off on, answered with the stage instead of the list.
+TSUCHI_Result play_stage(const char* stage) {
+    const IdForm form = id_form(stage);
+    if (form != IdForm::added) return form == IdForm::malformed ? TSUCHI_INVALID : TSUCHI_NOT_FOUND;
+    bool cave = false;
+    const TSUCHI_Result ready = ready_to_travel(cave);
+    if (ready != TSUCHI_OK) return ready;
+    if (cave || !at_hub() || !can_post() || !t::bound(t::fn::travel_request)) return TSUCHI_NOT_READY;
+    game::Name level{};
+    uint8_t mode = 0;
+    TSUCHI_Result result = prepare_hub_stage(stage, story_save(), level, mode);
+    if (result != TSUCHI_OK) return result;
+    namespace r = t::travel_request;
+    auto* made = static_cast<uint8_t*>(game::engine_memory(r::size));
+    if (!made) return TSUCHI_NO_MEMORY;
+    result = expect_hub_stage(level, mode);
+    if (result != TSUCHI_OK) {
+        game::release_engine_memory(made);
+        return result;
+    }
+    t::fn::travel_request(made, t::constant::request_from_menu);
+    const uint64_t who = traveller();
+    const int32_t base = -1;
+    memcpy(made + r::captain, &who, 8), memcpy(made + r::base, &base, 4), memcpy(made + r::mode, &mode, 1);
+    if (!post(made)) {
+        forget_hub_stage();
+        game::release_engine_memory(made);
+        return TSUCHI_NOT_READY;
+    }
+    return TSUCHI_OK;
+}
+
+const story::Backend service{day, time_of_day, set_time, travel, leave_cave, enter_portal, treasure_count, give_treasure,
+                             play_stage};
 
 } // namespace
+
+TSUCHI_Result story_area_level(const char* id, char level[10]) {
+    return area_level(id, level) ? TSUCHI_OK : new_map_level(id, level);
+}
 
 void story_start(TSUCHI_Mod* const* framework) {
     framework_mod = framework;

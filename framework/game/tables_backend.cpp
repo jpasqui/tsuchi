@@ -323,6 +323,14 @@ TSUCHI_Result set(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row, const c
 }
 TSUCHI_Result set_text(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row, const char* path, const char* text) {
     if (!text) return TSUCHI_INVALID;
+    // An enum's field takes one of its members by name, as a map's entries do, and holds the member's number.
+    Row found;
+    game::Place place{};
+    TSUCHI_Value member{};
+    member.kind = TSUCHI_VALUE_INTEGER;
+    if (find_row(table, row, found) == TSUCHI_OK && game::find_place(found.type, found.base, path, place) == TSUCHI_OK &&
+        game::enum_number(place, text, member.as.integer) == TSUCHI_OK)
+        return set(mod, table, row, path, &member);
     ScriptWrite wanted;
     wanted.kind = ScriptWriteKind::text;
     wanted.text.data = const_cast<char*>(text); // borrowed for this synchronous preparation
@@ -335,7 +343,10 @@ TSUCHI_Result restore(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row, con
     if (game::name_from_utf8(row, name) != TSUCHI_OK) return TSUCHI_NOT_FOUND;
     memcpy(&packed, &name, sizeof name);
     Change* mine = find(mod, table.id, packed, path);
-    if (!mine) return table_restore_length(mod, table, row, path); // a field has a change or a length, never both: an array is not changed whole
+    if (!mine) { // a field has a change, a length or a map's entries, never two: an array and a map are not changed whole
+        const TSUCHI_Result length = table_restore_length(mod, table, row, path);
+        return length == TSUCHI_NOT_FOUND ? table_restore_map(mod, table, row, path) : length;
+    }
     disown(mod, kChange, mine->id);
     drop(mine);
     return TSUCHI_OK;
@@ -763,7 +774,263 @@ void undo_length(void*, uint64_t id) {
     }
 }
 
+// ---- What a map in a row holds -----------------------------------------------------------------------
+//
+// A mod's say on a map's entries, which is a hold like a length: the say of the mod started last is in force,
+// and with none left the row has the map it had at first. That map is set aside whole, header and all, while
+// any say stands. The engine's containers can be moved byte for byte, so the map in force is built in a header
+// of the framework's own by the engine's own function for adding a pair, and then copied into the row. Keys
+// and values are of kinds that own nothing, so a map of the framework's making is freed with its three blocks.
+
+const Kind kMap{"tables.map"};
+constexpr uint32_t kMapHeaderRoom = 0x80;
+constexpr uint32_t kCellRoom = 8;
+struct Cell {
+    uint8_t key[kCellRoom], value[kCellRoom];
+};
+struct MapSay {
+    uint64_t id;
+    TSUCHI_Mod* mod;
+    uint64_t table, row; // as in a change
+    Text path;
+    List<Cell> cells;
+};
+struct MapAside {
+    uint64_t table, row;
+    Text path;
+    alignas(8) uint8_t first[kMapHeaderRoom];
+};
+List<MapSay> map_says;
+List<MapAside> map_asides;
+uint64_t next_map = 1;
+
+void forget(MapSay& say) { say.path.clear(), say.cells.clear(); }
+
+// True for a kind of field that owns nothing and fits a cell: a name, a number, an enum, or true or false.
+bool plain_cell(uint64_t property) {
+    const uint64_t kind = game::read_or<uint64_t>(property + t::property::kind);
+    const int32_t bytes = game::read_or<int32_t>(property + t::property::element_bytes);
+    if (!kind || bytes <= 0 || bytes > int32_t(kCellRoom)) return false;
+    const game::Name name = game::read_or<game::Name>(kind);
+    const char* const plain[] = {"NameProperty", "IntProperty", "Int8Property", "Int16Property", "Int64Property", "ByteProperty",
+                                 "UInt16Property", "UInt32Property", "UInt64Property", "EnumProperty", "FloatProperty",
+                                 "DoubleProperty", "BoolProperty"};
+    for (const char* each : plain)
+        if (game::name_is(name, each)) return true;
+    return false;
+}
+bool kind_is(uint64_t property, const char* wanted) {
+    return game::name_is(game::read_or<game::Name>(game::read_or<uint64_t>(property + t::property::kind)), wanted);
+}
+
+// The map at a path, with its key's and its value's descriptions.
+struct MapPlace {
+    game::Place place;
+    uint64_t key = 0, value = 0;
+};
+TSUCHI_Result map_place(uint64_t type, uint64_t base, const char* path, MapPlace& out) {
+    TSUCHI_Result result = game::find_place(type, base, path, out.place);
+    if (result != TSUCHI_OK) return result;
+    if (!kind_is(out.place.property, "MapProperty")) return TSUCHI_INVALID;
+    out.key = game::read_or<uint64_t>(out.place.property + t::map_property::key);
+    out.value = game::read_or<uint64_t>(out.place.property + t::map_property::value);
+    if (!out.key || !out.value) return TSUCHI_INVALID;
+    return plain_cell(out.key) && plain_cell(out.value) && t::native_map::size <= kMapHeaderRoom ? TSUCHI_OK : TSUCHI_UNSUPPORTED;
+}
+
+// Text into a cell: a name as itself, an enum's member by its name, and a whole number in decimal.
+TSUCHI_Result text_cell(uint64_t property, const char* text, uint8_t* cell) {
+    const game::Place place{reinterpret_cast<uint64_t>(cell), property, false};
+    if (kind_is(property, "NameProperty")) return game::write_text(place, text);
+    game::Value number;
+    number.kind = game::ValueKind::integer;
+    if (game::enum_number(place, text, number.integer) == TSUCHI_OK) return game::write_value(place, number);
+    const char* at = text;
+    const bool negative = *at == '-';
+    if (negative) ++at;
+    if (!*at) return TSUCHI_INVALID;
+    uint64_t whole = 0;
+    for (; *at; ++at) {
+        if (*at < '0' || *at > '9' || whole > (UINT64_MAX - 9) / 10) return TSUCHI_INVALID;
+        whole = whole * 10 + uint64_t(*at - '0');
+    }
+    if (whole > uint64_t(INT64_MAX)) return TSUCHI_INVALID;
+    number.integer = negative ? -int64_t(whole) : int64_t(whole);
+    return game::write_value(place, number);
+}
+TSUCHI_Result value_cell(uint64_t property, const TableMapEntry& entry, uint8_t* cell) {
+    if (entry.text) return text_cell(property, entry.text, cell);
+    const game::Place place{reinterpret_cast<uint64_t>(cell), property, false};
+    game::Value value;
+    switch (entry.value.kind) {
+    case TSUCHI_VALUE_BOOLEAN: value.kind = game::ValueKind::boolean, value.boolean = entry.value.as.boolean; break;
+    case TSUCHI_VALUE_INTEGER:
+        if (kind_is(property, "FloatProperty") || kind_is(property, "DoubleProperty")) value.kind = game::ValueKind::number, value.number = double(entry.value.as.integer);
+        else value.kind = game::ValueKind::integer, value.integer = entry.value.as.integer;
+        break;
+    case TSUCHI_VALUE_NUMBER: value.kind = game::ValueKind::number, value.number = entry.value.as.number; break;
+    default: return TSUCHI_INVALID;
+    }
+    return game::write_value(place, value);
+}
+
+MapSay* find_map(TSUCHI_Mod* mod, uint64_t table, uint64_t row, const char* path, const MapSay* omitted = nullptr) {
+    MapSay* found = nullptr;
+    for (uint32_t i = 0; i < map_says.count; ++i) {
+        MapSay& each = map_says[i];
+        if (&each == omitted || each.table != table || each.row != row || !same_path(each.path.get(), path)) continue;
+        if (mod ? each.mod == mod : !found || mod_rank(each.mod) > mod_rank(found->mod)) found = &each;
+    }
+    return found;
+}
+MapAside* find_map_aside(uint64_t table, uint64_t row, const char* path) {
+    for (uint32_t i = 0; i < map_asides.count; ++i)
+        if (map_asides[i].table == table && map_asides[i].row == row && same_path(map_asides[i].path.get(), path)) return &map_asides[i];
+    return nullptr;
+}
+
+// Gives the engine back the blocks of a map the framework made.
+void free_map(uint64_t header) {
+    const uint64_t blocks[] = {game::read_or<uint64_t>(header + t::row_list::slots), game::read_or<uint64_t>(header + t::row_list::used_bits_far),
+                               game::read_or<uint64_t>(header + t::native_map::hash_far)};
+    for (uint64_t block : blocks)
+        if (block) game::release_engine_memory(reinterpret_cast<void*>(block));
+}
+
+// Builds the map a say wants in `header`, which is empty to begin with.
+void build_map(const MapPlace& at, const MapSay& say, uint8_t* header) {
+    memset(header, 0, kMapHeaderRoom);
+    const int32_t none = -1;
+    memcpy(header + t::native_map::first_free, &none, sizeof none);
+    for (uint32_t i = 0; i < say.cells.count; ++i)
+        t::fn::add_map_pair(header, reinterpret_cast<void*>(at.place.property), say.cells[i].key, say.cells[i].value);
+}
+
+// Puts in force what is in force for a map: the say of the mod started last, or with none left, the map the row
+// had at first, which is then forgotten. `omitted` is a say on its way out.
+TSUCHI_Result put_map_in_force(uint64_t handle, uint64_t row, const char* path, const MapSay* omitted = nullptr) {
+    const MapSay* last = find_map(nullptr, handle, row, path, omitted);
+    MapAside* aside = find_map_aside(handle, row, path);
+    const uint64_t table = game::from_handle(handle);
+    const uint64_t type = table ? game::read_or<uint64_t>(table + t::data_table::row_struct) : 0;
+    const auto base = table && t::bound(t::fn::find_table_row) ? reinterpret_cast<uint64_t>(t::fn::find_table_row(reinterpret_cast<void*>(table), row)) : 0;
+    MapPlace at;
+    if (!type || !base || map_place(type, base, path, at) != TSUCHI_OK) {
+        if (!last && aside) { aside->path.clear(); map_asides.remove(aside); }
+        return TSUCHI_NOT_FOUND;
+    }
+    if (!last && !aside) return TSUCHI_OK;
+    const uint64_t bytes = t::native_map::size; // no more than kMapHeaderRoom, as map_place found
+    if (!game::writable(at.place.address, bytes)) return TSUCHI_NOT_READY;
+    if (last && !t::bound(t::fn::add_map_pair)) return TSUCHI_NOT_READY;
+    if (last && !aside) {
+        MapAside made{handle, row, {}, {}};
+        if (!made.path.set(path) || !map_asides.reserve(map_asides.count + 1)) { made.path.clear(); return TSUCHI_NO_MEMORY; }
+        memcpy(made.first, reinterpret_cast<const void*>(at.place.address), bytes);
+        map_asides.add(made);
+        made.path = Text{};
+    } else {
+        free_map(at.place.address); // the map in the row is the framework's: an earlier say's
+    }
+    alignas(8) uint8_t header[kMapHeaderRoom];
+    if (last) build_map(at, *last, header);
+    else {
+        memcpy(header, aside->first, bytes);
+        aside->path.clear();
+        map_asides.remove(aside);
+    }
+    memcpy(reinterpret_cast<void*>(at.place.address), header, bytes);
+    return TSUCHI_OK;
+}
+
+void drop_map(MapSay* say) {
+    const uint64_t table = say->table, row = say->row;
+    Text path = say->path;
+    say->path = Text{};
+    say->cells.clear();
+    map_says.remove(say);
+    put_map_in_force(table, row, path.get());
+    path.clear();
+}
+
+void undo_map(void*, uint64_t id) {
+    for (uint32_t i = 0; i < map_says.count; ++i) {
+        if (map_says[i].id != id) continue;
+        drop_map(&map_says[i]);
+        return;
+    }
+}
+
 } // namespace
+
+TSUCHI_Result table_set_map(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row, const char* path, const TableMapEntry* entries, uint32_t count) {
+    if (!mod_usable(mod) || !row || !path || (count && !entries)) return TSUCHI_INVALID;
+    if (!count) return TSUCHI_INVALID;
+    Row at;
+    TSUCHI_Result result = find_row(table, row, at);
+    if (result != TSUCHI_OK) return result;
+    MapPlace map;
+    if ((result = map_place(at.type, at.base, path, map)) != TSUCHI_OK) return result;
+    if (!t::bound(t::fn::add_map_pair)) return TSUCHI_NOT_READY;
+    MapSay made{0, mod, table.id, at.name, {}, {}};
+    if (!made.path.set(path) || !made.cells.reserve(count)) { forget(made); return TSUCHI_NO_MEMORY; }
+    // Cells are written where the engine's own memory is, as the reflection's writes expect, then kept.
+    auto* scratch = static_cast<uint8_t*>(game::engine_memory(sizeof(Cell)));
+    if (!scratch) { forget(made); return TSUCHI_NO_MEMORY; }
+    for (uint32_t i = 0; i < count; ++i) {
+        memset(scratch, 0, sizeof(Cell));
+        Cell cell{};
+        if (!entries[i].key || (result = text_cell(map.key, entries[i].key, scratch)) != TSUCHI_OK ||
+            (result = value_cell(map.value, entries[i], scratch + kCellRoom)) != TSUCHI_OK) {
+            game::release_engine_memory(scratch);
+            forget(made);
+            return result == TSUCHI_OK || result == TSUCHI_NOT_FOUND ? TSUCHI_INVALID : result;
+        }
+        memcpy(cell.key, scratch, kCellRoom), memcpy(cell.value, scratch + kCellRoom, kCellRoom);
+        made.cells.add(cell);
+    }
+    game::release_engine_memory(scratch);
+    MapSay* mine = find_map(mod, table.id, at.name, path);
+    if (mine && !ownership_update_allowed(mod, kMap, mine->id)) { forget(made); return TSUCHI_BUSY; }
+    if (mine) { // the mod says again: its new entries replace its old ones
+        List<Cell> before = mine->cells;
+        mine->cells = made.cells;
+        made.cells = before;
+        result = put_map_in_force(table.id, at.name, path);
+        if (result != TSUCHI_OK) { before = mine->cells; mine->cells = made.cells; made.cells = before; }
+        forget(made);
+        return result;
+    }
+    if (!map_says.reserve(map_says.count + 1)) { forget(made); return TSUCHI_NO_MEMORY; }
+    made.id = next_map;
+    if ((result = own(mod, kMap, made.id, undo_map, nullptr)) != TSUCHI_OK) { forget(made); return result; }
+    mine = map_says.add(made);
+    ++next_map;
+    result = put_map_in_force(table.id, at.name, path);
+    if (result != TSUCHI_OK) { // a say that cannot be made leaves the map as it was
+        disown(mod, kMap, mine->id);
+        forget(*mine);
+        map_says.remove(mine);
+    }
+    return result;
+}
+
+TSUCHI_Result table_restore_map(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row, const char* path) {
+    game::Name name{};
+    uint64_t packed = 0;
+    if (!row || !path || game::name_from_utf8(row, name) != TSUCHI_OK) return TSUCHI_NOT_FOUND;
+    memcpy(&packed, &name, sizeof name);
+    MapSay* mine = find_map(mod, table.id, packed, path);
+    if (!mine) return TSUCHI_NOT_FOUND;
+    const TSUCHI_Result result = put_map_in_force(table.id, packed, path, mine);
+    if (result != TSUCHI_OK && result != TSUCHI_NOT_FOUND) return result;
+    disown(mod, kMap, mine->id);
+    forget(*mine);
+    map_says.remove(mine);
+    return TSUCHI_OK;
+}
+
+unsigned table_maps() { return map_says.count; }
 
 TSUCHI_Result table_resize(TSUCHI_Mod* mod, TSUCHI_Object table, const char* row, const char* path, uint32_t count) {
     if (!mod_usable(mod) || !row || !path) return TSUCHI_INVALID;

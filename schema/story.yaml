@@ -26,6 +26,9 @@ enums:
   Treasure:
     open: true
     doc: "A treasure. The game's own treasures use the name of their row in the game's tables, like `OTADARTS`. A treasure that a mod adds uses the ID from its manifest, like `example.gems:ruby`."
+  Stage:
+    open: true
+    doc: "A Dandori Battle or Dandori Challenge stage that a mod adds, by the mod's ID and the stage's ID in the `new_stages` section of its manifest, like `example.riverbank:riverbank`."
 
 functions:
   - name: day
@@ -55,14 +58,14 @@ functions:
     doc: |
       Asks the game to take the player to an area, the same way that choosing it on
       the map does. The day continues. If the player is inside of a cave, leave the
-      cave first.
+      cave first. Travel to an added area requires the story to open its first base.
     params:
       - {name: area, type: enum<World>, doc: "The area's world, in the same format that `game.world` returns there, like `Area001_P`, or `example.course:course` for a mod's map."}
       - {name: base, type: i32, default: -1, doc: "The base in the area to land at, from `0`, or `-1` for the last one that was used."}
     fails:
       invalid: "`area` isn't a valid ID."
       not_found: "No area has the ID in `area`. A cave floor is a world but not an area, and a mod's map isn't an area while its mod isn't running."
-      not_ready: "The game isn't in the story with a level being played during the day, the player is in a cave, or the game hasn't received the mod's map yet."
+      not_ready: "The game isn't in the story with a level being played during the day, the player is in a cave, or the mod's map is unavailable or locked."
       busy: "The game is doing something that travel would interrupt, like a cutscene, a save, the end of the day, a menu, or travel that was already requested."
       no_memory: "The game is out of memory."
     users: [online-coop, groink]
@@ -111,6 +114,23 @@ functions:
       invalid: "`treasure` isn't a valid ID."
       not_ready: "No story is being played in a level, or the game isn't ready."
     users: [treasure-demo, groink]
+
+  - name: play_stage
+    doc: |
+      Starts a Dandori Battle or Dandori Challenge stage that a mod adds, the same
+      way that choosing it in Corgwin's or Jin's list and pressing Start does. The
+      game saves, loads the stage, and plays it under its own rules. Call this from
+      the base for a stage that no list shows yet. Corgwin and Jin list a stage
+      after the player wins it once.
+    params:
+      - {name: stage, type: enum<Stage>, doc: "The stage, like `example.riverbank:riverbank`."}
+    fails:
+      invalid: "`stage` isn't a valid ID."
+      not_found: "No running mod adds a battle or challenge stage with the ID in `stage`."
+      not_ready: "The game isn't in the story at the base with a level being played during the day, or the area that holds the stage's record has no record in the story yet."
+      busy: "The game is doing something that travel would interrupt, like a cutscene, a save, the end of the day, a menu, or travel that was already requested."
+      no_memory: "The game is out of memory."
+      unsupported: "This build of the game can't start a stage without its list."
 
 events:
   - name: trip_requested

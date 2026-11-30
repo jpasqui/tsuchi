@@ -141,7 +141,7 @@ def with_build(raw, build, where):
     if not isinstance(build, dict):
         raise SchemaError(f'{where}: a build file is a map')
     allowed = {'version', 'build_id', 'identity', 'data', 'constants', 'structs', 'functions', 'slots', 'tables',
-               'slot_groups', 'code_sites', 'conditional_sites', 'native_routes', 'route_frames', 'names',
+               'slot_groups', 'code_sites', 'conditional_sites', 'native_routes', 'word_patches', 'route_frames', 'names',
                'patch_space', 'patch_checked'}
     if set(build) - allowed:
         raise SchemaError(f'{where}: a build file has no "{sorted(set(build) - allowed)[0]}"')
@@ -217,7 +217,8 @@ def with_build(raw, build, where):
         merged['slot_groups'][name] = {**body, 'offset': merged_number(at, said['offset']), 'stock': [merged_number(at, value) for value in said['stock']]}
     for group, numbers, optional in (('code_sites', {'address', 'instruction'}, {'call'}),
                                      ('conditional_sites', {'address', 'instruction', 'next_instruction', 'register', 'threshold'}, {'admit'}),
-                                     ('native_routes', {'address', 'instruction'}, {'call', 'exits', 'resume'})):
+                                     ('native_routes', {'address', 'instruction'}, {'call', 'exits', 'resume'}),
+                                     ('word_patches', {'address', 'instruction', 'replacement'}, set())):
         base = raw.get(group) or {}
         same_names(f'{where}: {group}', base, build.get(group) or {})
         merged[group] = {}
@@ -465,6 +466,22 @@ def load_raw(raw, path, build_key=None):
             raise SchemaError(f'{at}: the next instruction must be B.GE')
         site['admit'] = admitted
         table['conditional_sites'][name] = site
+    table['word_patches'] = {}
+    for name, body in names('word_patches', raw.get('word_patches')).items():
+        # An instruction the patch replaces outright: no route into the framework, and no space in the block.
+        at = f'word_patches.{name}'
+        if isinstance(body, dict) and body.get('absent'):
+            if build_key is None:
+                raise SchemaError(f'{at}: only a build file can mark an entry absent')
+            table['absent'].append(at)
+            table['word_patches'][name] = {'absent': True, 'address': ABSENT_VALUE, 'instruction': 0, 'replacement': 0}
+            continue
+        if not isinstance(body, dict) or set(body) != {'address', 'instruction', 'replacement'}:
+            raise SchemaError(f'{at}: give address, instruction and replacement')
+        site = {key: number(at + '.' + key, body[key]) for key in ('address', 'instruction', 'replacement')}
+        if site['address'] % 4 or site['instruction'] >> 32 or site['replacement'] >> 32 or site['instruction'] == site['replacement']:
+            raise SchemaError(f'{at}: an address is a multiple of 4, and the instruction and its replacement are two different 32-bit words')
+        table['word_patches'][name] = site
     table['native_routes'] = {}
     for name, body in names('native_routes', raw.get('native_routes')).items():
         at = f'native_routes.{name}'
@@ -526,7 +543,7 @@ def load_raw(raw, path, build_key=None):
                                        for field, value in names(f'route_frames.{name}', fields).items()}
     check_route_frames(table, raw)
     addresses = set()
-    for group in ('code_sites', 'native_routes', 'conditional_sites'):
+    for group in ('code_sites', 'native_routes', 'conditional_sites', 'word_patches'):
         for name, site in table[group].items():
             if site.get('absent'):
                 continue
@@ -550,7 +567,7 @@ def load_raw(raw, path, build_key=None):
             raise SchemaError('stub_end comes before stub_base')
         if any(table['constants']['stub_base'] <= address < table['constants']['stub_end'] for address in protected):
             raise SchemaError('a protected B.GE overlaps the patch block')
-        for group in ('code_sites', 'native_routes', 'conditional_sites'):
+        for group in ('code_sites', 'native_routes', 'conditional_sites', 'word_patches'):
             for name, site in table[group].items():
                 if not site.get('absent') and table['constants']['stub_base'] <= site['address'] < table['constants']['stub_end']:
                     raise SchemaError(f'{group}.{name}: a code site overlaps the patch block')
@@ -610,7 +627,7 @@ def check_patch_space(table, protected):
     if not isinstance(space, list):
         raise SchemaError('patch_space: a list of [address, bytes]')
     constants, previous = table['constants'], 0
-    taken = {site['address'] for group in ('code_sites', 'native_routes', 'conditional_sites')
+    taken = {site['address'] for group in ('code_sites', 'native_routes', 'conditional_sites', 'word_patches')
              for site in table[group].values() if not site.get('absent')} | protected
     for place in space:
         if not isinstance(place, list) or len(place) != 2 or not all(type(value) is int for value in place):
@@ -708,7 +725,7 @@ def compare_builds(builds, cells):
             for name, f in table['functions'].items():
                 if f['address'] != ABSENT_VALUE and f['address'] >= code_size:
                     raise SchemaError(f'{at}: functions.{name} lies past the end of the code')
-            for group in ('code_sites', 'native_routes', 'conditional_sites'):
+            for group in ('code_sites', 'native_routes', 'conditional_sites', 'word_patches'):
                 for name, site in table[group].items():
                     if not site.get('absent') and site['address'] >= code_size:
                         raise SchemaError(f'{at}: {group}.{name} lies past the end of the code')
@@ -724,7 +741,8 @@ def scan_key(path):
     if group == 'route_frames':
         return ('route_frame', parts[1])
     return ({'functions': 'fn', 'constants': 'constant', 'slots': 'slot', 'slot_groups': 'slot_group', 'code_sites': 'code_site',
-             'native_routes': 'native_route', 'conditional_sites': 'conditional_site', 'tables': 'tables', 'data': 'data'}[group], parts[1])
+             'native_routes': 'native_route', 'conditional_sites': 'conditional_site', 'word_patches': 'word_patch',
+             'tables': 'tables', 'data': 'data'}[group], parts[1])
 
 
 def scan_uses(folder, table):

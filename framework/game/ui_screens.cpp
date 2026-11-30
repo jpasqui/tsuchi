@@ -71,11 +71,11 @@ TSUCHI_Result own_screen(TSUCHI_Mod* mod, TSUCHI_Screen handle, UiScreen*& scree
     return !screen ? TSUCHI_NOT_FOUND : screen->mod != mod ? TSUCHI_DENIED : TSUCHI_OK;
 }
 void focus(UiScreen& screen) {
-    if (screen.selected < screen.controls.count && screen.controls[screen.selected].kind != UiKind::text) return;
+    if (screen.selected < screen.controls.count && ui_focusable(screen.controls[screen.selected])) return;
     const uint32_t previous = screen.selected;
     screen.selected = kUiNoSelection;
     for (uint32_t i = 0; i < screen.controls.count; ++i) {
-        if (screen.controls[i].kind == UiKind::text) continue;
+        if (!ui_focusable(screen.controls[i])) continue;
         screen.selected = i;
         break;
     }
@@ -198,6 +198,10 @@ TSUCHI_Result add_button(TSUCHI_Mod* mod, TSUCHI_Screen handle, const char* id, 
     UiControl control{}; control.kind = UiKind::button;
     const auto result = add(mod, handle, id, label, control); clear(control); return result;
 }
+TSUCHI_Result add_heading(TSUCHI_Mod* mod, TSUCHI_Screen handle, const char* id, const char* label) {
+    UiControl control{}; control.kind = UiKind::heading;
+    const auto result = add(mod, handle, id, label, control); clear(control); return result;
+}
 const char* word(const Json* value) {
     return value && value->kind == Json::Kind::text && value->bytes == strlen(value->text) ? value->text : nullptr;
 }
@@ -270,12 +274,29 @@ TSUCHI_Result is_open(TSUCHI_Mod* mod, TSUCHI_Screen handle, bool* out) {
     if (result != TSUCHI_OK) return result;
     *out = opened(handle.id); return TSUCHI_OK;
 }
-UiControl* find_control(UiScreen* screen, const char* id, UiKind kind) {
+UiControl* find_control(UiScreen* screen, const char* id) {
     if (screen) for (uint32_t i = 0; i < screen->controls.count; ++i) {
         auto& control = screen->controls[i];
-        if (!strcmp(control.id, id) && control.kind == kind) return &control;
+        if (!strcmp(control.id, id)) return &control;
     }
     return nullptr;
+}
+UiControl* find_control(UiScreen* screen, const char* id, UiKind kind) {
+    auto* control = find_control(screen, id);
+    return control && control->kind == kind ? control : nullptr;
+}
+TSUCHI_Result set_enabled(TSUCHI_Mod* mod, TSUCHI_Screen handle, const char* id, bool enabled) {
+    UiScreen* screen = nullptr; const auto result = own_screen(mod, handle, screen);
+    if (result != TSUCHI_OK) return result;
+    UiControl* control = find_control(screen, id);
+    if (!control) return TSUCHI_NOT_FOUND;
+    if (!ui_interactive(control->kind)) return TSUCHI_INVALID;
+    if (control->disabled == enabled) {
+        control->disabled = !enabled;
+        ++screen->revision;
+        if (opened(handle.id)) focus(*screen);
+    }
+    return TSUCHI_OK;
 }
 const char* at_word(const Texts& texts, uint32_t index) {
     const char* text = texts.first();
@@ -360,11 +381,12 @@ TSUCHI_Result load(TSUCHI_Mod* mod, const char* path, TSUCHI_Screen* out) {
     if (result == TSUCHI_OK) result = create(mod, word(document->find("title")), &handle);
     if (result == TSUCHI_OK && document->find("footer")) result = set_footer(mod, handle, word(document->find("footer")));
     for (const Json* row = result == TSUCHI_OK ? controls->first : nullptr; row && result == TSUCHI_OK; row = row->next) {
-        const char* const allowed[] = {"id", "kind", "label", "initial", "options", "minimum", "maximum", "step"};
-        if (!keys(*row, allowed, 8)) { result = TSUCHI_INVALID; break; }
+        const char* const allowed[] = {"id", "kind", "label", "initial", "options", "minimum", "maximum", "step", "enabled"};
+        if (!keys(*row, allowed, 9)) { result = TSUCHI_INVALID; break; }
         const char* id = word(row->find("id")); const char* label = word(row->find("label")); const char* kind = word(row->find("kind"));
         if (!id || !kind || !label) { result = TSUCHI_INVALID; break; }
         if (!strcmp(kind, "button")) result = add_button(mod, handle, id, label);
+        else if (!strcmp(kind, "heading")) result = add_heading(mod, handle, id, label);
         else if (!strcmp(kind, "text")) result = add_text(mod, handle, id, label, word(row->find("initial")));
         else if (!strcmp(kind, "choice")) {
             UiControl control{}; control.kind = UiKind::choice;
@@ -377,6 +399,8 @@ TSUCHI_Result load(TSUCHI_Mod* mod, const char* path, TSUCHI_Screen* out) {
             if (!minimum || !maximum || !step || !initial || !minimum->whole || !maximum->whole || !step->whole || !initial->whole) result = TSUCHI_INVALID;
             else result = add_integer(mod, handle, id, label, minimum->integer, maximum->integer, step->integer, initial->integer);
         } else result = TSUCHI_INVALID;
+        if (const Json* enabled = row->find("enabled"); result == TSUCHI_OK && enabled)
+            result = enabled->kind == Json::Kind::boolean ? set_enabled(mod, handle, id, enabled->boolean) : TSUCHI_INVALID;
     }
     release_json(document);
     if (result != TSUCHI_OK) { if (handle.id) destroy(mod, handle); return result; }
@@ -401,7 +425,7 @@ TSUCHI_Result release_tab(TSUCHI_Mod* mod, TSUCHI_Screen handle) {
 ui::Backend backend{create, load, destroy, add_button, add_choice, add_integer, add_text, hold_open, release_open, is_open, choice, set_choice, integer, set_integer, text, set_text, hold_tab, release_tab,
     nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
     glyph, set_footer, nullptr, hold_open_over, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, add_heading, set_enabled};
 } // namespace
 ui::Backend& ui_screen_backend() { return backend; }
 TSUCHI_Result ui_screen_add_number(TSUCHI_Mod* mod, TSUCHI_Screen screen,
@@ -520,7 +544,7 @@ bool ui_action(uint32_t action) {
         uint32_t selected = screen->selected;
         for (uint32_t i = 0; i < count; ++i) {
             selected = action == 0 ? (selected ? selected - 1 : count - 1) : (selected + 1) % count;
-            if (screen->controls[selected].kind == UiKind::text) continue;
+            if (!ui_focusable(screen->controls[selected])) continue;
             if (selected != screen->selected) { screen->selected = selected; ++screen->revision; }
             return true;
         }

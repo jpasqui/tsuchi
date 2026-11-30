@@ -316,6 +316,16 @@ void redraw(void* pointer) {
     labels[field(selector, t::ui_mod_list_selector::value)] = text_value(text);
     ++redraw_calls; invoke(redraw_callback);
 }
+void selector_arrows(void* pointer, bool enabled) {
+    const uint64_t selector = reinterpret_cast<uint64_t>(pointer);
+    const uint32_t choice = fake::get<uint32_t>(selector + t::ui_mod_list_selector::choice);
+    visibility[field(selector, t::ui_mod_list_selector::left)] =
+        enabled && choice ? t::constant::widget_shown : t::constant::widget_hidden;
+    visibility[field(selector, t::ui_mod_list_selector::right)] =
+        enabled && valid_choice(pointer, int32_t(choice + 1)) ? t::constant::widget_shown : t::constant::widget_hidden;
+}
+void selector_style(void*, bool) {}
+void selector_visual(void*, bool) {}
 Array source() { return fake::get<Array>(host + t::ui_mod_list_menu::source); }
 void arrange_native() {
     if (!physical_layout) return;
@@ -377,17 +387,27 @@ void refresh(void* pointer) {
     for (int32_t i = 0; i < current.count; ++i)
         fake::put<uint64_t>(active_data + uint64_t(i) * 8, fake::get<uint64_t>(current.data + uint64_t(i) * 8));
     fake::put<Array>(host + t::ui_mod_list_menu::active, {active_data, current.count, current.count});
-    const uint64_t height_data = fake::memory((native_rows.size() + 1) * sizeof(float));
-    fake::put<float>(height_data, 63);
-    for (size_t i = 0; i < native_rows.size(); ++i) fake::put<float>(height_data + (i + 1) * sizeof(float), 112);
+    const int32_t extents = int32_t(native_rows.size()) + current.count;
+    const uint64_t height_data = fake::memory(uint64_t(extents) * sizeof(float));
+    float total = 0;
+    for (int32_t i = 0, extent = 0; i < current.count; ++i) {
+        const uint64_t category = fake::get<uint64_t>(current.data + uint64_t(i) * 8);
+        const Array rows = fake::get<Array>(category + t::ui_mod_list_category::rows);
+        fake::put<float>(height_data + uint64_t(extent++) * sizeof(float), 63);
+        total += 63;
+        for (int32_t j = 0; j < rows.count; ++j) {
+            fake::put<float>(height_data + uint64_t(extent++) * sizeof(float), 112);
+            total += 112;
+        }
+    }
     fake::put<Array>(scroll + t::ui_mod_list_scroll::heights,
-        {height_data, int32_t(native_rows.size() + 1), int32_t(native_rows.size() + 1)});
-    fake::put<int32_t>(scroll + t::ui_mod_list_scroll::extent_count, int32_t(native_rows.size() + 1));
+        {height_data, extents, extents});
+    fake::put<int32_t>(scroll + t::ui_mod_list_scroll::extent_count, extents);
     fake::put<uint8_t>(scroll + t::ui_mod_list_scroll::variable_height, 1);
     fake::put<float>(scroll + t::ui_mod_list_scroll::spacing, 0);
     const uint64_t category = current.count == 1 ? fake::get<uint64_t>(current.data) : 0;
     const bool generated = category && field(category, t::ui_mod_list_category::title);
-    fake::put<float>(scroll + t::ui_mod_list_scroll::total, generated ? 63 + 112 * float(native_rows.size()) : 3000);
+    fake::put<float>(scroll + t::ui_mod_list_scroll::total, generated || current.count > 1 ? total : 3000);
     auto& scroll_children = panel_children[scroll_panel]; scroll_children.clear();
     for (int32_t i = 0; i < current.count; ++i) scroll_children.push_back(fake::get<uint64_t>(current.data + uint64_t(i) * 8));
     slots_for(scroll_panel);
@@ -405,7 +425,12 @@ void focus(void* pointer) {
     assert(reinterpret_cast<uint64_t>(pointer) == host); ++focus_calls;
     const int32_t selected = fake::get<int32_t>(host + t::ui_mod_list_menu::selected);
     focus_history.push_back({selected, fake::get<int32_t>(host + t::ui_mod_list_menu::previous)});
-    // Stock focus's enabled-row scan must never see an all-message screen.
+    if (selected == -1) {
+        assert(focus_history.back().second >= 0);
+        focused_row = -1;
+        invoke(focus_callback);
+        return;
+    }
     assert(selected >= 0 && uint32_t(selected) < native_rows.size());
     assert(fake::get<uint8_t>(native_rows[uint32_t(selected)] + t::ui_mod_list_row::enabled));
     if (focused_row != selected) ++focus_sounds;
@@ -580,7 +605,7 @@ bool ui_action(uint32_t which) {
             uint32_t next = screen.selected;
             for (uint32_t i = 0; i < screen.controls.count; ++i) {
                 next = which == 0 ? (next ? next - 1 : screen.controls.count - 1) : (next + 1) % screen.controls.count;
-                if (screen.controls[next].kind == UiKind::text) continue;
+                if (!ui_focusable(screen.controls[next])) continue;
                 if (next != screen.selected) { screen.selected = next; ++screen.revision; }
                 break;
             }
@@ -661,6 +686,8 @@ int main() {
     fake::put<uint64_t>(methods + t::widget_table::set_visibility, reinterpret_cast<uint64_t>(set_visible));
     fake::put<uint64_t>(methods + t::ui_mod_list_selector::valid, reinterpret_cast<uint64_t>(valid_choice));
     fake::put<uint64_t>(methods + t::ui_mod_list_selector::redraw, reinterpret_cast<uint64_t>(redraw));
+    fake::put<uint64_t>(methods + t::ui_mod_list_selector::visual, reinterpret_cast<uint64_t>(selector_visual));
+    fake::code().push_back(reinterpret_cast<uint64_t>(selector_visual));
     for (auto address : {reinterpret_cast<uint64_t>(set_visible), reinterpret_cast<uint64_t>(valid_choice), reinterpret_cast<uint64_t>(redraw)}) fake::code().push_back(address);
     host_type = type(t::name::ui_host_class); category_type = type(t::name::ui_mod_list_category_class); row_type = type(t::name::ui_mod_list_row_class);
     label_type = type(t::name::ui_mod_list_label_class); panel_type = type(t::name::ui_mod_list_panel_class);
@@ -685,6 +712,7 @@ int main() {
     t::fn::ui_slot_offsets = set_offsets; t::fn::ui_text_justification = set_justification; t::fn::ui_rich_text_sync = rich_text_sync;
     t::fn::ui_slot_anchors = set_anchors; t::fn::ui_slot_alignment = set_alignment; t::fn::ui_slot_auto_size = set_auto_size;
     t::fn::ui_mod_list_bind_row = bind_row; t::fn::ui_mod_list_append_choice = append_choice;
+    t::fn::ui_mod_list_selector_arrows = selector_arrows; t::fn::ui_mod_list_selector_style = selector_style;
     t::fn::ui_mod_list_refresh = refresh; t::fn::ui_mod_list_focus = focus; t::fn::ui_mod_list_reveal = reveal;
     t::fn::ui_cached_geometry = geometry; t::fn::ui_mod_list_transform = transform; t::fn::ui_mod_list_scrollbar = scrollbar;
     TSUCHI_Mod* mod = mod_create("native.menu"); assert(mod);
@@ -1188,6 +1216,43 @@ int main() {
     back_closes = true;
     assert(intercepted(reinterpret_cast<void*>(host), 5) && effective_which == 5 && !active_view);
     back_closes = false; model_actions = false; clear_screen(wrap_tab); assert_baseline();
+    UiScreen grouped{}; grouped.mod = third_mod; grouped.id = 14; grouped.revision = 1;
+    assert(grouped.title.set("Settings example"));
+    auto add_grouped = [&](UiKind kind, const char* label, bool disabled = false) {
+        UiControl control{}; control.kind = kind; control.disabled = disabled;
+        assert(control.label.set(label));
+        if (kind == UiKind::choice) assert(control.labels.add("Normal") && control.labels.add("Inverted"));
+        assert(grouped.controls.add(control));
+    };
+    add_grouped(UiKind::heading, "Motion Controls");
+    add_grouped(UiKind::choice, "Vertical Controls", true);
+    add_grouped(UiKind::heading, "Photo Mode");
+    add_grouped(UiKind::choice, "Horizontal Controls");
+    add_grouped(UiKind::heading, "End");
+    grouped.selected = 3;
+    begin(grouped); assert(renderer->update(active_view, grouped));
+    const Array grouped_source = source(); assert(grouped_source.count == 3 && native_rows.size() == 2);
+    const uint64_t first_category = fake::get<uint64_t>(grouped_source.data);
+    const uint64_t second_category = fake::get<uint64_t>(grouped_source.data + 8);
+    assert(labels[field(first_category, t::ui_mod_list_category::title)] == u"Motion Controls");
+    assert(labels[field(second_category, t::ui_mod_list_category::title)] == u"Photo Mode");
+    assert(focused_row == 1 && last_reveal == 3);
+    const uint64_t disabled = field(native_rows[0], t::ui_mod_list_row::selector);
+    const uint64_t value = field(disabled, t::ui_mod_list_selector::value);
+    assert(!fake::get<uint8_t>(disabled + t::ui_mod_list_selector::enabled) && labels[value] == u"Setting Disabled");
+    assert(visibility[field(disabled, t::ui_mod_list_selector::right)] == t::constant::widget_hidden);
+    grouped.controls[1].selected = 1;
+    ++grouped.revision; assert(renderer->update(active_view, grouped) && labels[value] == u"Setting Disabled");
+    grouped.controls[3].disabled = true;
+    grouped.selected = kUiNoSelection;
+    ++grouped.revision; assert(renderer->update(active_view, grouped) && focused_row == -1 && !last_guide.edit);
+    grouped.controls[1].disabled = false;
+    grouped.selected = 1;
+    ++grouped.revision; assert(renderer->update(active_view, grouped) && focused_row == 0 && labels[value] == u"Inverted");
+    assert(visibility[field(disabled, t::ui_mod_list_selector::left)] == t::constant::widget_shown);
+    close_active(); assert_baseline();
+    begin(grouped); assert(source().data == grouped_source.data); close_active(); assert_baseline();
+    clear_screen(grouped);
     TSUCHI_Mod* installing_mod = mod_create("native.install-stop"); UiScreen installing{}; make_screen(installing, installing_mod); installing.id = 13;
     active_screen = &installing; refresh_callback = stop_unpublished; missing = nullptr;
     assert(renderer->open(installing, &missing) == TSUCHI_NOT_READY && !missing && !mod_usable(installing_mod));

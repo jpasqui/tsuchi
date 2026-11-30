@@ -69,11 +69,18 @@ def records(table, work):
             [f'.condition{index}' for index, site in enumerate(table.get('conditional_sites', {}).values()) if not site.get('absent')]:
         section = sections[name]
         out.append((section['address'], raw[section['offset']:section['offset'] + section['size']]))
+    out += word_records(table)
     out.sort()
     for left, right in zip(out, out[1:]):
         if left[0] + len(left[1]) > right[0]:
             sys.exit('the assembled patch records overlap')
     return out
+
+
+def word_records(table):
+    """The instructions the patch replaces outright, each as its own record."""
+    return [(site['address'], struct.pack('<I', site['replacement']))
+            for site in table.get('word_patches', {}).values() if not site.get('absent')]
 
 
 def pieces_records(table, raw, sections, symbols):
@@ -92,6 +99,7 @@ def pieces_records(table, raw, sections, symbols):
         if not section or section['address'] != address or section['size'] != size:
             sys.exit(f'the assembled {name} is not where tools/gen/scatter.py says')
         out.append((address, raw[section['offset']:section['offset'] + size]))
+    out += word_records(table)
     out.sort()
     for left, right in zip(out, out[1:]):
         if left[0] + len(left[1]) > right[0]:
