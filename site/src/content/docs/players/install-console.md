@@ -64,10 +64,10 @@ kaihen/
   contents/
     0400B7C00933A000/
       exefs/
-        subsdk9
+        subsdk1
     0100B7C00933A000/
       exefs/
-        subsdk9
+        subsdk1
   exefs_patches/
     Tsuchi/
       D3A417650133546A11EDFB4EF0FE70B9.ips
@@ -80,6 +80,9 @@ The Switch 2 Edition uses the `0400B7C00933A000` folder. Version 1.1.1 or 2.0.0 
 Edition uses `0100B7C00933A000`. The archive also has a folder and a patch for the Switch 2 demo,
 `0400D60027FE0000`. After a launch, the last line of `kaihen/layeredfs/status.txt` names
 the folder kaiHEN used.
+
+On a Switch 2, Tsuchi is `subsdk1`. The game ships `subsdk0` only, and a mod loader on a Switch 2 stopped
+at the first missing `subsdk` number, so a `subsdk9` didn't load.
 
 The Switch 2 folders have no `main.npdm`. The system checks the signature of `main.npdm`, so kaiHEN
 always uses the game's own. The module in `console/kaihen` is built without code access,
@@ -111,8 +114,8 @@ for load failures and save-dependent content.
 
 ## Update
 
-Close the game, then replace `subsdk9` and the Tsuchi IPS patches with the new archive's
-copies. On a Switch, replace `main.npdm` too. This also upgrades older installations that
+Close the game, then replace Tsuchi's module and IPS patches with the new archive's copies:
+`subsdk9` on a Switch, `subsdk1` on a Switch 2. On a Switch, replace `main.npdm` too. This also upgrades older installations that
 do not have `main.npdm` yet. Keep one Tsuchi patch set installed. If another mod uses
 `subsdk9` or changes a Tsuchi hook site, use versions that the authors have
 made compatible before installing them together.
@@ -126,8 +129,8 @@ Then close the game.
 To remove one mod, delete its ID folder. Some older mods also put `.pak`, `.ucas`, and
 `.utoc` files in `romfs/Carrot4/Content/Paks`. The game loads those by itself, so
 delete them too when you remove the mod they came with.
-To remove Tsuchi, delete its `subsdk9` files, its supplied `main.npdm` on a Switch, and the
-`exefs_patches/Tsuchi` folder. Leave other files in the game's `exefs` folder in place.
+To remove Tsuchi, delete its module (`subsdk9` on a Switch, `subsdk1` on a Switch 2), its supplied
+`main.npdm` on a Switch, and the `exefs_patches/Tsuchi` folder. Leave other files in the game's `exefs` folder in place.
 
 Saved content IDs and Piklopedia progress remain after removal and don't prevent
 loading. Absent creature entries stay hidden, and added Pikmin use their saved donors.

@@ -81,7 +81,7 @@ class ReleasePackage(unittest.TestCase):
             members = package_release.members(self.built)
         manifest = json.loads(members['release.json'])
         self.assertNotIn('install.py', members)
-        module, stock = (self.built / 'exefs/subsdk9').read_bytes(), (self.stock / 'exefs/subsdk9').read_bytes()
+        module, stock = (self.built / 'exefs/subsdk9').read_bytes(), (self.stock / 'exefs/subsdk1').read_bytes()
         self.assertNotEqual(module, stock)
         for table, entry in zip(tables, manifest['builds']):
             program = table['constants']['program_id']
@@ -98,7 +98,8 @@ class ReleasePackage(unittest.TestCase):
             self.assertEqual(members.get(atmosphere + 'main.npdm', expected), expected)
             self.assertEqual(members.get(atmosphere + 'subsdk9', module), module)
             self.assertEqual('console/atmosphere/exefs_patches/Tsuchi/' + ips in members, switch1)
-            self.assertEqual(members[kaihen + 'subsdk9'], stock)
+            self.assertEqual(members[kaihen + 'subsdk1'], stock)
+            self.assertNotIn(kaihen + 'subsdk9', members)
             self.assertNotIn(kaihen + 'main.npdm', members)
             self.assertIn('console/kaihen/exefs_patches/Tsuchi/' + ips, members)
             self.assertEqual(entry['consoles'], ['atmosphere', 'kaihen'] if switch1 else ['kaihen'])
@@ -133,7 +134,7 @@ class ReleasePackage(unittest.TestCase):
             (dict(code_access=None), 'must be built without code access'),
             (dict(game_table_sha256='0' * 64), 'differs from the production build'),
             (dict(patch={'files': [], 'hash': '0'}), 'differs from the production build'),
-            (dict(file='exefs/subsdk8'), 'differs from the production build'),
+            (dict(file='exefs/subsdk9'), 'must be exefs/subsdk1'),
             (dict(selfcheck=True), 'selfcheck=false'),
             (dict(native_code_access={'sha256': '0' * 64}), 'process metadata'),
             (dict(sha256='0' * 64), 'differs from its build report'),
@@ -159,7 +160,7 @@ class ReleasePackage(unittest.TestCase):
         self.stock.rename(other)
         with self.assertRaisesRegex(ValueError, 'build without code access'):
             package_release.members(self.built)
-        self.assertIn('console/kaihen/contents/' + package_release.TITLE + '/exefs/subsdk9',
+        self.assertIn('console/kaihen/contents/' + package_release.TITLE + '/exefs/subsdk1',
                       package_release.members(self.built, other))
 
     def test_stock_module_build_leaves_out_code_access(self):
@@ -274,11 +275,10 @@ class ReleasePackage(unittest.TestCase):
         (self.stock / 'exefs').mkdir(parents=True, exist_ok=True)
         for old in (self.stock / 'exefs').glob('subsdk*'):
             old.unlink()
-        name = self.report.get('file')
-        if isinstance(name, str) and package_release.re.fullmatch(r'exefs/subsdk[0-9]', name):
-            (self.stock / name).write_bytes(self.stock_module)
+        (self.stock / package_release.STOCK_FILE).write_bytes(self.stock_module)
         (self.stock / 'tsuchi.elf').write_bytes(self.stock_elf)
-        report = {**self.report, 'bytes': len(self.stock_module), 'memory_bytes': self.stock_memory,
+        report = {**self.report, 'file': package_release.STOCK_FILE,
+                  'bytes': len(self.stock_module), 'memory_bytes': self.stock_memory,
                   'sha256': package_release.digest(self.stock_module), 'elf_sha256': package_release.digest(self.stock_elf),
                   'code_access': False, **self.stock_changes}
         (self.stock / 'report.json').write_text(json.dumps(report), encoding='utf-8')
@@ -306,7 +306,7 @@ class ReleasePackage(unittest.TestCase):
                 manifest = json.loads(members['release.json'])
                 self.assertEqual(manifest['module_file'], relative)
                 modules = {name for name in members if name.rsplit('/', 1)[-1].startswith('subsdk')}
-                kaihen = 'console/kaihen/contents/' + package_release.TITLE + '/' + relative
+                kaihen = 'console/kaihen/contents/' + package_release.TITLE + '/exefs/subsdk1'
                 self.assertEqual(modules, {'emulator/Tsuchi/' + relative,
                     'console/atmosphere/contents/' + package_release.TITLE + '/' + relative, kaihen})
                 self.assertTrue(all(members[name] == module for name in modules - {kaihen}))
@@ -457,7 +457,7 @@ class ReleasePackage(unittest.TestCase):
                         'INSTALL-CONSOLE.md', 'INSTALL-EMULATOR.md', 'THIRD-PARTY-NOTICES.txt', 'release.json',
                         'emulator/Tsuchi/exefs/main.npdm',
                         'console/atmosphere/contents/' + package_release.TITLE + '/exefs/main.npdm',
-                        'console/kaihen/contents/' + package_release.TITLE + '/exefs/subsdk9',
+                        'console/kaihen/contents/' + package_release.TITLE + '/exefs/subsdk1',
                         'console/kaihen/exefs_patches/Tsuchi/' + Path(self.patch_files[1]).name}
             self.assertEqual(set(archive.namelist()), expected)
             self.assertEqual(a['files'], 12)
@@ -467,6 +467,7 @@ class ReleasePackage(unittest.TestCase):
             self.assertEqual(manifest['elf_sha256'], self.report['elf_sha256'])
             self.assertEqual(manifest['stock_elf_sha256'], package_release.digest(self.stock_elf))
             self.assertEqual(manifest['stock_module_sha256'], package_release.digest(self.stock_module))
+            self.assertEqual(manifest['stock_module_file'], 'exefs/subsdk1')
             self.assertEqual(manifest['game_table_sha256'], self.report['game_table_sha256'])
             self.assertEqual(manifest['patch_hash'], self.report['patch']['hash'])
             self.assertFalse(manifest['selfcheck'])

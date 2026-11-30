@@ -115,6 +115,8 @@ def qualified_pair(release, sdk, release_hash, sdk_hash, root=ROOT):
                 digest(data) != report.get(prefix + 'module_sha256') or
                 data[0x40:0x60].hex() != report.get(prefix + 'elf_sha256')):
             raise ValueError('Production module/ELF identity differs')
+    if report.get('stock_module_file') != package_release.STOCK_FILE:
+        raise ValueError('Production module without code access is in another slot')
     if module == stock:
         raise ValueError('Production modules with and without code access are the same')
     package_release.reject_private_paths(production)

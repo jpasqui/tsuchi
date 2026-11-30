@@ -3,7 +3,7 @@
     python tools/build_module.py            writes build/module/exefs/subsdk9 and the patch beside it
     python tools/build_module.py --selfcheck   the same with the framework's own checks built in, in build/check-module
     python tools/build_module.py --stock       without code access, for a console that runs the game's own main.npdm,
-                                               in build/module-stock
+                                               as build/module-stock/exefs/subsdk1
 
 Needs Clang and LLD with AArch64 support. Nothing from the game is needed to build.
 """
@@ -389,8 +389,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--out', type=Path)
     parser.add_argument('--selfcheck', action='store_true', help="build in the framework's own checks, for a run that checks it in the game")
-    parser.add_argument('--module-slot', type=int, choices=range(10), default=9,
-                        help='Tsuchi subsdk slot, 0–9 (default: 9); choose a free slot and keep foreign modules unchanged')
+    parser.add_argument('--module-slot', type=int, choices=range(10),
+                        help='Tsuchi subsdk slot, 0–9 (default: 9, or 1 with --stock); choose a free slot and keep foreign modules unchanged')
     parser.add_argument('--stock', action='store_true',
                         help="leave out code access, for a console that runs the game's own main.npdm (a Switch 2)")
     parser.add_argument('--native-hooks-npdm', type=Path,
@@ -399,8 +399,9 @@ def main():
     folder = 'native-module' if args.native_hooks_npdm else 'check-module' if args.selfcheck else 'module'
     if args.stock:
         folder += '-stock'
+    slot = args.module_slot if args.module_slot is not None else 1 if args.stock else 9
     try:
-        report = build(args.out or ROOT / 'build' / folder, name='subsdk' + str(args.module_slot),
+        report = build(args.out or ROOT / 'build' / folder, name='subsdk' + str(slot),
                        selfcheck=args.selfcheck, native_npdm=args.native_hooks_npdm, code_access=not args.stock)
     except (ValueError, OSError) as error:
         parser.exit(1, str(error) + '\n')

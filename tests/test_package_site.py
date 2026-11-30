@@ -67,6 +67,7 @@ class SiteDelivery(unittest.TestCase):
                                        program_id=package_release.title_of(each), patch_hash=f'{stubs.patch_hash(each):016x}')
                                   for each in self.builds],
                        'module_sha256': package_site.digest(module), 'elf_sha256': 'ab' * 32,
+                       'stock_module_file': 'exefs/subsdk1',
                        'stock_module_sha256': package_site.digest(stock), 'stock_elf_sha256': 'cd' * 32,
                        'game_table_sha256': package_site.digest((ROOT / 'game/table.yaml').read_bytes()),
                        'patch_hash': f'{stubs.patch_hash(self.table):016x}', 'selfcheck': False,
@@ -237,14 +238,16 @@ if __name__ == '__main__':
         kaihen = {name for name in self.production if name.startswith('console/kaihen/')}
         self.assertTrue(kaihen)
         self.assertFalse(any(name.endswith('.npdm') for name in kaihen))
-        for name in kaihen:
-            if name.endswith('/subsdk9'):
-                self.assertEqual(self.production[name][0x40:0x60].hex(), 'cd' * 32)
+        modules = [name for name in kaihen if '/subsdk' in name]
+        self.assertTrue(modules)
+        for name in modules:
+            self.assertTrue(name.endswith('/exefs/subsdk1'))
+            self.assertEqual(self.production[name][0x40:0x60].hex(), 'cd' * 32)
         self.deliver()
 
     def test_swapped_or_missing_modules_are_refused(self):
-        kaihen = next(name for name in self.layout if name.startswith('console/kaihen/') and name.endswith('/subsdk9'))
-        for change in ('swap', 'same', 'npdm'):
+        kaihen = next(name for name in self.layout if name.startswith('console/kaihen/') and name.endswith('/subsdk1'))
+        for change in ('swap', 'same', 'npdm', 'slot'):
             with self.subTest(change=change):
                 production, report = dict(self.production), copy.deepcopy(self.report)
                 if change == 'swap':
@@ -255,8 +258,10 @@ if __name__ == '__main__':
                     for name, (kind, _) in self.layout.items():
                         if kind == 'stock':
                             self.production[name] = self.production['emulator/Tsuchi/exefs/subsdk9']
+                elif change == 'slot':
+                    self.report['stock_module_file'] = 'exefs/subsdk9'
                 else:
-                    self.production[kaihen.removesuffix('subsdk9') + 'main.npdm'] = b'metadata'
+                    self.production[kaihen.removesuffix('subsdk1') + 'main.npdm'] = b'metadata'
                 self.report['files'] = {name: {'bytes': len(data), 'sha256': package_site.digest(data)}
                                         for name, data in self.production.items() if name != 'release.json'}
                 self.release_hash = self.save_release()

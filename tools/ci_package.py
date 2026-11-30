@@ -134,7 +134,7 @@ def package(root=ROOT, module='build/module', out='build/ci/candidate', build=Fa
     (out / CHECKSUMS).unlink(missing_ok=True)
     if build:
         build_module.build(module)
-        build_module.build(stock, code_access=False)
+        build_module.build(stock, name=package_release.STOCK_FILE.split('/')[1], code_access=False)
     if source_identity(root) != source:
         raise ValueError('Source changed while building the candidate')
     files = {}

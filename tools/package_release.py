@@ -23,6 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 DOCS_BASE = 'https://tsuchi.jpasqui.dev'
 ATMOSPHERE, KAIHEN = 'console/atmosphere/', 'console/kaihen/'
+# The Switch 2's module slot. Every build of the game ships subsdk0 and no other subsdk. On a Switch 2 the mod
+# loader loaded subsdk0, subsdk1 and so on and stopped at the first that was missing, so a subsdk9 never loaded
+# and a subsdk1 did (2026-11-17).
+STOCK_FILE = 'exefs/subsdk1'
 
 
 def digest(data):
@@ -182,7 +186,7 @@ def places(builds, module_file):
             out[ATMOSPHERE + ips] = ('ips', each)
         # kaiHEN runs a Switch 1 build under its own program ID and the Switch 2 Edition under its 04 ID, both with
         # the game's main.npdm, which doesn't grant the code-access system calls.
-        out[KAIHEN + 'contents/' + title + '/' + module_file] = ('stock', each)
+        out[KAIHEN + 'contents/' + title + '/' + STOCK_FILE] = ('stock', each)
         out[KAIHEN + ips] = ('ips', each)
     return out
 
@@ -266,8 +270,10 @@ def members(folder, stock=None):
         raise ValueError('The release needs the build without code access (build_module.py --stock) in ' + str(stock))
     stock_report = production_report(stock)
     if any(stock_report.get(key) != report.get(key) for key in
-           ('file', 'game_table_sha256', 'game_builds_sha256', 'patch', *identity)):
-        raise ValueError('The build without code access differs from the production build in its source or slot')
+           ('game_table_sha256', 'game_builds_sha256', 'patch', *identity)):
+        raise ValueError('The build without code access differs from the production build in its source')
+    if stock_report.get('file') != STOCK_FILE:
+        raise ValueError('The build without code access must be ' + STOCK_FILE + ' (build_module.py --stock)')
     if stock_report.get('code_access') is not False:
         raise ValueError("The module for a console with the game's own main.npdm must be built without code access")
     stock_module, stock_elf_hash = validate_module(stock, stock_report, code_access=False)
@@ -302,7 +308,7 @@ def members(folder, stock=None):
     named = {} if release is None else dict(release_version=release)
     out['release.json'] = (json.dumps(dict(format=1, **named, game_version=version,
         game_build_id=build_id, builds=listed, module_file=module_file, module_sha256=digest(module), elf_sha256=elf_hash,
-        stock_module_sha256=digest(stock_module), stock_elf_sha256=stock_elf_hash,
+        stock_module_file=STOCK_FILE, stock_module_sha256=digest(stock_module), stock_elf_sha256=stock_elf_hash,
         game_table_sha256=digest(table_bytes), patch_hash=patch_hash, selfcheck=False,
         **identity,
         files={name: dict(bytes=len(data), sha256=digest(data)) for name, data in sorted(out.items())}), indent=2) + '\n').encode('utf-8')

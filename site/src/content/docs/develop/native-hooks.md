@@ -138,8 +138,8 @@ is needed. Release packaging generates `main.npdm` from the authored policy in
 `tools/process_metadata.py` and includes it beside the module in each emulator
 folder and in the Atmosphere folder. Players copy the files together; no dump or
 Python step is required. The kaiHEN folder for a Switch 2 holds a second module,
-built with `python tools/build_module.py --stock` into `build/module-stock`, and
-no `main.npdm`. The Switch 2 system checks the signature of `main.npdm`, and the
+built with `python tools/build_module.py --stock` as `build/module-stock/exefs/subsdk1`,
+and no `main.npdm`. The Switch 2 system checks the signature of `main.npdm`, and the
 game's own doesn't grant the code-access system calls. A process that makes a
 system call its `main.npdm` doesn't grant can stop, so that module leaves out
 the backend instead of relying on a refused call. Separate descriptors cover
