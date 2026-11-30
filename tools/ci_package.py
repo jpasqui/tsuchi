@@ -122,6 +122,7 @@ def package(root=ROOT, module='build/module', out='build/ci/candidate', build=Fa
     versions = tools_identity()
     out = output_path(root, out)
     module = output_path(root, module)
+    stock = package_release.stock_folder(module)  # the module without code access, for a Switch 2
     archives = [schema_identity.archive_path(root, out / ('Tsuchi-' + release['release_version'] + '.zip'), release['prerelease']),
                 schema_identity.archive_path(root, out / ('Tsuchi-SDK-' + release['release_version'] + '.zip'), release['prerelease'])]
     expected_names = {path.name for path in archives} | {RECEIPT, CHECKSUMS, 'LICENSE', 'THIRD-PARTY-NOTICES.txt'}
@@ -133,11 +134,12 @@ def package(root=ROOT, module='build/module', out='build/ci/candidate', build=Fa
     (out / CHECKSUMS).unlink(missing_ok=True)
     if build:
         build_module.build(module)
+        build_module.build(stock, code_access=False)
     if source_identity(root) != source:
         raise ValueError('Source changed while building the candidate')
     files = {}
     files[archives[0].name] = checked_archive(
-        package_release.package(module, archives[0], prerelease=release['prerelease']), archives[0])
+        package_release.package(module, archives[0], prerelease=release['prerelease'], stock=stock), archives[0])
     files[archives[1].name] = checked_archive(
         package_sdk.package(archives[1], root=root, prerelease=release['prerelease']), archives[1])
     for name, path in (('LICENSE', root / 'LICENSE'),
@@ -257,7 +259,8 @@ def verify(root, folder, tag, notes=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--module', default='build/module', help='production module folder inside build/')
+    parser.add_argument('--module', default='build/module',
+                        help='production module folder inside build/; the build without code access is beside it, with -stock added')
     parser.add_argument('--out', default='build/ci/candidate', help='candidate folder inside build/')
     parser.add_argument('--build', action='store_true', help='build production from this clean source commit before packaging')
     parser.add_argument('--tag', help='version tag for a draft release')

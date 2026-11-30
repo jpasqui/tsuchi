@@ -35,6 +35,11 @@ def profile(program):
         raise ValueError(f'No authored process metadata for program {program:016X}') from None
 
 
+def switch1(program):
+    """Whether a Switch 1 runs this program. The Switch 2 Edition and its demo run only on a Switch 2."""
+    return profile(program)[1] == 0x200
+
+
 def generate(program):
     """A complete, deterministic NPDM for one supported program, not a patch."""
     _, header, flags, highest_core = profile(program)

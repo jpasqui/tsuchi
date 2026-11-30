@@ -11,8 +11,11 @@ with `game` in its manifest. The same mod then runs on no other build.
 
 The ordinary runtime includes native code access as well as table hooks and named
 sites described in [Hook game functions](/develop/hooks/). The `main.npdm` in the
-release archive grants the permissions it needs, so a normal installation is enough.
-The SDK alone does not grant launch permissions.
+release archive grants the permissions it needs, so a normal installation in an
+emulator or on a Switch with Atmosphere is enough. A Switch 2 has no code access:
+kaiHEN always uses the game's own `main.npdm`, so the release's Switch 2 module is
+built without the code-write backend, and function and instruction hooks fail with
+`not_ready` there. The SDK alone does not grant launch permissions.
 
 ## Function entries
 
@@ -132,8 +135,14 @@ keeps the backing memory and refuses another arena allocation.
 
 The standard module includes the code-write backend; no experimental build flag
 is needed. Release packaging generates `main.npdm` from the authored policy in
-`tools/process_metadata.py` and includes it beside the module. Players copy the
-files together; no dump or Python step is required. Separate descriptors cover
+`tools/process_metadata.py` and includes it beside the module in each emulator
+folder and in the Atmosphere folder. Players copy the files together; no dump or
+Python step is required. The kaiHEN folder for a Switch 2 holds a second module,
+built with `python tools/build_module.py --stock` into `build/module-stock`, and
+no `main.npdm`. The Switch 2 system checks the signature of `main.npdm`, and the
+game's own doesn't grant the code-access system calls. A process that makes a
+system call its `main.npdm` doesn't grant can stop, so that module leaves out
+the backend instead of relying on a refused call. Separate descriptors cover
 the Switch game, Switch 2 Edition, and Switch 2 demo, including their process
 IDs, core limits and ACID layouts. Signatures and key slots are zero-filled;
 no game metadata file is read or redistributed.
@@ -143,7 +152,7 @@ in both ACI0 and ACID, permits code reads, and allows filesystem and service
 clients for mods. It keeps the game's list of other programs' save data, such as
 the demo's. It grants no service-host wildcard. The loader has to accept a
 replacement `main.npdm` from the ExeFS override folder, as Atmosphère and Switch
-emulators do. Console qualification remains outstanding.
+emulators do. kaiHEN doesn't. Console qualification remains outstanding.
 
 For local runtime development, `python tools/build_module.py --native-hooks-npdm
 path/to/prepared/main.npdm` can stage already-prepared metadata with the standard

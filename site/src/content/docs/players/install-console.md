@@ -1,20 +1,25 @@
 ---
 title: Install on a console
-description: Install, update, and remove Tsuchi on an Atmosphere console.
+description: Install, update, and remove Tsuchi on a Switch with Atmosphere or a Switch 2 with kaiHEN.
 ---
 
 :::caution[WIP]
 Tsuchi hasn't been tested on a console yet.
 :::
 
-Before you start, use a console that already runs Atmosphere and has Pikmin 4
-version 1.1.1 or 2.0.0, or Pikmin 4 Nintendo Switch 2 Edition, installed. Close Pikmin 4 before changing its mod files.
+The release archive's `console` folder has one folder for each kind of console:
 
-## Install
+- `console/atmosphere` for a Switch running Atmosphere, with Pikmin 4 version 1.1.1 or 2.0.0.
+- `console/kaihen` for a Switch 2 running kaiHEN with LayeredFS (kaiHEN 20261128 or later), with
+  Pikmin 4 Nintendo Switch 2 Edition, or Pikmin 4 version 1.1.1 or 2.0.0.
+
+Close Pikmin 4 before changing its mod files.
+
+## Install on a Switch
 
 1. Extract the Tsuchi release archive.
-2. Copy the contents of `console` to the SD card's root, merging the `atmosphere`
-   folder. Keep the module, `main.npdm`, and patches from the same archive.
+2. Copy the contents of `console/atmosphere` to the SD card's `atmosphere` folder.
+   Keep the module, `main.npdm`, and patches from the same archive.
    The included `main.npdm` supplies code access automatically; no Python or game dump is needed.
 3. Start Pikmin 4 through Atmosphere, then close it. Export Pikmin 4's save
    with your console's save manager. Open `tsuchi/tsuchi.log` in the exported
@@ -33,24 +38,64 @@ atmosphere/
   exefs_patches/
     Tsuchi/
       060F827BD2B38703E9EA11E3210D89BC.ips
+      1F66B8766B2E3B4B113EA2D2EF57FF26.ips
 ```
 
 These paths follow [Atmosphere's loader documentation](https://github.com/Atmosphere-NX/Atmosphere/blob/master/docs/components/modules/loader.md).
 Each IPS filename identifies one version of Pikmin 4. Don't rename them. Use the `.pchtxt` file in your emulator. Use the `.ips` file on your console.
 
-The archive holds one `.ips` file for each version of Pikmin 4 that this release supports, and one
-`contents` folder for each program ID those versions have. Copy them all. Mods in a `romfs` folder
-apply to the program ID whose folder holds them, so a version with its own program ID needs its
-own copy of each mod.
-
 If another mod supplies `main.npdm`, use a combined package provided by its author
 instead of choosing one file arbitrarily.
 
+## Install on a Switch 2
+
+1. Extract the Tsuchi release archive.
+2. Copy the contents of `console/kaihen` to the SD card's `kaihen` folder.
+   Keep the module and patches from the same archive.
+3. Start Pikmin 4 through kaiHEN, then close it. Export Pikmin 4's save
+   with your console's save manager. Open `tsuchi/tsuchi.log` in the exported
+   save folder. See [Troubleshooting](/players/troubleshooting/) if Tsuchi
+   didn't load.
+
+The SD card should contain:
+
+```text
+kaihen/
+  contents/
+    0400B7C00933A000/
+      exefs/
+        subsdk9
+    0100B7C00933A000/
+      exefs/
+        subsdk9
+  exefs_patches/
+    Tsuchi/
+      D3A417650133546A11EDFB4EF0FE70B9.ips
+      060F827BD2B38703E9EA11E3210D89BC.ips
+      1F66B8766B2E3B4B113EA2D2EF57FF26.ips
+```
+
+These paths follow kaiHEN's [LayeredFS documentation](https://github.com/ouncebrew/kaihen/blob/main/layeredfs/README.md).
+The Switch 2 Edition uses the `0400B7C00933A000` folder. Version 1.1.1 or 2.0.0 without the Switch 2
+Edition uses `0100B7C00933A000`. The archive also has a folder and a patch for the Switch 2 demo,
+`0400D60027FE0000`. After a launch, the last line of `kaihen/layeredfs/status.txt` names
+the folder kaiHEN used.
+
+The Switch 2 folders have no `main.npdm`. The system checks the signature of `main.npdm`, so kaiHEN
+always uses the game's own. The module in `console/kaihen` is built without code access,
+which the game's `main.npdm` doesn't allow. Mods can't hook game functions or patch instructions
+on a Switch 2. See [Hook game functions](/develop/hooks/).
+
 ## Mods
 
-Extract a Tsuchi mod. Copy the contents of its `romfs` folder into
-`atmosphere/contents/0100B7C00933A000/romfs` on the SD card, and for the Switch 2 Edition
-into `atmosphere/contents/0400B7C00933A000/romfs` too. For example:
+Extract a Tsuchi mod. Copy the contents of its `romfs` folder into the game's `romfs` folder on
+the SD card:
+
+- On a Switch: `atmosphere/contents/0100B7C00933A000/romfs`.
+- On a Switch 2: `kaihen/contents/0400B7C00933A000/romfs`, or the `0100B7C00933A000` folder for
+  version 1.1.1 or 2.0.0 without the Switch 2 Edition.
+
+For example:
 
 ```text
 atmosphere/contents/0100B7C00933A000/romfs/
@@ -66,9 +111,9 @@ for load failures and save-dependent content.
 
 ## Update
 
-Close the game, then replace `subsdk9`, `main.npdm`, and the Tsuchi IPS patches
-with the new archive's copies. This also upgrades older installations that do not
-have `main.npdm` yet. Keep one Tsuchi patch set installed. If another mod uses
+Close the game, then replace `subsdk9` and the Tsuchi IPS patches with the new archive's
+copies. On a Switch, replace `main.npdm` too. This also upgrades older installations that
+do not have `main.npdm` yet. Keep one Tsuchi patch set installed. If another mod uses
 `subsdk9` or changes a Tsuchi hook site, use versions that the authors have
 made compatible before installing them together.
 
@@ -81,8 +126,8 @@ Then close the game.
 To remove one mod, delete its ID folder. Some older mods also put `.pak`, `.ucas`, and
 `.utoc` files in `romfs/Carrot4/Content/Paks`. The game loads those by itself, so
 delete them too when you remove the mod they came with.
-To remove Tsuchi, delete its supplied `main.npdm` and `subsdk9` files and the `exefs_patches/Tsuchi`
-folder. Leave other files in the game's `exefs` folder in place.
+To remove Tsuchi, delete its `subsdk9` files, its supplied `main.npdm` on a Switch, and the
+`exefs_patches/Tsuchi` folder. Leave other files in the game's `exefs` folder in place.
 
 Saved content IDs and Piklopedia progress remain after removal and don't prevent
 loading. Absent creature entries stay hidden, and added Pikmin use their saved donors.

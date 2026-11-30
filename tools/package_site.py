@@ -80,12 +80,8 @@ def qualified_pair(release, sdk, release_hash, sdk_hash, root=ROOT):
     # Releases before configurable slots used subsdk9 and did not name it here.
     module_file = package_release.module_path(report.get('module_file', 'exefs/subsdk9'))
     emulator_module = 'emulator/Tsuchi/' + module_file
-    console_module = 'console/atmosphere/contents/' + package_release.title_of(table) + '/' + module_file
-    console_modules = {'console/atmosphere/contents/' + package_release.title_of(each) + '/' + module_file for each in builds}
-    paths = {emulator_module, *console_modules,
-             *['emulator/Tsuchi/exefs/' + each['key'] + '.pchtxt' for each in builds],
-             *['console/atmosphere/exefs_patches/Tsuchi/' + each['build_id'].upper() + '.ips' for each in builds],
-             'INSTALL-CONSOLE.md', 'INSTALL-EMULATOR.md', 'THIRD-PARTY-NOTICES.txt', 'release.json'}
+    layout = package_release.places(builds, module_file)
+    paths = {*layout, 'INSTALL-CONSOLE.md', 'INSTALL-EMULATOR.md', 'THIRD-PARTY-NOTICES.txt', 'release.json'}
     if set(production) != paths:
         raise ValueError('Production archive differs from the allowlist of its files')
     if (report.get('format') != 1 or report.get('selfcheck') is not False or
@@ -100,15 +96,27 @@ def qualified_pair(release, sdk, release_hash, sdk_hash, root=ROOT):
     for name, entry in report['files'].items():
         if entry != {'bytes': len(production[name]), 'sha256': digest(production[name])}:
             raise ValueError('Production inventory hash differs: ' + name)
-    if report.get('builds') != [dict(key=each['key'], version=each['version'], build_id=each['build_id'].upper(),
-                                     program_id=package_release.title_of(each), patch_hash=f'{stubs.patch_hash(each):016x}') for each in builds]:
+    named = ('key', 'version', 'build_id', 'program_id', 'patch_hash')
+    listed = report.get('builds')
+    if not isinstance(listed, list) or not all(isinstance(entry, dict) for entry in listed) or \
+            [{key: entry.get(key) for key in named} for entry in listed] != [
+                dict(key=each['key'], version=each['version'], build_id=each['build_id'].upper(),
+                     program_id=package_release.title_of(each), patch_hash=f'{stubs.patch_hash(each):016x}') for each in builds]:
         raise ValueError('Production release lists other builds of the game')
+    import process_metadata
+    for name, (kind, each) in layout.items():
+        if kind == 'npdm' and production[name] != process_metadata.generate(each['constants']['program_id']):
+            raise ValueError('Production process metadata differs from its authored policy: ' + name)
     module = production[emulator_module]
-    if (len(module) < 0x100 or module[:4] != b'NSO0' or
-            any(module != production[name] for name in console_modules) or
-            digest(module) != report.get('module_sha256') or
-            module[0x40:0x60].hex() != report.get('elf_sha256')):
-        raise ValueError('Production module/ELF identity differs')
+    stock = production[next(name for name, (kind, _) in layout.items() if kind == 'stock')]
+    for data, kind, prefix in ((module, 'module', ''), (stock, 'stock', 'stock_')):
+        if (len(data) < 0x100 or data[:4] != b'NSO0' or
+                any(data != production[name] for name, (each_kind, _) in layout.items() if each_kind == kind) or
+                digest(data) != report.get(prefix + 'module_sha256') or
+                data[0x40:0x60].hex() != report.get(prefix + 'elf_sha256')):
+            raise ValueError('Production module/ELF identity differs')
+    if module == stock:
+        raise ValueError('Production modules with and without code access are the same')
     package_release.reject_private_paths(production)
     inventory = json.loads(author.get(package_sdk.INVENTORY, b'{}'))
     if not isinstance(inventory, dict) or not isinstance(inventory.get('inputs'), dict):
@@ -126,6 +134,7 @@ def qualified_pair(release, sdk, release_hash, sdk_hash, root=ROOT):
     receipt = {'format': 1, **identity, 'game_version': version, 'game_build_id': build_id,
                'release': {'filename': release_name, 'sha256': digest(release_raw),
                            'module_file': module_file, 'module_sha256': digest(module), 'elf_sha256': report['elf_sha256'],
+                           'stock_module_sha256': digest(stock), 'stock_elf_sha256': report['stock_elf_sha256'],
                            'members': len(production)},
                'sdk': {'filename': SDK_NAME, 'sha256': digest(sdk_raw), 'members': len(author)}}
     return {release_name: release_raw, SDK_NAME: sdk_raw}, receipt

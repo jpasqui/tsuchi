@@ -79,8 +79,9 @@ and a shared per-frame allowance; other calls continue to the original.
 Remove any script hook with `hook.remove(id)`. Stopping the mod also removes it,
 and the runtime stays alive until calls already using its hooks have returned.
 Function and instruction targets need code access, which the release's `main.npdm`
-gives every installation (see [Port native hooks](/develop/native-hooks/)). Without
-it they fail with `not_ready`. Table-entry hooks need no code access.
+gives an installation in an emulator or on a Switch (see [Port native hooks](/develop/native-hooks/)).
+A Switch 2 has no code access, and these targets fail with `not_ready` there.
+Table-entry hooks need no code access.
 
 ## Engine functions
 
