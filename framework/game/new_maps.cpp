@@ -1756,23 +1756,25 @@ void scroll_to(int32_t first) {
     if (moved) ++counts.panels_scrolled, draw_bar();
 }
 
-// The panel has room for the game's own rows that take room, `own` being how many rows the game has. The rows it
-// collapses, such as areas Olimar's tale has not reached, take none, and the scrolling passes over them.
+// The panel has room for every one of the game's own rows, `own` being how many rows the game has: the list is laid
+// out for all its areas, and the game shows them all once they are open. The rows it collapses, such as areas not
+// open yet or that Olimar's tale has not reached, take no room, so the new rows take theirs, and the scrolling
+// passes over them. (Counting only the open ones gave a story with one area open a window of one row, and the new
+// area a page of its own.)
 void scroll_begin(uint64_t menu, uint64_t panel, int32_t own, int32_t rows) {
     scroll_back();
     if (!panel || !game::live(panel) || !game::is_a(panel, widget_class) || own <= 0 || rows <= own ||
         !scroll.shown.reserve(uint32_t(rows)) || !scroll.hidden.reserve(uint32_t(rows)) || !scroll.placed.reserve(uint32_t(rows)))
         return;
-    int32_t window = 0;
+    const int32_t window = own;
     for (int32_t i = 0; i < rows; ++i) {
         const uint64_t row = panel_row(panel, i);
         const int64_t how = row ? shown_how(row) : -1;
         scroll.shown.add(how), scroll.hidden.add(false);
         if (how == int64_t(t::constant::widget_collapsed)) continue;
         scroll.placed.add(i);
-        if (i < own) ++window;
     }
-    if (window <= 0 || rows <= window) {
+    if (rows <= window) {
         scroll.shown.clear(), scroll.hidden.clear(), scroll.placed.clear();
         return;
     }
