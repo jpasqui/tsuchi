@@ -1,4 +1,4 @@
-// The voice service: the microphone as Opus packets, and other players' packets played (DESIGN.md, "Voice").
+// The voice service: the microphone as Opus packets, and other players' packets played.
 //
 // Everything is the game's own SDK, found by name in the system library: nn::audio AudioIn and AudioOut, and
 // nn::codec's software Opus. One thread of the framework's, on another core than the game thread and below

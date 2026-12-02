@@ -1,4 +1,4 @@
-// A map's files, renamed as they load (see package_names.h and DESIGN.md, "A map's number").
+// A map's files, renamed as they load (see package_names.h and docs/internals/added-maps.md).
 //
 // Two of the engine's own entries are wrapped. The loader's call that starts a load is an entry of its function
 // table: a load of a renamed path, or of the file's own path, is started as a load of the file that names the

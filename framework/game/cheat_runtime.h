@@ -1,6 +1,5 @@
 // Cheats while the game runs: Atmosphère-format cheat files that come with mods, run by the framework's own
-// interpreter (cheat_vm.h), with each named cheat turned on and off while the game runs (DESIGN.md, "Cheats while
-// the game runs").
+// interpreter (cheat_vm.h), with each named cheat turned on and off while the game runs.
 //
 // A mod brings a cheat file as `cheats/<build>.txt` in its folder, where <build> is the first 16 hexadecimal digits
 // of the running game's build ID, as Atmosphère names its files. Every named cheat starts off. The player's choices

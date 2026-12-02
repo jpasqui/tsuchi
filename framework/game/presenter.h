@@ -1,5 +1,5 @@
 // The presenter: the world steps thirty times a second at any frame rate, and the pictures between steps are
-// drawn where they fall between the last two steps (DESIGN.md, "The presenter").
+// drawn where they fall between the last two steps (docs/internals/frame-pacing.md).
 //
 // With the frame limit at 30, the default, nothing of the game is changed: every frame steps the world and
 // is shown as it is. Above 30 the engine is let run faster, the world's update is skipped on the frames that do

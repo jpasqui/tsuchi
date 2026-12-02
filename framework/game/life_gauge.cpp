@@ -12,7 +12,7 @@
 // The gauge's update has one caller, the life part's own update (0x1ADDAE0), which the creature's main update runs.
 // That update first steps the creature's cold, shock and damage mitigation, and last runs itself for a life part
 // linked to this one. The Switch 2 Edition inlines the gauge's update into it, so there the gauge is updated
-// through the life part's update with the rest held still for the call (DESIGN.md, "Several builds of the game").
+// through the life part's update with the rest held still for the call.
 #include "actors.h"
 #include "families.h"
 #include "game.h"

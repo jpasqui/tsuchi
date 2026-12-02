@@ -88,7 +88,7 @@ void lock_wait(uint32_t& tries);
 // ---- Inside a script hook -------------------------------------------------
 
 // A script hook's function runs in the middle of a game function. While it runs, every mod call fails the way a
-// call from another thread does, so the engine is never entered from there (DESIGN.md, "Script hooks"). The calls
+// call from another thread does, so the engine is never entered from there. The calls
 // nest, and the game's thread is the only one that makes them. A hook's `original` lifts the barrier for as long
 // as the game's function runs, so other mods' hooks that it reaches work as usual.
 void hook_client_enter();

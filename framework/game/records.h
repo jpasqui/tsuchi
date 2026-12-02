@@ -1,5 +1,5 @@
 // The records the framework itself keeps in the player's save: which number of the game's each thing a mod adds
-// was given. DESIGN.md, "The framework's records", has the rule, which is the same for every record:
+// was given (docs/internals/saved-records.md). Every record follows the same rules:
 //
 //   - A record is kept as two copies in the framework's own folder of the save, `<name>.json` and
 //     `<name>.2.json`. Each write goes to the copy that was not written last, with a counter one higher, and is

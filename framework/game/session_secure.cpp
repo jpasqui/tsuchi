@@ -1,7 +1,7 @@
 #include "session_wire.h"
 #include "mbedtls/gcm.h"
 #include "mbedtls/md.h"
-// A secured session (DESIGN.md, "Secured sessions"): every JOIN, WELCOME, LINK, DATA and BYE is sealed with
+// A secured session: every JOIN, WELCOME, LINK, DATA and BYE is sealed with
 // AES-256-GCM under keys made with HKDF-SHA256 from the session's 32-byte secret. Freestanding.
 //
 //   sealed JOIN     header (type | SEALED), guest nonce 16, counter 8, ciphertext, tag 16

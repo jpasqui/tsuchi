@@ -1,4 +1,4 @@
-// Story caves that mods add: the "new_caves" section of a manifest (DESIGN.md, "Added caves"). A cave is a scene,
+// Story caves that mods add: the "new_caves" section of a manifest (docs/internals/added-maps.md). A cave is a scene,
 // SD_<key>, under SD_Cave, and a floor scene for each floor, SD_<key>_F00 and on. Tsuchi puts them in the game's
 // list of scenes, gives the cave its name and its row of the cave table, and adds the cave's record to the story
 // when a world of the story loads. Entrances and holes are the mod's levels' own actors.
@@ -366,8 +366,7 @@ uint64_t story_being_played() {
 
 // The screen before a cave's entrance finds the cave's row in the UI manager's own copy of DT_UICaveInfo by the
 // cave's key, with the lookup written out in place, so the hook on the lookup function does not reach it. Each
-// running cave's row goes in that copy, through the add-or-replace the quest manager's map of the same shape uses
-// (DESIGN.md, "Added caves").
+// running cave's row goes in that copy, through the add-or-replace the quest manager's map of the same shape uses.
 void give_rows() {
     if (!t::present(t::ui_manager::cave_infos) || !t::bound(t::fn::quest_rows_put)) return;
     const uint64_t framework_object = game::global<uint64_t>(t::data::game_framework);

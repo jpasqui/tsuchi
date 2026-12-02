@@ -6,7 +6,7 @@
 namespace tsuchi_script {
 constexpr uint64_t kHookTurn = 1'000'000;
 constexpr uint64_t kHookFrame = 20'000'000;
-constexpr uint64_t kHookStack = 320 * 1024;
+constexpr uint64_t kHookStack = 320 * 1024; // change with the sizes in docs/internals/mod-lifecycle.md
 struct Allowance {
     uint64_t frame = UINT64_MAX, spent = 0, start = 0;
     unsigned depth = 0;

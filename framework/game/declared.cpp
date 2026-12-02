@@ -190,7 +190,7 @@ const char* why_map(TSUCHI_Result result) {
     }
 }
 
-// A map's ID, where a number goes, is the number the map was given (DESIGN.md, "A map's number in a table"). The
+// A map's ID, where a number goes, is the number the map was given. The
 // mod's own maps and those of the mods it asks for have theirs by the time its tables are set, since "new_maps"
 // comes first and those mods start before it.
 enum class MapNumber { none, given, refused };

@@ -1,5 +1,4 @@
-// The answer to the game's Number of Players question, held for a mod (DESIGN.md, "The Number of
-// Players question").
+// The answer to the game's Number of Players question, held for a mod.
 #pragma once
 #include "tsuchi/core.h"
 #include "game_service.h"

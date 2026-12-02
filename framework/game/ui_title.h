@@ -1,4 +1,4 @@
-// Mod entries in the game's title menu (DESIGN.md, "Menu entries and typed text").
+// Mod entries in the game's title menu.
 #pragma once
 #include "tsuchi/core.h"
 

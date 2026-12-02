@@ -1,4 +1,4 @@
-"""Writes one reference page per service, laid out as STYLE.md describes."""
+"""Writes one reference page per service."""
 import json
 import re
 
@@ -11,7 +11,7 @@ WORDS = {'f32': 'number', 'i32': 'integer', 'u32': 'integer', 'i64': 'integer', 
 NOTE = '{/* Generated from schema/%s.yaml. Do not edit: change the schema and run tools/generate.py. */}\n'
 
 
-# What every enum's entry says about the set it is. DESIGN.md, "IDs and vocabularies", has the rules.
+# What every enum's entry says about the set it is. docs/internals/api.md has the rules.
 OPEN_SET = ('This set is open, so mods can add to it. A value is an ID, which is text in Lua, JavaScript, and C. A value that a '
             'mod adds is `<mod id>:<name>`, and one of the game\'s own is a plain name. Text that isn\'t a valid ID fails '
             'with `invalid`, and an ID that doesn\'t refer to anything fails with `not_found`. In C, an ID is at most '

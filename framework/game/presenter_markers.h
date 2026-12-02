@@ -1,5 +1,5 @@
 // The presenter's part for the marks on the screen that hang from a point in the world: life gauges, the cursor,
-// prompts and the other markers (DESIGN.md, "The presenter"). presenter.cpp drives it.
+// prompts and the other markers (docs/internals/frame-pacing.md). presenter.cpp drives it.
 #pragma once
 #include <stdint.h>
 

@@ -27,7 +27,7 @@ struct SdScope {
 };
 
 // Gives the mods their development folders, `tsuchisd:/tsuchi/dev/<id>/`, and holds restarts while the game
-// changes scenes or saves. Called once when the framework starts. See DESIGN.md, "Restarting a mod".
+// changes scenes or saves. Called once when the framework starts.
 void dev_folders_start();
 
 } // namespace tsuchi

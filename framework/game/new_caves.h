@@ -1,4 +1,4 @@
-// Story caves that mods add: the "new_caves" section of a manifest (DESIGN.md, "Added caves").
+// Story caves that mods add: the "new_caves" section of a manifest (docs/internals/added-maps.md).
 #pragma once
 
 #include "tsuchi/core.h"

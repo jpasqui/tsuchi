@@ -1,5 +1,4 @@
-// Mod entries in the title's Options menu, the one Plus opens on the title screen (DESIGN.md, "Menu
-// entries and typed text" and "The Number of Players question").
+// Mod entries in the title's Options menu, the one Plus opens on the title screen.
 //
 // The menu's widget collects four stock menu buttons into a list, and its code counts four: setup stops at
 // four, and Up and Down wrap at fixed numbers (skipping the hidden Settings entry at index 1). An entry here

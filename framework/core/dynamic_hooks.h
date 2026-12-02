@@ -1,6 +1,6 @@
 // Dynamic hooks: hooks whose function is described at run time by a signature, and whose
 // handler gets the call's registers in a frame. The script runtimes build hook.wrap,
-// hook.watch and hook.instruction on this (DESIGN.md, "Script hooks").
+// hook.watch and hook.instruction on this.
 //
 // A dynamic hook takes one of a fixed supply of gateways. A gateway is the native function
 // the hook engine calls in place of the game's: it stores the argument registers in a

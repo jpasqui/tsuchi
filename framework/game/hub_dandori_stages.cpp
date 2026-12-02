@@ -171,8 +171,8 @@ TSUCHI_Result find_record(const Stage& stage, uint64_t story, bool make, uint64_
     memset(cell, 0, bytes);
     initialize(reinterpret_cast<void*>(type), cell, 1); // uncleared, as the game makes any cave's
     result = TSUCHI_OK;
-    // A stage that starts unlocked is listed as one the player has won, with no score yet (DESIGN.md, "Unlocked
-    // from the start"). A record that cannot be marked so is not made, and the next list tries again.
+    // A stage that starts unlocked is listed as one the player has won, with no score yet.
+    // A record that cannot be marked so is not made, and the next list tries again.
     if (stage.unlocked) {
         game::Place cleared{};
         result = game::find_place(type, reinterpret_cast<uint64_t>(cell), "bCleared", cleared);

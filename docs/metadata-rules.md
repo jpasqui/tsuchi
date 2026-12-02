@@ -6,7 +6,7 @@ from the game's own content and from another mod's content.
 | Rule | Your mod | Implementation and host checks |
 | --- | --- | --- |
 | Catalog entries | A treasure needs `catalog` and a series declared by your mod. A creature needs `catalog`, which may be empty. Without it, no catalog row is added. | [Content](../framework/game/content.cpp), [treasure checks](../tests/game/content_test.h), [creature checks](../tests/game/creatures_test.h). |
-| Area numbers | A new map has builds for one or more of areas 5, 7, 8 and 9. The world and scene names must agree. The framework assigns a number and keeps it across save slots. | [New maps](../framework/game/new_maps.cpp), [new-map checks](../tests/game/new_maps_checks.h). |
+| Area numbers | A new map is built for one area number the game doesn't use: 5, 7, 8, 9 or 13 to 31. The world and scene names must agree. The framework assigns a number and keeps it across save slots. | [New maps](../framework/game/new_maps.cpp), [new-map checks](../tests/game/new_maps_checks.h). |
 | Removal | Removing scenery is a runtime map edit. Stopping a mod restores its field overrides, but does not recreate actors it destroyed or move them back in the loaded world. | [Map changes](../framework/game/maps.cpp), [field overrides](../framework/game/map_values.cpp), [map checks](../tests/game/objects_test.cpp). |
 | Shader metadata | A set names its donor map hash, shader count and replacement slots. Descriptor edits also name the donor descriptor size. The framework checks those against the loaded donor. | [File format](../framework/game/shader_file.h), [material checks](../framework/game/shader_materials.cpp), [shader checks](../tests/game/shader_checks.h). |
 

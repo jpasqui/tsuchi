@@ -2,6 +2,7 @@
 
 Change the API in
 `schema/` or its generators, since headers, bindings, and reference pages are generated.
+[AGENTS.md](AGENTS.md) has the rules for changing the code and says which internal page to read for each area.
 
 ## Setup
 
@@ -62,8 +63,8 @@ Keep each pull request focused on one change, explain the resulting behavior, an
 relevant issue. Preserve unrelated changes when you share a working directory with another
 contributor. Use a separate branch or worktree for independent work.
 
-The current `main` supports Pikmin 4 1.1.1 for Switch. Work on other game builds stays on its
-development branch until its code, build profiles, checks, and documentation are ready to merge.
+`main` supports the builds listed in [Build profiles](docs/CI.md#build-profiles). Keep a port to another
+build on its own branch until its code, build profile, checks, and documentation are ready to merge.
 A port changes shared framework code, so its review must include regressions on existing builds.
 See [Build profiles](docs/CI.md#build-profiles) for the integration requirements.
 

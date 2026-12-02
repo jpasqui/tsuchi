@@ -1,5 +1,4 @@
-// The answer to the game's Number of Players question, held for a mod (DESIGN.md, "The Number of
-// Players question").
+// The answer to the game's Number of Players question, held for a mod.
 //
 // The title flow waits in one state for that dialog and reads whether it was answered and the answer's
 // name. While a mod holds the choice, every answer is taken out before the flow reads it and told to the

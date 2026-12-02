@@ -198,8 +198,8 @@ bool same_publication(const Publication& entry, const Link& link) {
            colors_data(row, t::night_preset_row::second_player) == entry.second_colors;
 }
 
-// A slot of the cache, taken as the engine's sparse array takes one (DESIGN.md, "Night presets on builds without
-// the cache's AllocateIndex"): the first free slot, its free-list link at the element's start, or else the next
+// A slot of the cache, taken as the engine's sparse array takes one, on a build
+// without the cache's AllocateIndex: the first free slot, its free-list link at the element's start, or else the next
 // slot of the array, the array grown first where it is full and only the idle title can move it. The game's own
 // AllocateIndex is used where the build has one of the cache's element size. -1 when no slot can be taken.
 int32_t take_slot(uint64_t map) {

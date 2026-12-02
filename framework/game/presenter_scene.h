@@ -1,5 +1,5 @@
 // The presenter's part for what moves in the world: the places of the parts the renderer draws and the poses of
-// skinned ones, shown between steps, and the jumps that must not slide (DESIGN.md, "The presenter").
+// skinned ones, shown between steps, and the jumps that must not slide (docs/internals/frame-pacing.md).
 // presenter.cpp drives it.
 #pragma once
 #include <stdint.h>

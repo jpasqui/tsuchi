@@ -222,8 +222,7 @@ bool has_olimar(const Json &entry) {
     return olimar && olimar->boolean;
 }
 
-// Whether the area starts unlocked: its first base open in a story record Tsuchi makes (DESIGN.md, "Unlocked from
-// the start").
+// Whether the area starts unlocked: its first base open in a story record Tsuchi makes.
 bool starts_unlocked(const Json &entry) {
     const Json *unlocked = entry.find("unlocked");
     return unlocked && unlocked->boolean;
@@ -441,7 +440,7 @@ uint32_t built_number(const Json &map) { return uint32_t(area_of_world(map.find(
 // with the reason.
 int32_t pick(Kept plan[kAreas], const char *id, const Json &map, Line &why) {
     // A map with nights is given only the free numbers, until it's known why one at a patched number never started
-    // (DESIGN.md, "Night expeditions at the free numbers").
+    // (docs/internals/added-maps.md).
     const bool night = map.find("night") != nullptr;
     for (uint32_t slot = 0; slot < kAreas; ++slot) {
         if (strcmp(plan[slot].id, id)) continue;
@@ -1034,7 +1033,7 @@ bool area_rows(const char *area) {
     return right;
 }
 
-// A line of the map's own beside its area (DESIGN.md, "What a highlighted area or stage says"): a row of the
+// A line of the map's own beside its area: a row of the
 // framework's for the area's number, a copy of one of the game's, that is for no area until the map's mod says it
 // is for its area. Its label is the row's name, and the label's text is the map's. `clear_quests` empties the copy's
 // list of quests that must not be cleared yet, which the game's row has for its own story.
@@ -1519,8 +1518,7 @@ bool open_first_base(uint64_t story, uint32_t area) {
 }
 
 // Register the area's record and link it to its scene. Native quests and results open the base and night stages. A
-// map that starts unlocked has its first base open in a record made here, and only there (DESIGN.md, "Unlocked from
-// the start").
+// map that starts unlocked has its first base open in a record made here, and only there.
 bool ready_story(uint64_t story, const Map &map, bool hero = false, uint32_t nights = 0) {
     const uint32_t slot = map.slot;
     const bool by_day = has_explore(*map.entry);
@@ -2140,7 +2138,7 @@ TSUCHI_Result begin(TSUCHI_Mod *mod, const Json &section, Text &problem) {
 }
 
 // Scenes of a stage or a cave whose mod starts before the game has made its list of scenes, as on the Switch 2
-// Edition (DESIGN.md, "Stage and cave scenes wait for the game's list"): checked and kept loaded as the mod starts,
+// Edition (docs/internals/added-maps.md): checked and kept loaded as the mod starts,
 // and put in the list once it is there, as a map's scene waits.
 struct WaitingScene {
     TSUCHI_Mod *owner;

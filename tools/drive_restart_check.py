@@ -12,7 +12,7 @@ With the emulator's executable given (--emulator), it records the process that r
 shows that one process ran them all. It ends once check.restart's last check has ended, or at --timeout, and takes
 the target's development folder away.
 
-See DESIGN.md, "Restarting a mod", and tests/fixtures/mods/README.md.
+See tests/fixtures/mods/README.md.
 """
 import argparse
 import json

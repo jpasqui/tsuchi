@@ -1,4 +1,4 @@
-// Typed text through the system's software keyboard (DESIGN.md, "Menu entries and typed text").
+// Typed text through the system's software keyboard.
 #pragma once
 #include "tsuchi/core.h"
 

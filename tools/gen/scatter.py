@@ -2,7 +2,7 @@
 
 The same routes as the block, placed in the free places the build's file lists under `patch_space`
 and in the spare space after the code, which is used first. A piece is as small as two instructions,
-and its last jumps to the next. See DESIGN.md, "The patch's space".
+and its last jumps to the next. See docs/internals/game-builds.md.
 
     a code site     mov w17, #number; adr x16, way back; b shared. The way back is the instruction
                     that was replaced and a jump to the one after it, or for a call, a jump to what

@@ -1,4 +1,4 @@
-// Mod entries in the game's title menu (DESIGN.md, "Menu entries and typed text").
+// Mod entries in the game's title menu.
 //
 // The title menu is a box of stock buttons that the title widget collects into a list, and the title
 // presenter walks by index. An entry here is one more stock button, added to the box and the list the
@@ -154,8 +154,8 @@ bool buttons_of(uint64_t widget, Buttons& out) {
 }
 
 // The Switch 2 Edition's menu lists one more entry of the game's own while a byte of the game instance is set, and
-// the game adds that byte to hidden and hidden_other wherever it uses them (DESIGN.md, "Several builds of the
-// game"). So a hidden entry's place in the list is its field plus this; a build without the byte adds nothing.
+// the game adds that byte to hidden and hidden_other wherever it uses them.
+// So a hidden entry's place in the list is its field plus this; a build without the byte adds nothing.
 int32_t extra_entries() {
     if (!t::present(t::game_instance::title_extra)) return 0;
     const uint64_t instance = game::global<uint64_t>(t::data::game_instance);

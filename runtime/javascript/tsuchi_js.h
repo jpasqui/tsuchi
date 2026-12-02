@@ -16,7 +16,8 @@ constexpr uint64_t kTurn = 20'000'000;
 constexpr size_t kMemory = size_t(128) << 20;
 // The native stack QuickJS may use below where the framework calls in. The game thread has 1 MB; the
 // engine and the framework use a few kilobytes above the frame hook, and the rest is left for what a
-// binding calls in the engine at the deepest point. See DESIGN.md, "JavaScript".
+// binding calls in the engine at the deepest point. Change it
+// together with the sizes in docs/internals/mod-lifecycle.md.
 constexpr size_t kStack = size_t(256) << 10;
 struct State;
 State* create(TSUCHI_Mod*, const TSUCHI_Host*);

@@ -44,7 +44,7 @@ class Type:
 
 @dataclass(frozen=True)
 class Mark:
-    """When a thing came into the API, and when it stopped being the thing to use. See DESIGN.md, "Versions"."""
+    """When a thing came into the API, and when it stopped being the thing to use."""
     since: int = 0       # the version of the framework that added it; 0 for what the first release has
     deprecated: int = 0  # the version from which something else is to be used; 0 while it is the thing to use
     use: str = ''        # what to use in its place, as a mod names it: `service.member`, or the bare name of a type, value or field
@@ -319,7 +319,7 @@ def _mark(where, table, version, grows=True):
     if 'since' in table:
         if not grows:
             raise SchemaError(f'{where}: a field has no "since": a struct or an event never grows, and more to tell means a '
-                              'new function or event with a struct of its own (DESIGN.md, "Versions")')
+                              'new function or event with a struct of its own (docs/internals/api.md)')
         if not _whole(since) or since < 2:
             raise SchemaError(f'{where}: "since" is the version of the framework that added it, a whole number from 2 up: '
                               'what the first release has says nothing')
@@ -375,7 +375,7 @@ def _named(where, table, sort, version):
             out.append(item)
             continue
         if sort == 'enum':
-            # Every enum says which it is. See DESIGN.md, "IDs and vocabularies".
+            # Every enum says which it is. See docs/internals/api.md.
             if not isinstance(body.get('open'), bool):
                 raise SchemaError(f'{at}: an enum says whether it is open: "open: true" where mods can add to the set, '
                                   '"open: false" where the game decides it')
@@ -437,7 +437,7 @@ def _service(path, version):
     if service.lifetime not in LIFETIMES:
         raise SchemaError(f'{name}: lifetime is one of {sorted(LIFETIMES)}')
     if len(service.brief) > 200:
-        raise SchemaError(f'{name}: the brief description is 200 characters at most (STYLE.md)')
+        raise SchemaError(f'{name}: the brief description is 200 characters at most')
     for row in raw.get('functions') or []:
         at = f'{name}.{_member(name, _need(name, row, "name"))}'
         returns = None
@@ -611,7 +611,7 @@ def _check_references(service, handles, shared):
                 raise SchemaError(f'{at}.{p.name}: {p.type.name} is for compiled mods: mark the function "only: native"')
             if p.type.kind == 'struct' and any(f.type.kind == 'enum' and f.type.open for f in structs[p.type.name].fields):
                 raise SchemaError(f'{at}.{p.name}: a struct with an ID in it is only returned; pass the ID as an argument of its own')
-            # One rule for an ID the framework does not know, in every service. See DESIGN.md, "What is not known".
+            # One rule for an ID the framework does not know, in every service. See docs/internals/api.md.
             if p.type.kind == 'enum' and p.type.open and not {'invalid', 'not_found'} <= set(fn.fails):
                 raise SchemaError(f'{at}.{p.name}: a function that takes an ID fails with "invalid" for text that is not '
                                   'one and with "not_found" for one that names nothing, and says so')

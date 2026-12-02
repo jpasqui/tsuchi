@@ -22,8 +22,8 @@ List<ModRecord> records; // by ID
 List<ModRecord> pending_records;
 bool pending_scanned = false, finding = false;
 uint64_t discovery_generation = 0;
-// Searches answered busy because the saved choices could not be read yet. See DESIGN.md: at the bound, the mods
-// run in the default order instead of never starting.
+// Searches answered busy because the saved choices could not be read yet. At the
+// limit, the mods run in the default order instead of never starting (docs/internals/mod-lifecycle.md).
 constexpr uint32_t kChoicesWaits = 300;
 uint32_t choices_waits = 0;
 bool lifecycle_active = false, forget_pending = false;
@@ -713,7 +713,7 @@ TSUCHI_Result find_mods() {
     result = load_mod_choices();
     // The replaceable loader can forget this search while its save session is open.
     if (generation != discovery_generation) return TSUCHI_NOT_READY;
-    // A busy save is unresolved selection, however many frames it takes. Missing files are conclusive OK
+    // A busy save is unresolved selection until kChoicesWaits searches have met one. Missing files are conclusive OK
     // defaults from the loader; damaged/unreadable files keep the existing explicit recovery below.
     if (result == TSUCHI_NO_MEMORY) return result;
     if (result == TSUCHI_NOT_READY && ++choices_waits < kChoicesWaits) return result;
@@ -897,7 +897,6 @@ void tell_restarted(const ModRecord& record, TSUCHI_RestartOutcome outcome, cons
     mod::emit_restarted({record.id, outcome, problem});
 }
 
-// Restarts one mod with every mod that requires it and has had its turn. See DESIGN.md, "Restarting a mod".
 // Marks the mod, and every mod that had its turn and requires it, with a new stamp.
 void mark_with_dependents(ModRecord& target) {
     ++stamp;

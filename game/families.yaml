@@ -1,5 +1,5 @@
-# What stops working when an entry of the game table is gone from a build (see DESIGN.md, "Several
-# builds of the game"). Each family lists the source files of the framework that serve it, and the
+# What stops working when an entry of the game table is gone from a build (see
+# docs/internals/game-builds.md). Each family lists the source files of the framework that serve it, and the
 # services whose calls then return TSUCHI_UNSUPPORTED; a family without services is a feature with no
 # calls of its own, and module.cpp starts a family only when the build serves it. `calls` can name single calls instead, as service.call, and `entries` an entry no
 # source file spells, as conditional_sites.name. The generator reads which entries each file uses.

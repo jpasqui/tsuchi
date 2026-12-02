@@ -5,8 +5,7 @@
 //
 // The player's save takes a quest on before it runs. An OnFirstGame row is taken on when a new game begins, so a
 // save begun before the mod never took the mod's row on. When a world of the story loads, such a row goes on the
-// save's ReservedCreateNames, as the game's SeqEventCreateQuest puts one there, unless the save has it already
-// (DESIGN.md, "A quest starts listening in saves made before the mod").
+// save's ReservedCreateNames, as the game's SeqEventCreateQuest puts one there, unless the save has it already.
 #include <string.h>
 
 #include "flow.h"

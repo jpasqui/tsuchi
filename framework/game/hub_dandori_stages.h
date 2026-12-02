@@ -1,5 +1,5 @@
 // The hub's Dandori Battle and Dandori Challenge stages that mods add: Corgwin's and Jin's lists, the story's
-// record of each stage, and starting one without its list. DESIGN.md, "A map of a mod's own", has the rules.
+// record of each stage, and starting one without its list. docs/internals/added-maps.md has the limits.
 #pragma once
 
 #include "names.h"

@@ -1,4 +1,5 @@
-// What mods add to the game, and the names the game knows it by. DESIGN.md, "New treasures" and "New creatures".
+// What mods add to the game, and the names the game knows it by.
+// docs/internals/saved-records.md has the rules for those names.
 //
 // A thing a mod adds has an ID, `<mod id>:<name>`. Where the game knows a kind of thing by a name, a mod's thing
 // has a name of the game's too, which the framework gave it. A service that takes or gives such an ID asks here

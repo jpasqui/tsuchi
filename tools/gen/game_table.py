@@ -26,8 +26,8 @@ the first build's values. A file game/builds/<key>.yaml has another build's valu
 names, and may mark an entry `absent`. Every number becomes one cell of a list the framework
 selects when it starts, read through an accessor that reads the same as a constant in code and
 cannot be assigned. The few numbers the compiler needs are listed under `fixed` in the table,
-and stay constants that have to be the same in every build. DESIGN.md, "Several builds of the
-game", has the decision and the rules.
+and stay constants that have to be the same in every build. docs/internals/game-builds.md
+has the reasons.
 """
 import re
 from pathlib import Path
