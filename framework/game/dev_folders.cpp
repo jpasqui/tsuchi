@@ -1,5 +1,5 @@
 // The game's side of restarting a mod: the development folders on the SD card, and when restarts may run.
-// See DESIGN.md, "Restarting a mod".
+// docs/internals/mod-lifecycle.md says why a folder turns them on.
 
 #include "files.h"
 #include "flow.h"

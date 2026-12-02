@@ -54,12 +54,12 @@ public:
     TSUCHI_Result peer(uint32_t peer,WirePeer* out,double now) const;
     TSUCHI_Result peer_channel(uint32_t peer,const char* mod_id,uint32_t* version) const;
     TSUCHI_Result send(const char* owner,uint32_t to,const void* data,uint32_t size,uint32_t flags,double now);
-    // Getting through routers (DESIGN.md): ask a STUN server what the internet sees for this session's socket,
-    // read the answer, and punch toward a guest from the hosting session.
-    // A secured session (DESIGN.md, "Secured sessions"): the secret the next session this mod starts seals its
+    // A secured session: the secret the next session this mod starts seals its
     // datagrams with. 32 bytes, or none (size 0) for an open session.
     TSUCHI_Result set_secret(const char* owner,const uint8_t* secret,uint32_t size);
     bool secured() const {return secret_set_;}
+    // Getting through routers: ask a STUN server what the internet sees for this session's socket, read the
+    // answer, and punch toward a guest from the hosting session.
     TSUCHI_Result discover(const char* owner,const WireAddress* server,double now);
     TSUCHI_Result public_address(WireAddress* out) const;
     TSUCHI_Result punch(const char* owner,const WireAddress* to,double now);

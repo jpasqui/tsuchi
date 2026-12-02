@@ -8,8 +8,8 @@ Check each new destination in the game version you target before you publish it.
 :::
 
 :::caution[Switch 2 Edition]
-New areas aren't supported on Pikmin 4 Nintendo Switch 2 Edition or its demo yet. In our tests in
-an emulator, the game crashed or froze with an added area.
+New areas aren't supported on Pikmin 4 Nintendo Switch 2 Edition or its demo yet. In our
+emulator tests, one run with an added area ran out of memory, and two didn't show the area.
 :::
 
 Before you start, [create your mod](/develop/first-mod/), then make your area's files with

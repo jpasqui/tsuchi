@@ -1,4 +1,4 @@
-// Tsuchi's own host for generated screens over a game menu (DESIGN.md, "Menu entries and typed text").
+// Tsuchi's own host for generated screens over a game menu.
 //
 // Made of the game's stock parts, found by their reflected names: the Information page is the frame,
 // with its background, header and footer; its article, scroll bar and pager are hidden. Buttons and

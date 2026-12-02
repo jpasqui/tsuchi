@@ -136,7 +136,7 @@ void forget_mod_description(ModRecord& record);
 
 // ---- Restarts, and the development folder ----------------------------------------------------------------
 
-// Restarts every mod a restart was asked for, with the mods that require it: see DESIGN.md, "Restarting a mod".
+// Restarts every mod a restart was asked for, with the mods that require it.
 // Runs after every mod has heard the step, so that no script is running.
 void run_restarts();
 // Whether the game is in a state where mods can be stopped and started. Restarts wait while it gives false. With
@@ -148,7 +148,7 @@ void set_restart_gate(bool (*ready)());
 void set_dev_folder(const char* root, bool (*begin)(), void (*end)());
 // Watches the development folders: every `steps` steps, a mod that has had its turn is restarted when its
 // development folder was made, taken away, or had a file added, removed or changed since it last started. 0, as
-// before the first call, watches nothing. See DESIGN.md, "The development folder".
+// before the first call, watches nothing. docs/internals/mod-lifecycle.md says why a folder turns this on.
 //
 // Each look lists the folder: a file added, removed or of another size is seen at once, and no file is opened for
 // it. The files' bytes, 1 MiB of them in all, are read a few at a time, in passes over the folder (kWatchFiles

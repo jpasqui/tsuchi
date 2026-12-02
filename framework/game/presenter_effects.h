@@ -1,6 +1,6 @@
 // The presenter's part for what the game draws outside the scene's parts and poses: the instances its drawer adds
 // each step (the Pikmin's tops, sprouts and carried pieces), Cascade particles, and the material values a step
-// gives the renderer, such as the throw line's points (DESIGN.md, "The presenter").
+// gives the renderer, such as the throw line's points (docs/internals/frame-pacing.md).
 // presenter.cpp drives it.
 #pragma once
 #include <stdint.h>

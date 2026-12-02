@@ -1,4 +1,4 @@
-# Shared definitions every service uses. See DESIGN.md, "The schema".
+# Shared definitions every service uses. See docs/internals/api.md.
 api_version: 0   # 0 until the first public release; one number for the whole API
 
 results:

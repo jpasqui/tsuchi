@@ -1,5 +1,5 @@
 // What a mod's manifest adds to the game, under "content": new treasures and their series, and new creatures.
-// DESIGN.md, "New treasures" and "New creatures", has the rules.
+// docs/internals/saved-records.md has the rules for the numbers they are given.
 //
 //   "content": {
 //     "treasure_series": {"gems": {"name": "Gem Collection"}},

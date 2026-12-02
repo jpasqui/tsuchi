@@ -1,5 +1,5 @@
 // The manifest's "new_maps": maps of a mod's own, each an area the player chooses in the game's list of areas
-// and travels to. DESIGN.md, "A map of a mod's own", has the rules.
+// and travels to. docs/internals/added-maps.md has the limits.
 #pragma once
 #include <stdint.h>
 

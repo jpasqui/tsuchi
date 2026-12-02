@@ -196,7 +196,7 @@ TSUCHI_Result quest_row_added(TSUCHI_Mod* mod, TSUCHI_Object table, const char* 
 // How many rows mods have given the quest manager now.
 unsigned quest_rows();
 // How many times a mod's OnFirstGame quest row has been put on the save's list of quests to take on, because the
-// save had not taken it on (DESIGN.md, "A quest starts listening in saves made before the mod").
+// save had not taken it on.
 unsigned quest_rows_taken_on();
 // Does now what each world of the story that loads does: puts those rows on the list.
 void quest_rows_take_on();

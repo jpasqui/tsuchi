@@ -1,5 +1,5 @@
 // Atmosphère-format cheats, read from their text and run by the framework itself, so that each named cheat can be
-// turned on and off while the game runs (DESIGN.md, "Cheats while the game runs").
+// turned on and off while the game runs.
 //
 // A cheat file is blocks of 32-bit words in hexadecimal. Each block is under a name in [brackets]; one optional
 // master block, in {braces}, comes first and runs before the others whenever any of them is on. The words are

@@ -1,4 +1,4 @@
-// Typed text through the system's software keyboard (DESIGN.md, "Menu entries and typed text").
+// Typed text through the system's software keyboard.
 //
 // The keyboard is the game's own nn::swkbd import, the one its name entry uses. A request waits for the
 // start of the next frame and is shown there on the game thread; the game waits while it is open.

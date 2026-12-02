@@ -1,4 +1,4 @@
-// Restarting a mod, and its development folder, against the made-up game: see DESIGN.md, "Restarting a mod".
+// Restarting a mod, and its development folder, against the made-up game.
 // Part of objects_test.cpp, which includes this inside its own namespace, after everything it uses.
 namespace {
 

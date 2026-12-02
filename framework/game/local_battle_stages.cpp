@@ -45,7 +45,7 @@ void end_stage(void*, uint64_t key) {
     }
 }
 
-// Enroll only missing keys, locked unless the stage starts unlocked (DESIGN.md, "Unlocked from the start"). The
+// Enroll only missing keys, locked unless the stage starts unlocked. The
 // game's match result sets and saves the unlock flag.
 void enroll(void* widget) {
     if (!on_game_thread() || !stages.count || !widget ||

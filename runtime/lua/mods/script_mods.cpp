@@ -25,7 +25,7 @@ const tsuchi::Kind kScript{"lua.state"};
 const char kLoaded = 0; // the registry key of the table of modules `require` has run
 
 // While Lua allocates, a script hook on the game's allocator must not run a script: Lua can't be entered again
-// from inside its own allocation (DESIGN.md, "Script hooks").
+// from inside its own allocation.
 struct AllocationBarrier {
     AllocationBarrier() { tsuchi::hook_client_enter(); }
     ~AllocationBarrier() { tsuchi::hook_client_leave(); }

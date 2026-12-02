@@ -1,4 +1,4 @@
-// IDs: the names of kinds of thing, where mods can add kinds. DESIGN.md, "IDs", has the rules.
+// IDs: the names of kinds of thing, where mods can add kinds. docs/internals/api.md has the rules.
 //
 // A thing a mod adds is `<mod id>:<name>`. A thing of the game's own has a plain name with no
 // colon. A number the game has that nobody has named is `#` and the number. Every service that

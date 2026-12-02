@@ -1,5 +1,5 @@
 #include "session_wire.h"
-// Getting through routers (DESIGN.md, "Getting through routers"): the session's own STUN question, which
+// Getting through routers: the session's own STUN question, which
 // tells it the address the internet sees for its socket, and the punches that open the host's router to a
 // guest. Freestanding.
 namespace tsuchi::session_wire {

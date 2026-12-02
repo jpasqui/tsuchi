@@ -277,7 +277,7 @@ class MultiBuild(unittest.TestCase):
                 self.assertIn(f'family::{name})', text, f'{name} has no calls, and nothing checks it')
 
     def test_how_much_cannot_be_absent(self):
-        """The count DESIGN.md's limits speak of. A build missing one of these is refused until the code changes."""
+        """How many entries no build can lack. A build missing one of these is refused until the code changes."""
         table = game_table.load(TABLE)
         families = game_table.load_families(TABLE, table)
         refused = kept = 0

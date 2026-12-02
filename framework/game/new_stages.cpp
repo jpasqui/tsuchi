@@ -28,7 +28,7 @@ TSUCHI_Mod* framework = nullptr;
 constexpr size_t kStageKeyBytes = 64;
 constexpr char kTitleNameTable[] = "/Game/Carrot4/Core/UI/DT_UIConvertAreaNameData.DT_UIConvertAreaNameData";
 constexpr char kTitleAliasField[] = "ConvertLabelID";
-// What a stage's panel shows beside its name (DESIGN.md, "What a highlighted area or stage says"): a description,
+// What a stage's panel shows beside its name: a description,
 // text under `<world or title key>_Info`, and three pictures, a row of this table under the world's name or the key.
 constexpr char kDescriptionSpace[] = "DDBUI", kDescriptionSuffix[] = "_Info";
 constexpr char kPicturesTable[] = "/Game/Carrot4/Core/UI/DT_UICaveInfoItem_1024_512_Table.DT_UICaveInfoItem_1024_512_Table";
@@ -269,7 +269,7 @@ TSUCHI_Result begin(TSUCHI_Mod* mod, const Json& section, Text& problem) {
         const char* world_leaf = world_name(world);
         const char* floor_path = entry->find("floor")->text;
         const Json* unlocked = entry->find("unlocked");
-        const bool starts_unlocked = unlocked && unlocked->boolean; // DESIGN.md, "Unlocked from the start"
+        const bool starts_unlocked = unlocked && unlocked->boolean; // only a record made here, never one the save has
         game::Name name{}, floor_key{}, world_key{};
         TSUCHI_Result result = game::name_from_utf8(key, name);
         uint64_t scene = 0, floor = 0, ui_row = 0;

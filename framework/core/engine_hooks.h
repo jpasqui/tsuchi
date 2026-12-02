@@ -1,6 +1,5 @@
 // Engine function hooks: a script's handlers run before and after one of the engine's reflected functions,
-// which the script names by its path. The script runtimes build hook.engine_function on this (DESIGN.md,
-// "Script hooks").
+// which the script names by its path. The script runtimes build hook.engine_function on this.
 //
 // The engine runs a reflected function through the native function its description keeps (UFunction::Func).
 // For a Blueprint function that is the script interpreter; for a C++ function, the code generated for it.

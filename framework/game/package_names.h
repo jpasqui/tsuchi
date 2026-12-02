@@ -1,7 +1,8 @@
 // A map's files, renamed as they load. A map is built for one area number, its built number, and the
 // framework gives it another, its given number. Every name of a package of the map's mod's container that has
 // `Area` and the built number's three digits in it gets the given number's digits instead, as the engine's loader
-// reads the package's names, and a load by the renamed path reads the mod's file. See DESIGN.md, "A map's number".
+// reads the package's names, and a load by the renamed path reads the mod's file. See
+// docs/internals/added-maps.md.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

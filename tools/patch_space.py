@@ -4,8 +4,8 @@
     python tools/patch_space.py check --build <key> --program <main> [--write]
 
 The program is an NSO header of 256 bytes followed by its memory image. Nothing of it is kept: `find`
-writes addresses into game/builds/<key>.yaml and `check` writes the patch's hash. See DESIGN.md, "The
-patch's space".
+writes addresses into game/builds/<key>.yaml and `check` writes the patch's hash. See
+docs/internals/game-builds.md.
 """
 import argparse
 import re
