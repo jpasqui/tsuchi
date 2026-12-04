@@ -141,9 +141,9 @@ functions:
   - name: return_to_title
     doc: |
       Returns the game to the title screen, the same way that the game does when a
-      save fails. Nothing is saved first. This only works from the story.
+      save fails. Nothing is saved first. This works from every mode but the title.
     fails:
-      not_ready: "The game isn't in the story."
+      not_ready: "The game is already at the title screen, or is still starting."
       busy: "The game is saving, loading, or already changing scenes."
     users: [groink, online-coop]
 
@@ -266,14 +266,25 @@ functions:
       that has never had a difficulty gets the one it is set to, so the game doesn't
       ask. The game starts loading on its next update. Use `save.use_stand_in` first to
       load a replacement in place of the slot.
+
+      With a place, the story starts there instead of where it was saved, in one load,
+      arriving as a trip there in play does: an area by travel, with the game's landing,
+      and a cave or Dandori stage through its entrance. A stage is played under its own rules.
+      An area's day or night starts over from its beginning, as it does when the game
+      travels to an area, so a story saved partway through a day gets the whole day back.
+      Nothing is saved until the game saves on its own, and the slot's file isn't changed until then.
     params:
       - {name: slot, type: u32, doc: "The slot, from `0`."}
+      - {name: place, type: text, default: "", doc: "Where the story starts, or empty for where it was saved: the game's name for the place's scene, like `Area001` for an area, `Cave004_F01` for a cave floor, or `CaveSP001_F00` or `CaveVS001_F00` for a Dandori Challenge or Battle stage, or a running mod's map or Dandori stage by its ID, like `example.course:course`."}
+      - {name: base, type: i32, default: -1, doc: "For an area, the base to arrive at, from `0`, or `-1` for the one the save last used."}
+      - {name: night, type: bool, default: false, doc: "For an area, whether to start a night expedition there."}
     fails:
-      invalid: "That slot doesn't exist, or the title screen has no file for it."
+      invalid: "That slot doesn't exist, the title screen has no file for it, `place` isn't a valid ID, or `base` or `night` doesn't fit the place."
+      not_found: "No scene has the name in `place`, or no running mod has a map or Dandori stage with that ID."
       not_ready: "The title screen's menu isn't taking input, or the game is fading or busy with its saves."
       busy: "A load was already asked for."
-      unsupported: "This build of the game has no adapter for the title flow."
-    users: [online-coop, dog-coop]
+      unsupported: "This build of the game has no adapter for the title flow, or `place` is a scene a story can't start in, like Olimar's Shipwreck Tale's."
+    users: [online-coop, dog-coop, debug-menu]
 
   - name: hold_player_choice
     doc: |
