@@ -36,6 +36,11 @@ new build, check:
   ([presenter_markers.cpp](../../framework/game/presenter_markers.cpp));
 - that `kSameFunction` still pairs each marker's projection with its placement. It is one C++
   constant for every build;
+- what each call site passes to a hooked function, not only that the function starts the same way.
+  The placement builder starts alike in 1.1.1 and 2.0.0, but 2.0.0's callers drop the world and
+  pass the lists in its place, as do the Switch 2 builds' (seen in each build's code).
+  `placement_build_lists` says which argument holds them. Read wrongly, every map's
+  `placement_changes` came to nothing on 2.0.0;
 - the registers at the `package_store_entry` route, described next.
 
 **Replaced packages.** Mount order alone doesn't replace a package. The engine reads its bytes from

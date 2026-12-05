@@ -501,17 +501,41 @@ bool begin_read(Read& read, uint64_t world, uint64_t lists) {
     return true;
 }
 
-// The game makes a map's generators from its lists.
-void on_build(void* keeper, void* world, void* lists) {
+// The world whose settings hold a list of lists, found from the array alone. 0 unless reflection agrees that the
+// array is that field of those settings, and the settings are those of their level's world.
+uint64_t world_of_lists(uint64_t lists) {
+    const uint64_t at = t::world_settings::placement_lists;
+    if (lists <= at) return 0;
+    const uint64_t settings = lists - at;
+    game::Place place{};
+    if (!game::live(settings) || game::find_place(game::type_of(settings), settings, "ActorPlacementInfoListAssetsCache", place) != TSUCHI_OK ||
+        place.address != lists)
+        return 0;
+    const uint64_t level = game::outer_of(settings), world = level ? read_or<uint64_t>(level + t::engine_level::owning_world) : 0;
+    if (!world || read_or<uint64_t>(level + t::engine_level::world_settings) != settings || read_or<uint64_t>(world + t::world::persistent_level) != level)
+        return 0;
+    return world;
+}
+
+// The game makes a map's generators from its lists. 1.1.1 gives its builder the world and then the lists; 2.0.0
+// gives it only the lists, where the world was, and the world is found from them.
+void on_build(void* keeper, void* second, void* third) {
     // Generators made anew, as when a day is played again in the same world: the mods' own lists are looked at again.
     if (!depth) placements_again();
-    if (depth || !wanted.count) return next_build(keeper, world, lists);
+    if (depth || !wanted.count) return next_build(keeper, second, third);
     ++depth;
     {
         Read read;
-        const uint64_t address = reinterpret_cast<uint64_t>(world);
-        begin_read(read, address, lists ? reinterpret_cast<uint64_t>(lists) : lists_of(address));
-        next_build(keeper, world, lists);
+        const bool given_world = t::constant::placement_build_lists == 2;
+        const uint64_t lists = reinterpret_cast<uint64_t>(given_world ? third : second);
+        const uint64_t world = given_world ? reinterpret_cast<uint64_t>(second) : world_of_lists(lists);
+        if (world) {
+            begin_read(read, world, lists ? lists : lists_of(world));
+        } else {
+            ++counts.worlds_unknown;
+            tell(self, "maps: the game built a map from placement lists whose world could not be found, so no mod's changes were made to them");
+        }
+        next_build(keeper, second, third);
     }
     --depth;
 }
