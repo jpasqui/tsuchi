@@ -342,6 +342,7 @@ constants:
   default_object_flag: 0x10         # set on a class's default object
   generators_built: 3
   generator_added: 0x40
+  placement_build_lists: 2
   ai_order_placement: 0xA17001
   ai_stream_version: 0x1234567890
   mutex_ready: 7
@@ -1109,7 +1110,7 @@ structs:
   world:
     fields: {levels: 0x50, persistent_level: 0x40, level_name: 0x8, seconds: 0x90, real_seconds: 0x94, delta_seconds: 0x98}
   world_settings:
-    fields: {fix_delta: 0x20, min_delta: 0x40, max_delta: 0x44}
+    fields: {fix_delta: 0x20, min_delta: 0x40, max_delta: 0x44, placement_lists: 0x48}
   engine:
     fields: {flags: 0x10, fixed_rate: 0x14, user_settings: 0x18}
   user_settings:

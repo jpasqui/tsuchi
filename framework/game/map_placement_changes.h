@@ -17,6 +17,7 @@ struct PlacementChangeCounts {
     uint32_t rows_given;               // rows the game read with options a mod gave them
     uint32_t lists_refused;        // times a mod's changes to a list were not made: a row it names is not there
     uint32_t from_save;            // times the game made a changed map from the save's record instead
+    uint32_t worlds_unknown;       // times the game built a map from lists whose world could not be found
 };
 
 // Whether the "placement_changes" of an entry is written as it should be. `wrong` says what is not.

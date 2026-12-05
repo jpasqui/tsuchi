@@ -189,7 +189,7 @@ struct Listing {
     std::string log;
     bool restored = false;
     uint32_t held_at = 0x40, rows_at = 0x40; // where a list of lists holds its lists, and a list its rows
-    uint32_t settings_at = 0x30;             // where the world's settings keep the lists of lists
+    uint32_t settings_at = 0x48;             // where the world's settings keep the lists of lists, past the object's own fields
     std::function<void(uint64_t)> peek;      // a test's look at the lists as the game reads them
 } list_reads;
 void read_listed(uint64_t lists) {
@@ -210,10 +210,12 @@ void read_listed(uint64_t lists) {
         }
     }
 }
-void game_build_lists(void*, void*, void* lists) {
+// A build whose builder is given no world has the lists where the world was.
+void game_build_lists(void*, void* second, void* third) {
+    const uint64_t lists = reinterpret_cast<uint64_t>(t::constant::placement_build_lists == 1 ? second : third);
     list_reads.log += "build: ";
-    if (list_reads.peek) list_reads.peek(reinterpret_cast<uint64_t>(lists));
-    read_listed(reinterpret_cast<uint64_t>(lists));
+    if (list_reads.peek) list_reads.peek(lists);
+    read_listed(lists);
 }
 bool game_restore_lists(void*, void* world, uint32_t) {
     const uint64_t level = fake::get<uint64_t>(reinterpret_cast<uint64_t>(world) + t::world::persistent_level);
