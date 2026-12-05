@@ -1191,10 +1191,14 @@ void mapping() {
     hold_save(true);
     CHECK(tsuchi::prepare_new_map("nm.open:one", loaded_story) == TSUCHI_NOT_READY && atlas.log.empty() && saved_record(record_at) == unused_number);
     hold_save(false);
-    disk.refuse = "write"; // a save that doesn't take the number: the load is refused
+    disk.refuse = "write"; // a save that doesn't take the number: the load is refused, by ID or scene key
+    CHECK(tsuchi::story_place_choose("Area005", -1, false) == TSUCHI_NOT_READY && saved_record(record_at) == unused_number);
     CHECK(tsuchi::story_place_choose("nm.open:one", -1, false) == TSUCHI_NOT_READY && saved_record(record_at) == unused_number &&
           logged.lines.find("[nm.open] new_maps: one: its area's number could not be kept in the save, so no story is loaded into it") != std::string::npos);
     disk.refuse.clear();
+    CHECK(tsuchi::story_place_choose("Area005", -1, false) == TSUCHI_OK &&
+          saved_record(record_at) == "{\"areas\": {\"5\": {\"map\": \"nm.open:one\", \"used\": true}}}\n");
+    tsuchi::story_place_forget();
     CHECK(tsuchi::story_place_choose("nm.open:one", -1, false) == TSUCHI_OK &&
           saved_record(record_at) == "{\"areas\": {\"5\": {\"map\": \"nm.open:one\", \"used\": true}}}\n");
     tsuchi::story_place_forget();

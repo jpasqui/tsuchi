@@ -2,6 +2,7 @@
 // record of each stage, and starting one without its list. docs/internals/added-maps.md has the limits.
 #pragma once
 
+#include "ids.h"
 #include "names.h"
 #include "tsuchi/core.h"
 
@@ -29,6 +30,8 @@ TSUCHI_Result register_cave_ui_row(TSUCHI_Mod* mod, game::Name key, uint64_t ui_
 TSUCHI_Result prepare_hub_stage(const char* id, uint64_t story, game::Name& level, uint8_t& mode);
 // Whether a running mod has a usable stage with this ID, and whether it is a battle. Nothing in the story changes.
 TSUCHI_Result find_hub_stage(const char* id, bool& battle);
+// The ID (`<mod>:<stage>`) of the running usable stage whose floor or cave scene key is `key`, and whether it is a battle.
+bool hub_stage_id(const char* key, char id[kIdBytes], bool& battle);
 // The next journey in `mode` answers its list with `level` instead of showing it, as Start would.
 // Lasts until that journey asks or a few seconds pass.
 TSUCHI_Result expect_hub_stage(game::Name level, uint8_t mode);

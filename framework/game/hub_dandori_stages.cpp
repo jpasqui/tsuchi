@@ -479,6 +479,23 @@ TSUCHI_Result find_hub_stage(const char* id, bool& battle) {
     return TSUCHI_NOT_FOUND;
 }
 
+bool hub_stage_id(const char* key, char id[kIdBytes], bool& battle) {
+    if (!key || !*key) return false;
+    for (uint32_t i = 0; i < stage_count; ++i) {
+        const Stage& stage = stages[i];
+        if (!active(stage) || !usable(stage)) continue;
+        if (!game::name_is(stage.floor_key, key) && !game::name_is(stage.key, key)) continue;
+        const size_t author = strlen(stage.author), name = strlen(stage.id);
+        if (author + 1 + name >= kIdBytes) return false;
+        memcpy(id, stage.author, author);
+        id[author] = ':';
+        memcpy(id + author + 1, stage.id, name + 1);
+        battle = stage.battle;
+        return true;
+    }
+    return false;
+}
+
 void forget_hub_stage() { expected = Expected{}; }
 
 TSUCHI_Result expect_hub_stage(game::Name level, uint8_t mode) {

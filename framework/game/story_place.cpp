@@ -194,14 +194,29 @@ TSUCHI_Result story_place_choose(const char* place, int32_t base, bool night) {
         // The game's own names say what a place is: it tells them apart the same way.
         if (starts_with(next.key, "Hero")) return TSUCHI_UNSUPPORTED;   // Olimar's Shipwreck Tale keeps a story of its own
         if (starts_with(next.key, "CaveLVS")) return TSUCHI_UNSUPPORTED; // a local battle is set up by the title's own menu
-        next.kind = starts_with(next.key, "CaveSP") ? PlaceKind::challenge : starts_with(next.key, "CaveVS") ? PlaceKind::battle
-                  : starts_with(next.key, "CaveESP") ? PlaceKind::extra : floor_key(next.key) ? PlaceKind::cave : PlaceKind::area;
+        char added_id[kIdBytes];
+        char level[kIdBytes + 2];
+        const size_t key_length = strlen(next.key);
+        memcpy(level, next.key, key_length);
+        memcpy(level + key_length, "_P", 3);
+        bool battle = false;
+        // A mod's map or stage named by its scene key still needs its record prepared (and its area number saved).
+        if (new_map_id(level, added_id)) {
+            memcpy(next.place, added_id, sizeof next.place);
+            next.kind = PlaceKind::area, next.added_map = true;
+        } else if (hub_stage_id(next.key, added_id, battle)) {
+            memcpy(next.place, added_id, sizeof next.place);
+            next.kind = battle ? PlaceKind::battle : PlaceKind::challenge, next.added_stage = true;
+        } else {
+            next.kind = starts_with(next.key, "CaveSP") ? PlaceKind::challenge : starts_with(next.key, "CaveVS") ? PlaceKind::battle
+                      : starts_with(next.key, "CaveESP") ? PlaceKind::extra : floor_key(next.key) ? PlaceKind::cave : PlaceKind::area;
+        }
     }
     if (next.kind != PlaceKind::area && (base != -1 || night)) return TSUCHI_INVALID;
     // A mod's map gets its story record as the loaded story is given the place, and by then the title's loader holds
     // the save. The map's number has to be in the save as used before that record is made, so it's saved now.
     if (next.added_map) {
-        const TSUCHI_Result kept = keep_new_map_number(place);
+        const TSUCHI_Result kept = keep_new_map_number(next.place);
         if (kept != TSUCHI_OK) return kept;
     }
     chosen = next;
