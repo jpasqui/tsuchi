@@ -67,6 +67,7 @@
 #include "registry.h"
 #include "sd_card.h"
 #include "services.h"
+#include "story_place.h"
 #include "suspend.h"
 #include "switched.h"
 #include "check_mods_data.h"
@@ -3780,10 +3781,11 @@ void running_game() {
     CHECK(game_api.hold_pause(mod, TSUCHI_PAUSE_TIMER, &hold) == TSUCHI_NOT_READY && tsuchi::owned_count(mod) == owned);
     t::fn::pause_change = game_pause_change;
 
-    // Back to the title: only from the story, and not while the game saves, loads, or changes scene.
+    // Back to the title: from every mode but the title, and not while the game saves, loads, or changes scene.
     running.log.clear();
-    CHECK(game_api.return_to_title(mod) == TSUCHI_NOT_READY); // the rule is 6
-    fake::put<uint8_t>(running.context + t::game_context::rule, uint8_t(t::constant::rule_story));
+    in_stages({u"Title"});
+    CHECK(game_api.return_to_title(mod) == TSUCHI_NOT_READY);
+    in_stages({u"VS", u"VsGame"}); // a battle, whose rule is 6
     for (uint64_t busy : {t::data::save_async_state, t::data::save_mounted, t::data::engine_save_mounted}) {
         fake::put<uint8_t>(main + busy, 1);
         CHECK(game_api.return_to_title(mod) == TSUCHI_BUSY);
@@ -3796,6 +3798,8 @@ void running_game() {
     CHECK(game_api.return_to_title(mod) == TSUCHI_NOT_READY);
     t::fn::return_to_title = game_return_to_title;
     CHECK(game_api.return_to_title(mod) == TSUCHI_OK && running.log == "title ");
+    fake::put<uint8_t>(running.context + t::game_context::rule, uint8_t(t::constant::rule_story));
+    in_stages({u"Story", u"StoryInGame"});
 
     // The random stream that play draws on.
     TSUCHI_RandomState random{};

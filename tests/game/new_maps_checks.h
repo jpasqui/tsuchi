@@ -1181,6 +1181,31 @@ void mapping() {
     const auto first_base_state = [](uint64_t of, uint32_t area) {
         return int(fake::get<uint8_t>(fake::get<uint64_t>(of + t::story_save::area_bases + t::array::data) + area * t::area_bases::size + t::area_bases::first_state));
     };
+    // A story loaded from the title into the map (game.load_story) is given its place while the title's loader holds
+    // the save. So the map's number is saved as used when the load is asked for, and the record is made with the
+    // save held. No record is made under a number the save doesn't have as used.
+    const uint64_t loaded_story = story_with_bases(u"LoadedStory");
+    const auto hold_save = [&](bool held) { fake::put<uint8_t>(main + t::data::save_mounted, uint8_t(held)); };
+    const std::string unused_number = "{\"areas\": {\"5\": {\"map\": \"nm.open:one\", \"used\": false}}}\n";
+    atlas.log.clear();
+    hold_save(true);
+    CHECK(tsuchi::prepare_new_map("nm.open:one", loaded_story) == TSUCHI_NOT_READY && atlas.log.empty() && saved_record(record_at) == unused_number);
+    hold_save(false);
+    disk.refuse = "write"; // a save that doesn't take the number: the load is refused, by ID or scene key
+    CHECK(tsuchi::story_place_choose("Area005", -1, false) == TSUCHI_NOT_READY && saved_record(record_at) == unused_number);
+    CHECK(tsuchi::story_place_choose("nm.open:one", -1, false) == TSUCHI_NOT_READY && saved_record(record_at) == unused_number &&
+          logged.lines.find("[nm.open] new_maps: one: its area's number could not be kept in the save, so no story is loaded into it") != std::string::npos);
+    disk.refuse.clear();
+    CHECK(tsuchi::story_place_choose("Area005", -1, false) == TSUCHI_OK &&
+          saved_record(record_at) == "{\"areas\": {\"5\": {\"map\": \"nm.open:one\", \"used\": true}}}\n");
+    tsuchi::story_place_forget();
+    CHECK(tsuchi::story_place_choose("nm.open:one", -1, false) == TSUCHI_OK &&
+          saved_record(record_at) == "{\"areas\": {\"5\": {\"map\": \"nm.open:one\", \"used\": true}}}\n");
+    tsuchi::story_place_forget();
+    hold_save(true);
+    CHECK(tsuchi::prepare_new_map("nm.open:one", loaded_story) == TSUCHI_OK && atlas.log.find("add:Area005_P link:Area005_P ") != std::string::npos &&
+          first_base_state(loaded_story, 5) == int(t::constant::base_open));
+    hold_save(false);
     const uint64_t fresh_story = story_with_bases(u"FreshStory"), kept_story = story_with_bases(u"KeptStory");
     const auto opened_before = tsuchi::new_map_counts().bases_opened;
     atlas.log.clear();

@@ -2,8 +2,7 @@
 // (0x1ADEDA0) only from the creature's main update (0x1B7E710 by way of 0x1ADDAE0); the life part's own update does
 // not. The gauge's update keeps the game's rules: whether the gauge is on, smoothing what it shows toward the health,
 // showing it on a change or below full, the creature's AI asking it shown or hidden, placing it, and hiding it after
-// its time. It reads the creature's life part and a few of its other parts, so those are checked first, as in the
-// puppet gauge research (decomp/puppet-gauge).
+// its time. It reads the creature's life part and a few of its other parts, so those are checked first.
 //
 // Below full health the update asks the creature's AI whether to show the gauge (TekiAI vt+0x7B0: 1 show, 2 hide)
 // unless Pikmin cling to it (its StickComponent's flag at +0x2A1), which shows it. A held creature's AI keeps the

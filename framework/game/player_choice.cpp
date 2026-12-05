@@ -11,6 +11,7 @@
 #include "hooks.h"
 #include "mods.h"
 #include "registry.h"
+#include "story_place.h"
 
 namespace tsuchi {
 namespace {
@@ -18,6 +19,7 @@ namespace t = game::table;
 using Update = decltype(t::slot::title_flow_update)::Function;
 
 TSUCHI_Mod* holder = nullptr;
+TSUCHI_Mod* framework_mod = nullptr;
 Update next_update = nullptr;
 bool ready = false;
 TSUCHI_PlayerChoice told = TSUCHI_PLAYER_CHOICE_ONE;
@@ -63,7 +65,7 @@ void start_load(uint64_t at) {
     load_slot = -1;
     const uint64_t config = config_save();
     const uint64_t load = game::read_or<uint64_t>(game::main_base() + t::data::title_answer_load);
-    if (!config || !load) return;
+    if (!config || !load) return story_place_forget();
     const uint64_t set = game::read_or<uint64_t>(config + t::config_save::difficulty_set);
     if (set && slot < game::read_or<int32_t>(config + t::config_save::difficulty_set_count) && !game::read_or<uint8_t>(set + uint64_t(slot)) &&
         t::bound(t::fn::set_slot_difficulty)) {
@@ -84,6 +86,7 @@ void start_load(uint64_t at) {
     game::write<int32_t>(at + t::title_flow::slot, slot);
     game::write<uint8_t>(at + t::title_flow::answered, 1);
     game::write<int32_t>(at + t::title_flow::state, int32_t(t::constant::title_flow_story));
+    story_place_arm();
 }
 
 // The title, in the state where it waits for the save list's answer, has Load for a slot: it loads that slot
@@ -101,7 +104,10 @@ void update(void* flow, float seconds) {
     if (on_game_thread() && ready && load_slot >= 0 && game::read_or<int32_t>(at + t::title_flow::state, -1) == int32_t(t::constant::title_flow_menu) &&
         !game::read_or<uint8_t>(at + t::title_flow::answered) && !game::busy_with_saves_or_scenes())
         start_load(at);
-    if (on_game_thread() && ready) notice_load(at);
+    if (on_game_thread() && ready) {
+        notice_load(at);
+        story_place_step(framework_mod);
+    }
     const bool question = game::read_or<int32_t>(at + t::title_flow::state, -1) == int32_t(t::constant::title_flow_players_wait);
     // An answer is for the question it was given in. Once the flow has left that question, or another flow
     // asks, a late one is never written into the next: the mod hears of that question again.
@@ -130,6 +136,7 @@ void update(void* flow, float seconds) {
 }
 
 void tell() {
+    story_place_step(framework_mod);
     if (asked_slot >= 0) {
         const uint32_t slot = uint32_t(asked_slot);
         asked_slot = -1;
@@ -160,13 +167,15 @@ TSUCHI_Result answer(TSUCHI_Mod* mod, TSUCHI_PlayerChoice choice) {
     decided = choice; answering = true;
     return TSUCHI_OK;
 }
-TSUCHI_Result load_story(uint32_t slot) {
+TSUCHI_Result load_story(uint32_t slot, const char* place, int32_t base, bool night) {
     if (!ready || !t::bound(t::fn::set_slot_difficulty)) return TSUCHI_UNSUPPORTED;
     const uint64_t config = config_save();
     if (!config) return TSUCHI_NOT_READY;
     if (slot >= uint32_t(game::read_or<int32_t>(config + t::config_save::difficulty_set_count)) || !slot_has_file(int32_t(slot))) return TSUCHI_INVALID;
     if (load_slot >= 0) return TSUCHI_BUSY;
     if (!game::at_title() || game::busy_with_saves_or_scenes()) return TSUCHI_NOT_READY;
+    const TSUCHI_Result chosen = story_place_choose(place, base, night);
+    if (chosen != TSUCHI_OK) return chosen;
     load_slot = int32_t(slot);
     return TSUCHI_OK;
 }
@@ -174,6 +183,7 @@ TSUCHI_Result load_story(uint32_t slot) {
 
 void player_choice_start(TSUCHI_Mod* framework) {
     static bool listening = false;
+    framework_mod = framework;
     if (!listening) listening = each_frame(tell);
     uint64_t id = 0;
     ready = listening && hook_slot(framework, t::slot::title_flow_update, update, &next_update, kHookNeedsStock, &id) == TSUCHI_OK;
