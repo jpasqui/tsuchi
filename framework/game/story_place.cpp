@@ -198,6 +198,12 @@ TSUCHI_Result story_place_choose(const char* place, int32_t base, bool night) {
                   : starts_with(next.key, "CaveESP") ? PlaceKind::extra : floor_key(next.key) ? PlaceKind::cave : PlaceKind::area;
     }
     if (next.kind != PlaceKind::area && (base != -1 || night)) return TSUCHI_INVALID;
+    // A mod's map gets its story record as the loaded story is given the place, and by then the title's loader holds
+    // the save. The map's number has to be in the save as used before that record is made, so it's saved now.
+    if (next.added_map) {
+        const TSUCHI_Result kept = keep_new_map_number(place);
+        if (kept != TSUCHI_OK) return kept;
+    }
     chosen = next;
     return TSUCHI_OK;
 }

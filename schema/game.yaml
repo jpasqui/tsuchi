@@ -272,7 +272,7 @@ functions:
       and a cave or Dandori stage through its entrance. A stage is played under its own rules.
       An area's day or night starts over from its beginning, as it does when the game
       travels to an area, so a story saved partway through a day gets the whole day back.
-      Nothing is saved until the game saves on its own, and the slot's file isn't changed until then.
+      The story isn't saved until the game saves on its own, so the slot's file isn't changed until then.
     params:
       - {name: slot, type: u32, doc: "The slot, from `0`."}
       - {name: place, type: text, default: "", doc: "Where the story starts, or empty for where it was saved: the game's name for the place's scene, like `Area001` for an area, `Cave004_F01` for a cave floor, or `CaveSP001_F00` or `CaveVS001_F00` for a Dandori Challenge or Battle stage, or a running mod's map or Dandori stage by its ID, like `example.course:course`."}
@@ -281,7 +281,7 @@ functions:
     fails:
       invalid: "That slot doesn't exist, the title screen has no file for it, `place` isn't a valid ID, or `base` or `night` doesn't fit the place."
       not_found: "No scene has the name in `place`, or no running mod has a map or Dandori stage with that ID."
-      not_ready: "The title screen's menu isn't taking input, or the game is fading or busy with its saves."
+      not_ready: "The title screen's menu isn't taking input, the game is fading or busy with its saves, or a mod's map in `place` can't be loaded into yet."
       busy: "A load was already asked for."
       unsupported: "This build of the game has no adapter for the title flow, or `place` is a scene a story can't start in, like Olimar's Shipwreck Tale's."
     users: [online-coop, dog-coop, debug-menu]

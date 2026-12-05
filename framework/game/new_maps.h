@@ -18,6 +18,10 @@ void new_maps_start(TSUCHI_Mod* self);
 // an ID that is no running map's, and TSUCHI_NOT_READY while the game has not been given the map's scene yet.
 TSUCHI_Result prepare_new_map(const char* id, uint64_t story);
 TSUCHI_Result new_map_level(const char* id, char level[10]);
+// Saves that a running map's number is used, as `prepare_new_map` does before it makes the story's record. For a
+// record that will be made while the save can't be written, as while the title loads a story. TSUCHI_NOT_READY
+// when the save didn't take it, and TSUCHI_UNSUPPORTED on a game whose story records can't be made.
+TSUCHI_Result keep_new_map_number(const char* id);
 // The number a running map was given, by the map's ID. NOT_FOUND for no map of a mod that runs.
 TSUCHI_Result new_map_number(const char* id, uint32_t* number);
 // Adds the manifest's "new_maps". Before "tables", whose values can be a map's number.

@@ -67,6 +67,7 @@
 #include "registry.h"
 #include "sd_card.h"
 #include "services.h"
+#include "story_place.h"
 #include "suspend.h"
 #include "switched.h"
 #include "check_mods_data.h"

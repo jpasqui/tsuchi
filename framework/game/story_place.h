@@ -7,7 +7,7 @@
 namespace tsuchi {
 
 // Checks a place for game.load_story and keeps it for the next story the title loads. An empty place
-// keeps nothing. TSUCHI_INVALID, TSUCHI_NOT_FOUND or TSUCHI_UNSUPPORTED as load_story fails with.
+// keeps nothing. TSUCHI_INVALID, TSUCHI_NOT_FOUND, TSUCHI_NOT_READY or TSUCHI_UNSUPPORTED as load_story fails with.
 TSUCHI_Result story_place_choose(const char* place, int32_t base, bool night);
 // The title took the load: from now on, the first story that replaces `story` (the story pointer the game
 // instance had) is given the place.
