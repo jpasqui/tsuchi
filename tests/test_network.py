@@ -31,7 +31,7 @@ class Network(unittest.TestCase):
   command=[shutil.which('clang++'),'-std=c++17','-Wall','-Wextra','-Werror','-fno-exceptions','-fno-rtti',*TLS_FLAGS]
   for folder in ('build/gen/include','build/gen/framework','framework/core','framework/base','framework/game'):command += ['-I',str(ROOT/folder)]
   command += [str(ROOT/p) for p in sources]
-  if any('session_secure' in p for p in sources):command += [str(ROOT/'tests/game/session_tls_support.cpp'),*self.tls_objects(),'-lbcrypt']
+  if any('session_secure' in p for p in sources):command += [str(ROOT/'tests/game/session_tls_support.cpp'),*self.tls_objects(),*(['-lbcrypt'] if sys.platform=='win32' else [])]
   command += ['-o',str(exe)]
   built=subprocess.run(command,capture_output=True,text=True)
   self.assertEqual(built.returncode,0,built.stdout+built.stderr)

@@ -19,6 +19,7 @@ def objects(own=False):
     if own:
         config += ['-ffreestanding', '-nostdlibinc', '-U_WIN32', '-I', libc / 'include', '-include', libc / 'host_names.h']
     elif sys.platform == 'win32': config += ['-I', ROOT / 'runtime/javascript/host']
+    else: config += ['-D_GNU_SOURCE']
     sources = [QUICKJS / (p + '.c') for p in PARTS] + ([libc / 'libc.c'] if own else [])
     newest = max(p.stat().st_mtime for p in (*QUICKJS.glob('*.h'), *libc.rglob('*.h')))
     clang = shutil.which('clang')

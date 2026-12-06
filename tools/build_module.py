@@ -28,7 +28,7 @@ import schema_identity  # noqa: E402
 
 FRAMEWORK = ROOT / 'framework'
 COMPILE = ['--target=aarch64-none-elf', '-O2', '-ffreestanding', '-fPIC', '-fvisibility=hidden', '-ffixed-x18',
-           '-fno-exceptions', '-fno-rtti', '-fno-stack-protector', '-fno-unwind-tables',
+           '-nostdinc++', '-fno-exceptions', '-fno-rtti', '-fno-stack-protector', '-fno-unwind-tables',
            '-fno-asynchronous-unwind-tables', '-fno-threadsafe-statics', '-mno-outline-atomics', '-nostdlib',
            '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wshorten-64-to-32',
            '-DTSUCHI_DEPRECATED(text)=']  # the framework still offers what it has deprecated, and uses it to do so

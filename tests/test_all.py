@@ -797,7 +797,7 @@ class Generated(unittest.TestCase):
         # Linked again only when an object changed: other modules run build/lua_host while this class runs
         # (tools/check.py makes it before they start), and a program that is running cannot be written.
         if not program.exists() or program.stat().st_mtime_ns < max(path.stat().st_mtime_ns for path in (main, *objects)):
-            run([shutil.which('clang'), main, *objects, '-o', program])
+            run([shutil.which('clang'), main, *objects, *(['-lm'] if sys.platform != 'win32' else []), '-o', program])
         return program
 
     @unittest.skipUnless(shutil.which('ld.lld'), 'needs ld.lld')

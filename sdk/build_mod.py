@@ -23,7 +23,7 @@ PAGE = 0x1000
 START = 'tsuchi_mod_start'
 COMMON = ['--target=aarch64-none-elf', '-O2', '-ffreestanding', '-fPIC', '-fvisibility=hidden', '-ffixed-x18', '-fno-stack-protector',
           '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-mno-outline-atomics', '-nostdlib']
-CXX = ['-std=c++17', '-fno-exceptions', '-fno-rtti', '-fno-threadsafe-statics']
+CXX = ['-std=c++17', '-nostdinc++', '-fno-exceptions', '-fno-rtti', '-fno-threadsafe-statics']
 C = ['-std=c11']
 DT_NEEDED, DT_RELA, DT_RELASZ, DT_INIT, DT_INIT_ARRAYSZ, DT_JMPREL = 1, 7, 8, 12, 27, 23
 R_AARCH64_RELATIVE = 0x403

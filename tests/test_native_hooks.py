@@ -158,7 +158,7 @@ class NativeHooks(unittest.TestCase):
 
     def test_platform_backend_compiles_with_and_without_permission_gate(self):
         for enabled in (False, True):
-            args = [shutil.which('clang++'), '--target=aarch64-none-elf', '-std=c++17', '-O2',
+            args = [shutil.which('clang++'), '--target=aarch64-none-elf', '-std=c++17', '-nostdinc++', '-O2',
                     '-ffreestanding', '-ffixed-x18', '-Wall', '-Wextra', '-Werror']
             if not enabled:
                 args += ['-DTSUCHI_NATIVE_CODE_ACCESS=0']
@@ -347,7 +347,7 @@ class NativeHooks(unittest.TestCase):
             objects = []
             for source in ('framework/target/code_memory.cpp', 'tests/core/native_platform_fixture.cpp'):
                 obj = self.work / f'platform_{enabled}_{Path(source).stem}.o'
-                args = [shutil.which('clang++'), '--target=aarch64-none-elf', '-std=c++17', '-O2',
+                args = [shutil.which('clang++'), '--target=aarch64-none-elf', '-std=c++17', '-nostdinc++', '-O2',
                         '-ffreestanding', '-ffixed-x18', '-fno-builtin', '-fno-exceptions', '-fno-rtti']
                 for path in (self.work / 'framework', self.gen / 'include', ROOT / 'sdk/libc',
                              ROOT / 'framework/base', ROOT / 'framework/core', ROOT / 'framework/target'):
