@@ -965,7 +965,7 @@ struct Mover {
     int requests = 0, warps = 0;
     uint64_t actor = 0;
     float velocity[3] = {}, warped_to[3] = {}, warped_angles[3] = {};
-    bool warp_flags = false;
+    bool warp_flags = false, warp_any_flags = false;
 } mover;
 
 void game_request_velocity(void* which, void* vector) {
@@ -979,9 +979,10 @@ void game_warp(void* which, void* location, void* angles, bool turn, bool ground
     mover.actor = reinterpret_cast<uint64_t>(which);
     std::memcpy(mover.warped_to, location, 12), std::memcpy(mover.warped_angles, angles, 12);
     mover.warp_flags = turn && ground && height;
+    mover.warp_any_flags = turn || ground || height;
     const uint64_t root = fake::get<uint64_t>(mover.actor + t::game_actor::root);
     fake::put(root + t::scene_component::location, mover.warped_to[0]), fake::put(root + t::scene_component::location + 4, mover.warped_to[1]);
-    fake::put(root + t::scene_component::location + 8, mover.warped_to[2] + 5); // set down on the ground, a little higher
+    fake::put(root + t::scene_component::location + 8, mover.warped_to[2] + (ground ? 5 : 0)); // ground-snap lifts onto the floor only when asked
 }
 
 // Gives an actor a physics body of its own that is running, standing on the ground.
@@ -1186,6 +1187,15 @@ void moving() {
     CHECK(api.warp(mod, handle(rock), &place, &turned) == TSUCHI_NOT_READY);
     fake::put<uint64_t>(w.framework + t::game_framework::ground_query, query);
     CHECK(api.warp(mod, handle(rock), &nowhere, &turned) == TSUCHI_INVALID && mover.warps == warps + 1);
+
+    // set_pose updates GActor's cached position via warp_actor without ground-snapping when the actor has its own unattached body.
+    const TSUCHI_Vec3 aloft{15, 25, 250};
+    const int before_pose_warps = mover.warps;
+    CHECK(set_pose(api, mod, handle(rock), &aloft, &turned) == TSUCHI_OK);
+    CHECK(mover.warps == before_pose_warps + 1 && mover.actor == rock && !mover.warp_any_flags);
+    CHECK(api.pose(mod, handle(rock), &at) == TSUCHI_OK && at.location.x == 15 && at.location.y == 25 && at.location.z == 250);
+    // An actor without a physics body still moves via set_actor_location_and_rotation alone.
+    CHECK(set_pose(api, mod, handle(w.red), &aloft, &turned) == TSUCHI_OK && mover.warps == before_pose_warps + 1);
     w.rock = rock;
 }
 
