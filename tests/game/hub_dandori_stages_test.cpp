@@ -217,6 +217,11 @@ int main() {
     // The start: the record, the floor's level and the journey's mode.
     game::Name level{};
     uint8_t mode = 0;
+    char stage_id[kIdBytes]{};
+    bool is_battle = false;
+    EXPECT(hub_stage_id("CaveVS_Quarry_F00", stage_id, is_battle) && !strcmp(stage_id, "quarry:quarry") && is_battle);
+    EXPECT(hub_stage_id("CaveVS_Quarry", stage_id, is_battle) && !strcmp(stage_id, "quarry:quarry") && is_battle);
+    EXPECT(!hub_stage_id("CaveSP001_F00", stage_id, is_battle));
     EXPECT(prepare_hub_stage("quarry:quarry", story, level, mode) == TSUCHI_OK);
     EXPECT(fake::packed(level) == fake::packed(floor_key) && mode == uint8_t(t::constant::travel_mode_battle));
     EXPECT(prepare_hub_stage("quarry:other", story, level, mode) == TSUCHI_NOT_FOUND);
@@ -294,6 +299,7 @@ int main() {
     EXPECT(listed(widget, stock_key) == 1 && listed(widget, stage_key) == 0);
     EXPECT(ui_lookup(manager, &world_key) == 0);
     EXPECT(prepare_hub_stage("quarry:quarry", story, level, mode) == TSUCHI_NOT_FOUND);
+    EXPECT(!hub_stage_id("CaveVS_Quarry_F00", stage_id, is_battle));
     // Through the match the stage was in, the game still finds its UI row.
     fake::put(context + t::hub_dandori_scene::context_cave, stage_key);
     EXPECT(ui_lookup(manager, &world_key) == row);

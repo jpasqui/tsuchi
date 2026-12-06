@@ -1517,21 +1517,27 @@ bool open_first_base(uint64_t story, uint32_t area) {
     return true;
 }
 
+// Whether this build of the game can be asked for an area's story record.
+bool records_known() { return t::bound(t::fn::story_find_area) && t::bound(t::fn::story_add_area) && t::bound(t::fn::story_link_area); }
+
+// Marks a map's number as used, which the save has before a record is used or made under the number
+// (docs/internals/saved-records.md). False when the save did not take it: the number is then as it was.
+bool keep_used(uint32_t slot) {
+    if (kept[slot].used) return true;
+    const bool was_dirty = kept_dirty;
+    kept[slot].used = true;
+    if (write_kept() == TSUCHI_OK) return true;
+    kept[slot].used = false;
+    kept_dirty = was_dirty;
+    return false;
+}
+
 // Register the area's record and link it to its scene. Native quests and results open the base and night stages. A
 // map that starts unlocked has its first base open in a record made here, and only there.
 bool ready_story(uint64_t story, const Map &map, bool hero = false, uint32_t nights = 0) {
     const uint32_t slot = map.slot;
     const bool by_day = has_explore(*map.entry);
-    if (!story || !t::bound(t::fn::story_find_area) || !t::bound(t::fn::story_add_area) || !t::bound(t::fn::story_link_area)) return false;
-    if (!kept[slot].used) {
-        const bool was_dirty = kept_dirty;
-        kept[slot].used = true;
-        if (write_kept() != TSUCHI_OK) {
-            kept[slot].used = false;
-            kept_dirty = was_dirty;
-            return false;
-        }
-    }
+    if (!story || !records_known() || !keep_used(slot)) return false;
     const uint32_t area = area_of(slot);
     if (!reach_bases(story, area)) return false;
     char level[sizeof kLevelShape];
@@ -2325,6 +2331,19 @@ TSUCHI_Result prepare_new_map(const char *id, uint64_t story) {
         const bool ready = starts_unlocked(*map.entry) ? ready_story(story, map) && first_base_open(story, area_of(map.slot))
                                                        : first_base_open(story, area_of(map.slot)) && ready_story(story, map);
         return ready ? TSUCHI_OK : TSUCHI_NOT_READY;
+    }
+    return TSUCHI_NOT_FOUND;
+}
+
+TSUCHI_Result keep_new_map_number(const char *id) {
+    for (uint32_t i = 0; i < maps_running.count; ++i) {
+        const Map &map = maps_running[i];
+        if (strcmp(map.id, id)) continue;
+        if (map.failed) return TSUCHI_NOT_FOUND;
+        if (!records_known()) return TSUCHI_UNSUPPORTED;
+        if (keep_used(map.slot)) return TSUCHI_OK;
+        tell(map.mod, "new_maps: ", map.entry->name, ": its area's number could not be kept in the save, so no story is loaded into it");
+        return TSUCHI_NOT_READY;
     }
     return TSUCHI_NOT_FOUND;
 }

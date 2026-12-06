@@ -310,7 +310,7 @@ constants:
   dismiss_keep_none: 16
   play_mode_two: 2
   pad_none: 7
-  pause_stops_control: 11
+  pause_stops_control: 10
   rest_parked: 1
   component_destroying_mask: 33554432
   actor_play_state_mask: 192

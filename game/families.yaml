@@ -284,7 +284,7 @@ families:
     files: [game/ui_feedback.cpp, game/ui_label_layout.h, game/ui_mod_list.cpp, game/ui_mod_list_native.cpp, game/ui_native.cpp, game/ui_native_classes.h, game/ui_widgets.cpp]
   player_choice:
     calls: [game.hold_player_choice, game.release_player_choice, game.answer_player_choice]
-    files: [game/player_choice.cpp]
+    files: [game/player_choice.cpp, game/story_place.cpp]
   title_menu:
     calls: [ui.hold_menu_entry, ui.release_menu_entry, ui.hold_open_over, ui.hold_menu_lock, ui.release_menu_lock, ui.hold_menu_note, ui.release_menu_note]
     files: [game/ui_title.cpp, game/ui_title_host.cpp, game/ui_title_options.cpp]

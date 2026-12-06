@@ -67,6 +67,7 @@
 #include "registry.h"
 #include "sd_card.h"
 #include "services.h"
+#include "story_place.h"
 #include "suspend.h"
 #include "switched.h"
 #include "check_mods_data.h"
@@ -966,7 +967,7 @@ struct Mover {
     int requests = 0, warps = 0;
     uint64_t actor = 0;
     float velocity[3] = {}, warped_to[3] = {}, warped_angles[3] = {};
-    bool warp_flags = false;
+    bool warp_flags = false, warp_any_flags = false;
 } mover;
 
 void game_request_velocity(void* which, void* vector) {
@@ -980,9 +981,10 @@ void game_warp(void* which, void* location, void* angles, bool turn, bool ground
     mover.actor = reinterpret_cast<uint64_t>(which);
     std::memcpy(mover.warped_to, location, 12), std::memcpy(mover.warped_angles, angles, 12);
     mover.warp_flags = turn && ground && height;
+    mover.warp_any_flags = turn || ground || height;
     const uint64_t root = fake::get<uint64_t>(mover.actor + t::game_actor::root);
     fake::put(root + t::scene_component::location, mover.warped_to[0]), fake::put(root + t::scene_component::location + 4, mover.warped_to[1]);
-    fake::put(root + t::scene_component::location + 8, mover.warped_to[2] + 5); // set down on the ground, a little higher
+    fake::put(root + t::scene_component::location + 8, mover.warped_to[2] + (ground ? 5 : 0)); // ground-snap lifts onto the floor only when asked
 }
 
 // Gives an actor a physics body of its own that is running, standing on the ground.
@@ -1187,6 +1189,15 @@ void moving() {
     CHECK(api.warp(mod, handle(rock), &place, &turned) == TSUCHI_NOT_READY);
     fake::put<uint64_t>(w.framework + t::game_framework::ground_query, query);
     CHECK(api.warp(mod, handle(rock), &nowhere, &turned) == TSUCHI_INVALID && mover.warps == warps + 1);
+
+    // set_pose updates GActor's cached position via warp_actor without ground-snapping when the actor has its own unattached body.
+    const TSUCHI_Vec3 aloft{15, 25, 250};
+    const int before_pose_warps = mover.warps;
+    CHECK(set_pose(api, mod, handle(rock), &aloft, &turned) == TSUCHI_OK);
+    CHECK(mover.warps == before_pose_warps + 1 && mover.actor == rock && !mover.warp_any_flags);
+    CHECK(api.pose(mod, handle(rock), &at) == TSUCHI_OK && at.location.x == 15 && at.location.y == 25 && at.location.z == 250);
+    // An actor without a physics body still moves via set_actor_location_and_rotation alone.
+    CHECK(set_pose(api, mod, handle(w.red), &aloft, &turned) == TSUCHI_OK && mover.warps == before_pose_warps + 1);
     w.rock = rock;
 }
 
@@ -3782,10 +3793,11 @@ void running_game() {
     CHECK(game_api.hold_pause(mod, TSUCHI_PAUSE_TIMER, &hold) == TSUCHI_NOT_READY && tsuchi::owned_count(mod) == owned);
     t::fn::pause_change = game_pause_change;
 
-    // Back to the title: only from the story, and not while the game saves, loads, or changes scene.
+    // Back to the title: from every mode but the title, and not while the game saves, loads, or changes scene.
     running.log.clear();
-    CHECK(game_api.return_to_title(mod) == TSUCHI_NOT_READY); // the rule is 6
-    fake::put<uint8_t>(running.context + t::game_context::rule, uint8_t(t::constant::rule_story));
+    in_stages({u"Title"});
+    CHECK(game_api.return_to_title(mod) == TSUCHI_NOT_READY);
+    in_stages({u"VS", u"VsGame"}); // a battle, whose rule is 6
     for (uint64_t busy : {t::data::save_async_state, t::data::save_mounted, t::data::engine_save_mounted}) {
         fake::put<uint8_t>(main + busy, 1);
         CHECK(game_api.return_to_title(mod) == TSUCHI_BUSY);
@@ -3798,6 +3810,8 @@ void running_game() {
     CHECK(game_api.return_to_title(mod) == TSUCHI_NOT_READY);
     t::fn::return_to_title = game_return_to_title;
     CHECK(game_api.return_to_title(mod) == TSUCHI_OK && running.log == "title ");
+    fake::put<uint8_t>(running.context + t::game_context::rule, uint8_t(t::constant::rule_story));
+    in_stages({u"Story", u"StoryInGame"});
 
     // The random stream that play draws on.
     TSUCHI_RandomState random{};

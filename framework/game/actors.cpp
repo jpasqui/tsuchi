@@ -66,6 +66,19 @@ void turn_body(uint64_t component, const float angles[3]) {
     t::fn::set_component_world_rotation(reinterpret_cast<void*>(component), false, hit, true, turned[0], turned[1], turned[2]);
 }
 
+bool can_warp_body(uint64_t actor, uint64_t root) {
+    namespace a = t::game_actor;
+    namespace c = t::scene_component;
+    const uint64_t framework = game_framework();
+    if (!framework || !read_or<uint64_t>(framework + t::game_framework::ground_query) || !t::bound(t::fn::warp_actor)) return false;
+    if (read_or<uint8_t>(actor + a::kill_queued) || read_or<uint8_t>(actor + a::terminated)) return false;
+    const uint64_t physics = physics_component(actor);
+    if (!physics || !is_a(physics, primitive_class) || read_or<uint64_t>(physics + c::owner) != actor) return false;
+    if (!root || !live(root) || read_or<uint64_t>(root + c::owner) != actor) return false;
+    const uint64_t parent = read_or<uint64_t>(root + c::attach_parent);
+    return !parent || (live(parent) && !read_or<uint64_t>(parent + c::owner));
+}
+
 } // namespace
 
 uint64_t physics_component(uint64_t actor) {
@@ -124,6 +137,13 @@ TSUCHI_Result set_transform(uint64_t actor, const Transform& to) {
     float root_angles[3] = {to.angles[0], to.angles[1], to.angles[2]};
     float q[4];
     if (facing && read_quaternion(root, q)) math::to_angles(q, root_angles); // the root keeps its own; the body turns
+    // When the actor has its own unattached body, update GActor's cached position without ground-snapping so
+    // systems like the follow camera see the new 3D pose even while logic is suspended.
+    if (can_warp_body(actor, root)) {
+        float location[3] = {to.location[0], to.location[1], to.location[2]};
+        float angles[3] = {root_angles[0], root_angles[1], root_angles[2]};
+        t::fn::warp_actor(reinterpret_cast<void*>(actor), location, angles, false, false, false);
+    }
     t::fn::set_actor_location_and_rotation(reinterpret_cast<void*>(actor), false, hit, true, to.location[0], to.location[1], to.location[2],
                                            root_angles[0], root_angles[1], root_angles[2]);
     if (facing) turn_body(facing, to.angles);

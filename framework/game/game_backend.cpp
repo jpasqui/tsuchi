@@ -134,9 +134,10 @@ TSUCHI_Result hold_pause(TSUCHI_Mod* mod, TSUCHI_Pause kinds, TSUCHI_PauseHold* 
 
 TSUCHI_Result release_pause(TSUCHI_Mod* mod, TSUCHI_PauseHold hold) { return pauses.release(mod, 0, hold.id); }
 
+// The game's own way back to the title opens the title's level whatever the mode is.
 TSUCHI_Result return_to_title() {
-    int32_t now = 0;
-    if (!game::game_rule(now) || now != int32_t(t::constant::rule_story) || !t::bound(t::fn::return_to_title)) return TSUCHI_NOT_READY;
+    const TSUCHI_Mode now = mode_now();
+    if (now == TSUCHI_MODE_NONE || now == TSUCHI_MODE_TITLE || !t::bound(t::fn::return_to_title)) return TSUCHI_NOT_READY;
     if (game::busy_with_saves_or_scenes()) return TSUCHI_BUSY;
     t::fn::return_to_title(true);
     return TSUCHI_OK;

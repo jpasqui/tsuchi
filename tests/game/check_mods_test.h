@@ -941,20 +941,24 @@ void check_dismiss_squad(void* order) {
     for (auto& member : leading.leaders) if (member.second == herd.dismissed) member.second = 0;
 }
 
-// The game's warp turns a body and drops its old velocity at the new ground.
+// The game's warp turns a body when asked and drops its old velocity at the new ground when snapping.
 void check_warp_actor(void* which, void* location, void* angles, bool turn, bool ground, bool height) {
     game_warp(which, location, angles, turn, ground, height);
     const uint64_t actor = reinterpret_cast<uint64_t>(which);
     auto found = check_bodies.find(actor);
     if (found == check_bodies.end()) return;
     const uint64_t root = fake::get<uint64_t>(actor + t::game_actor::root);
-    const float* rotation = static_cast<const float*>(angles);
-    float quaternion[4];
-    quaternion_of(rotation[0], rotation[1], rotation[2], quaternion);
-    for (int i = 0; i < 4; ++i) fake::put(root + t::scene_component::rotation + 4 * i, quaternion[i]);
-    found->second.ground = fake::get<float>(root + t::scene_component::location + 8);
-    for (int i = 0; i < 3; ++i) fake::put<float>(actor + t::game_actor::velocity + 4 * i, 0);
-    fake::put<uint32_t>(actor + t::game_actor::air_steps, 0);
+    if (turn) {
+        const float* rotation = static_cast<const float*>(angles);
+        float quaternion[4];
+        quaternion_of(rotation[0], rotation[1], rotation[2], quaternion);
+        for (int i = 0; i < 4; ++i) fake::put(root + t::scene_component::rotation + 4 * i, quaternion[i]);
+    }
+    if (ground) {
+        found->second.ground = fake::get<float>(root + t::scene_component::location + 8);
+        for (int i = 0; i < 3; ++i) fake::put<float>(actor + t::game_actor::velocity + 4 * i, 0);
+        fake::put<uint32_t>(actor + t::game_actor::air_steps, 0);
+    }
 }
 
 // What is printed before and after the log of one run of the check mods.

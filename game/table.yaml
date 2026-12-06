@@ -349,7 +349,7 @@ constants:
   dismiss_keep_none: 0x10           # in an order to dismiss: no type stays with the leader
   play_mode_two: 2                  # two players, the second throwing pebbles: no switching to Oatchi
   pad_none: 7                       # the controller number that stands for none: the eighth, which is never connected
-  pause_stops_control: 0xB          # the pause kinds under any of which the player has no control
+  pause_stops_control: 0xA          # the pause kinds under any of which the player has no control: actors and player. The captains still move with only the clock stopped
   rest_parked: 1                    # an actor's `rest` once it has been put away in its pool
   component_destroying_mask: 0x02000000 # DestroyComponent checks/sets bit25 before EndPlay
   actor_play_state_mask: 0x60       # AActor::EndPlay only acts on the fully begun state

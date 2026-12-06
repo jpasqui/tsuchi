@@ -86,6 +86,11 @@ bool ui_active_over_menu() { return hosted_screen; }
 bool ui_route_action(uint64_t, uint32_t action) { routed.push_back(action); return true; }
 bool ui_action(uint32_t action) { actions.push_back(action); return true; }
 game_service::Backend& game_service_backend() { static game_service::Backend backend{}; return backend; }
+// A place for load_story is story_place.cpp's, which the game's own tests cover; here no place is named.
+TSUCHI_Result story_place_choose(const char* place, int32_t, bool) { return place && *place ? TSUCHI_UNSUPPORTED : TSUCHI_OK; }
+void story_place_arm() {}
+void story_place_forget() {}
+void story_place_step(TSUCHI_Mod*) {}
 namespace game {
 // ASCII is enough for these texts.
 bool utf8_to_units(const char* text, char16_t* out, size_t room, size_t& count) {
