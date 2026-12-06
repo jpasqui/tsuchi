@@ -81,12 +81,16 @@ class NetworkTLS(unittest.TestCase):
   for server in servers:server.foreign=f'https://localhost:{servers[-1].server_port}'
   try:
    (out/'roots.pem').write_bytes((ROOT/'third_party/mbedtls-3.6.7/cacert.pem').read_bytes()+b'\n'+(out/'root.pem').read_bytes())
-   clang=shutil.which('clang');objects=[]
+   clang=shutil.which('clang');objects=[];todo=[]
    flags=['-O1','-D_CRT_SECURE_NO_WARNINGS','-I',str(ROOT/'third_party/mbedtls-3.6.7/include'),'-I',str(ROOT/'runtime/https'),'-DMBEDTLS_CONFIG_FILE="https_tls_config.h"']
    for source in sorted((ROOT/'third_party/mbedtls-3.6.7/library').glob('*.c')):
     obj=out/f'{source.stem}.o'
-    if not obj.exists() or obj.stat().st_mtime<max(source.stat().st_mtime,(ROOT/'runtime/https/https_tls_config.h').stat().st_mtime):subprocess.run([clang,*flags,'-std=c99','-c',str(source),'-o',str(obj)],check=True,capture_output=True)
+    if not obj.exists() or obj.stat().st_mtime<max(source.stat().st_mtime,(ROOT/'runtime/https/https_tls_config.h').stat().st_mtime):todo.append([clang,*flags,'-std=c99','-c',str(source),'-o',str(obj)])
     objects.append(str(obj))
+   if todo:
+    from concurrent.futures import ThreadPoolExecutor
+    import build_module
+    with ThreadPoolExecutor(build_module.build_jobs()) as pool:list(pool.map(lambda cmd:subprocess.run(cmd,check=True,capture_output=True),todo))
    exe=out/'network_tls_test.exe'
    result=subprocess.run([shutil.which('clang++'),'-std=c++17',*flags,'-I',str(ROOT/'framework/game'),str(ROOT/'runtime/https/https_tls.cpp'),str(ROOT/'tests/game/network_tls_test.cpp'),*objects,'-lws2_32','-lbcrypt','-o',str(exe)],capture_output=True,text=True)
    self.assertEqual(result.returncode,0,result.stdout+result.stderr)

@@ -26,10 +26,12 @@ concurrency:
 jobs:
   checks:
     name: Host checks and ARM64 builds
-    runs-on: windows-2025
-    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       TSUCHI_BUILD_JOBS: '4'
+      TSUCHI_CC_WRAPPER: 'sccache'
+      SCCACHE_CACHE_SIZE: '2G'
       PYTHONUTF8: '1'
       TSUCHI_RELEASE_TAG: ${{ inputs.release_tag }}
     steps:
@@ -39,16 +41,32 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-build
+      - name: Cache sccache objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sccache-cache
+          key: sccache-linux-llvm22.1.1-${{ github.sha }}
+          restore-keys: |
+            sccache-linux-llvm22.1.1-
       - name: Run all host checks and both ARM64 builds
-        shell: pwsh
+        shell: bash
         run: python tools/check.py --ci --report build/ci/checks.json
+      - name: Show sccache stats
+        if: always()
+        shell: bash
+        run: sccache --show-stats || true
       - name: Build and verify candidate archives
-        shell: pwsh
+        shell: bash
         run: |
-          $arguments = @('tools/ci_package.py', '--build', '--out', 'build/ci/candidate')
-          if ($env:TSUCHI_RELEASE_TAG) { $arguments += @('--tag', $env:TSUCHI_RELEASE_TAG) }
-          python @arguments
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          set -euo pipefail
+          args=(tools/ci_package.py --build --out build/ci/candidate)
+          if [ -n "${TSUCHI_RELEASE_TAG:-}" ]; then
+            args+=(--tag "$TSUCHI_RELEASE_TAG")
+            # Tagged release binaries compile directly with clang rather than through the compiler cache.
+            TSUCHI_CC_WRAPPER="" python "${args[@]}"
+          else
+            python "${args[@]}"
+          fi
       - name: Upload candidate archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -62,6 +80,31 @@ jobs:
         with:
           name: tsuchi-checks
           path: build/ci/checks.json
+          if-no-files-found: error
+          retention-days: 14
+
+  windows_tls:
+    name: Windows TLS check
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      TSUCHI_BUILD_JOBS: '4'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-build
+      - name: Run Windows TLS and host-tool checks
+        shell: pwsh
+        run: python tools/check.py --ci --only test_network_tls test_host_tools --no-prepare --report build/ci/windows-checks.json
+      - name: Upload Windows check report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tsuchi-windows-checks
+          path: build/ci/windows-checks.json
           if-no-files-found: error
           retention-days: 14
 

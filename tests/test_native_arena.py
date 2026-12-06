@@ -263,7 +263,7 @@ class NativeArena(unittest.TestCase):
             objects = []
             for source in ('framework/target/code_memory.cpp', 'tests/core/native_arena_platform_fixture.cpp'):
                 output = cls.work / f'{enabled}-{Path(source).stem}.o'
-                flags = ['--target=aarch64-none-elf', '-std=c++17', '-O2', '-ffreestanding', '-ffixed-x18',
+                flags = ['--target=aarch64-none-elf', '-std=c++17', '-nostdinc++', '-O2', '-ffreestanding', '-ffixed-x18',
                          '-fno-builtin', '-fno-exceptions', '-fno-rtti', '-Wall', '-Wextra', '-Werror']
                 for folder in (cls.work / 'framework', cls.work / 'gen/include', ROOT / 'sdk/libc',
                                ROOT / 'framework/base', ROOT / 'framework/core', ROOT / 'framework/target'):

@@ -40,7 +40,7 @@ EXE = '.exe' if sys.platform == 'win32' else ''
 
 
 def run(command):
-    result = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    result = subprocess.run(object_cache.wrap_compile(command), capture_output=True, text=True)
     if result.returncode:
         raise AssertionError(f'{" ".join(str(c) for c in command[:3])} ...\n{result.stdout}{result.stderr}')
     return result
@@ -73,7 +73,8 @@ def build_program(program, flags, sources, extra_objects=()):
     # A worktree adds enough path text for the full framework's link to exceed
     # Windows' command-line limit. LLVM reads the same arguments from a file.
     response = out / 'link.rsp'
-    arguments = [*objects, *extra_objects, '-o', program]
+    linker_flags = ['-fuse-ld=lld'] if (sys.platform != 'win32' and shutil.which('ld.lld')) else []
+    arguments = [*linker_flags, *objects, *extra_objects, '-o', program]
     response.write_text('\n'.join('"' + str(value).replace('\\', '/').replace('"', '\\"') + '"'
                                   for value in arguments) + '\n', encoding='utf-8')
     run([compiler, '@' + str(response)])
@@ -797,7 +798,7 @@ class Generated(unittest.TestCase):
         # Linked again only when an object changed: other modules run build/lua_host while this class runs
         # (tools/check.py makes it before they start), and a program that is running cannot be written.
         if not program.exists() or program.stat().st_mtime_ns < max(path.stat().st_mtime_ns for path in (main, *objects)):
-            run([shutil.which('clang'), main, *objects, '-o', program])
+            run([shutil.which('clang'), main, *objects, *(['-lm'] if sys.platform != 'win32' else []), '-o', program])
         return program
 
     @unittest.skipUnless(shutil.which('ld.lld'), 'needs ld.lld')
@@ -1251,8 +1252,8 @@ class Generated(unittest.TestCase):
                    ROOT / 'tests' / 'host' / 'fake_host.cpp']
         sources += sorted((GEN / 'framework').glob('*.cpp')) + sorted((GEN / 'lua').glob('*.cpp'))
         program = BUILD / f'combat_host{EXE}'
-        run([shutil.which('clang++'), *CXX, '-I', GEN / 'include', '-I', GEN / 'framework', '-I', CORE,
-             '-I', ROOT / 'runtime' / 'lua', '-I', LUA, *sources, *lua_objects(), '-o', program])
+        flags = [*CXX, '-I', GEN / 'include', '-I', GEN / 'framework', '-I', CORE, '-I', ROOT / 'runtime' / 'lua', '-I', LUA]
+        build_program(program, flags, sources, lua_objects())
         run([program, ROOT / 'tests' / 'host' / 'combat.lua'])
 
     def test_the_reference_page_follows_the_layout(self):

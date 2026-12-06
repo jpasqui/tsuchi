@@ -10,6 +10,7 @@
 #include "reflect.h"
 #include "shared.h"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <map>
 #include <string>

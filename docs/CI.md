@@ -21,8 +21,9 @@ with `npm --prefix site ci`. Put LLVM's `clang`, `clang++`, and `ld.lld` on `PAT
 
 ## Checks
 
-Pull requests and pushes to `main` run host checks and ARM64 builds on a Windows runner, and build the
-docs on an Ubuntu runner. The docs build generates the API reference and checks links.
+Pull requests and pushes to `main` run host checks and ARM64 builds on an Ubuntu runner (with
+cached LLVM 22.1.1 and `sccache`), the Windows TLS and host-tool checks on a Windows runner, and
+the docs build on an Ubuntu runner. The docs build generates the API reference and checks links.
 Generated files stay in build outputs. Dependency updates arrive as pull requests so the same
 checks can review them.
 
@@ -55,8 +56,10 @@ test fails CI. Windows TLS checks need OpenSSL. The resolver checks Git for Wind
 uses the file named by `TSUCHI_OPENSSL` when that override is set.
 
 A clean checkout compiles several host fixtures and both ARM64 modules. On GitHub Actions, LLVM is
-cached by its pinned installer hash and the build runs with `TSUCHI_BUILD_JOBS=4`. The host job
-allows 90 minutes for checks and candidate packaging.
+cached by its pinned archive hash, `sccache` caches host and test objects across runs on Ubuntu,
+and the build runs with `TSUCHI_BUILD_JOBS=4`. Tagged release candidates compile directly with
+`clang` without the compiler cache. The host job allows 45 minutes for checks and candidate
+packaging.
 
 To build the module or docs separately, use `python tools/build_module.py` and
 `npm --prefix site run build`. Set `TSUCHI_BUILD_JOBS` to a positive integer when you need to
