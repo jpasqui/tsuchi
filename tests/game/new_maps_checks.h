@@ -399,8 +399,9 @@ void mapping() {
     // The loader's call that starts a load, with the game's own function in it: a map given another number than the
     // one it is built for has its files renamed, which wraps it.
     const uint64_t load_entry = main + t::slot::package_load.table + t::slot::package_load.offset;
-    fake::put(load_entry, main + t::slot::package_load.stock), fake::code().push_back(main + t::slot::package_load.stock);
     const uint64_t exists_entry = main + t::slot::package_exists.table + t::slot::package_exists.offset;
+    CHECK(load_entry + 8 <= main + fake::kMainImageBytes && exists_entry + 8 <= main + fake::kMainImageBytes);
+    fake::put(load_entry, main + t::slot::package_load.stock), fake::code().push_back(main + t::slot::package_load.stock);
     fake::put(exists_entry, main + t::slot::package_exists.stock), fake::code().push_back(main + t::slot::package_exists.stock);
     t::fn::package_summary_step = [](void*, void*, int32_t) -> int32_t { return 0; };
     const auto game_opens = [&](uint64_t menu) { thunks::call(fake::get<uint64_t>(setup_entry), menu); };

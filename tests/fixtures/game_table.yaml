@@ -2196,8 +2196,8 @@ slots:
   save_exists_result: {table: 0x3700, offset: 0x30, stock: 0x37C0, returns: i32, args: [pointer, text16, i32]}
   save_read: {table: 0x3700, offset: 0x18, stock: 0x37E0, returns: bool, args: [pointer, bool, text16, i32, pointer]}
   engine_tick: {table: 0x3940, offset: 0x10, stock: 0x1300}
-  package_exists: {table: 0x4708, offset: 0x0, stock: 0x3AB8, returns: bool, args: [pointer, u64]}
-  package_load: {table: 0x4700, offset: 0x0, stock: 0x3AA0, returns: i32, args: [pointer, pointer, pointer, pointer, pointer, u32, i32, i32]}
+  package_exists: {table: 0x1608, offset: 0x0, stock: 0x3AB8, returns: bool, args: [pointer, u64]}
+  package_load: {table: 0x1600, offset: 0x0, stock: 0x3AA0, returns: i32, args: [pointer, pointer, pointer, pointer, pointer, u32, i32, i32]}
   explore_setup: {table: 0x3680, offset: 0x10, stock: 0x36C0}
   explore_destruct: {table: 0x3680, offset: 0x18, stock: 0x36D0}
   local_battle_stage_fill: {table: 0x3680, offset: 0x20, stock: 0x36A0, args: [pointer]}
