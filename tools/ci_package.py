@@ -133,8 +133,14 @@ def package(root=ROOT, module='build/module', out='build/ci/candidate', build=Fa
     (out / RECEIPT).unlink(missing_ok=True)
     (out / CHECKSUMS).unlink(missing_ok=True)
     if build:
-        build_module.build(module)
-        build_module.build(stock, name=package_release.STOCK_FILE.split('/')[1], code_access=False)
+        # Build all shared third-party/runtime objects fresh once for this commit and link both subsdk9 and subsdk1 against them.
+        common = module.parent / '.candidate-common-obj'
+        shutil.rmtree(common, ignore_errors=True)
+        try:
+            build_module.build(module, common_objects=common)
+            build_module.build(stock, name=package_release.STOCK_FILE.split('/')[1], code_access=False, common_objects=common)
+        finally:
+            shutil.rmtree(common, ignore_errors=True)
     if source_identity(root) != source:
         raise ValueError('Source changed while building the candidate')
     files = {}

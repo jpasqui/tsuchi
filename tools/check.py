@@ -32,10 +32,10 @@ BY_CLASS = ('test_all',)
 # process, in this order; a name is a module, a class or a single test. Every other test runs with the rest of its
 # module (or its class, in BY_CLASS).
 TOGETHER = [
-    # The JavaScript programs in build/javascript-tests, and the check mods' objects in build/obj/check-mods that every
-    # build of the stand-in game compiles.
-    ['test_javascript', 'test_javascript_fixture',
-     'test_all.Generated.test_actors_are_listed_described_and_moved',
+    # The JavaScript programs share build/javascript-tests.
+    ['test_javascript', 'test_javascript_fixture'],
+    # The stand-in game program build/objects_test and the check mods' objects in build/obj/check-mods.
+    ['test_all.Generated.test_actors_are_listed_described_and_moved',
      'test_all.Generated.test_map_changes_precede_level_play',
      'test_all.Generated.test_map_content_joins_the_initial_streaming_flush',
      'test_shader_target_lifetimes'],

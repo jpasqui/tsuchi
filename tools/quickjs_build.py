@@ -1,8 +1,10 @@
 """Build and reuse the vendored QuickJS for host checks, on both C libraries."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import build_module
 ROOT = Path(__file__).resolve().parents[1]
 QUICKJS = ROOT / 'third_party/quickjs-2025-09-13'
 PARTS = ('quickjs', 'cutils', 'libregexp', 'libunicode', 'dtoa')
@@ -18,11 +20,19 @@ def objects(own=False):
     elif sys.platform == 'win32': config += ['-I', ROOT / 'runtime/javascript/host']
     sources = [QUICKJS / (p + '.c') for p in PARTS] + ([libc / 'libc.c'] if own else [])
     newest = max(p.stat().st_mtime for p in (*QUICKJS.glob('*.h'), *libc.rglob('*.h')))
-    result = []
+    clang = shutil.which('clang')
+    result, todo = [], []
     for source in sources:
         target = out / (source.stem + '.o')
         if not target.exists() or target.stat().st_mtime < max(source.stat().st_mtime, newest):
-            ran = subprocess.run([str(c) for c in [shutil.which('clang'), *config, '-c', source, '-o', target]], capture_output=True, text=True)
-            if ran.returncode: raise AssertionError(ran.stdout + ran.stderr)
+            todo.append([str(c) for c in [clang, *config, '-c', source, '-o', target]])
         result.append(target)
+
+    def compile_one(command):
+        ran = subprocess.run(command, capture_output=True, text=True)
+        if ran.returncode: raise AssertionError(ran.stdout + ran.stderr)
+
+    if todo:
+        with ThreadPoolExecutor(build_module.build_jobs()) as pool:
+            list(pool.map(compile_one, todo))
     return result

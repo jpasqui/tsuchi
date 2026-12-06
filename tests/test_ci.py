@@ -166,3 +166,87 @@ class CIRunner(unittest.TestCase):
             with self.subTest(value=value), patch.dict(os.environ, {'TSUCHI_BUILD_JOBS': value}):
                 with self.assertRaisesRegex(ValueError, 'positive integer'):
                     build_module.build_jobs()
+
+    def test_parallel_ci_merges_worker_results_and_fails_on_crash_or_skip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'checks.json'
+            stream = io.StringIO()
+            fake_ids = ['mod_a.C.test_one', 'mod_b.C.test_two']
+            fake_units = [('mod_a', ['mod_a.C.test_one'], 1), ('mod_b', ['mod_b.C.test_two'], 1)]
+
+            def ok_worker(unit, out_path, jobs):
+                name, tests, count = unit
+                return name, 0.1, count, {
+                    'tests_run': count, 'failures': [], 'errors': [], 'skipped': [],
+                    'expected_failures': [], 'unexpected_successes': [], 'output': '',
+                }, ''
+
+            with patch.object(ci, 'preflight', return_value={'problems': []}), \
+                    patch.object(check, 'load', return_value=(fake_ids, [])), \
+                    patch.object(check, 'prepare', return_value=0.0), \
+                    patch.object(check, 'units', return_value=fake_units), \
+                    patch.object(ci, 'run_worker_unit', side_effect=ok_worker):
+                code = ci.run_checks(path, stream=stream, jobs=2)
+            report = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual((code, report['status'], report['tests_run']), (0, 'passed', 2))
+
+            def crashed_worker(unit, out_path, jobs):
+                name, tests, count = unit
+                if name == 'mod_b':
+                    return name, 0.1, count, None, 'segmentation fault'
+                return ok_worker(unit, out_path, jobs)
+
+            with patch.object(ci, 'preflight', return_value={'problems': []}), \
+                    patch.object(check, 'load', return_value=(fake_ids, [])), \
+                    patch.object(check, 'prepare', return_value=0.0), \
+                    patch.object(check, 'units', return_value=fake_units), \
+                    patch.object(ci, 'run_worker_unit', side_effect=crashed_worker):
+                code = ci.run_checks(path, stream=io.StringIO(), jobs=2)
+            report = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(code, 1)
+            self.assertEqual(report['status'], 'failed')
+            self.assertEqual(report['errors'][0]['test'], 'worker:mod_b')
+
+            def skipping_worker(unit, out_path, jobs):
+                name, tests, count = unit
+                if name == 'mod_a':
+                    return name, 0.1, count, {
+                        'tests_run': 1, 'failures': [], 'errors': [],
+                        'skipped': [{'test': 'mod_a.C.test_one', 'reason': 'missing tool'}],
+                        'expected_failures': [], 'unexpected_successes': [], 'output': '',
+                    }, ''
+                return ok_worker(unit, out_path, jobs)
+
+            with patch.object(ci, 'preflight', return_value={'problems': []}), \
+                    patch.object(check, 'load', return_value=(fake_ids, [])), \
+                    patch.object(check, 'prepare', return_value=0.0), \
+                    patch.object(check, 'units', return_value=fake_units), \
+                    patch.object(ci, 'run_worker_unit', side_effect=skipping_worker):
+                code = ci.run_checks(path, stream=io.StringIO(), jobs=2)
+            report = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(code, 1)
+            self.assertEqual(report['status'], 'failed')
+            self.assertEqual(report['unexpected_skips'][0]['test'], 'mod_a.C.test_one')
+
+    def test_parallel_ci_fails_when_worker_runs_fewer_tests_than_discovered(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'checks.json'
+            fake_ids = ['mod_a.C.test_one', 'mod_a.C.test_two']
+            fake_units = [('mod_a', fake_ids, 2)]
+
+            def short_worker(unit, out_path, jobs):
+                return 'mod_a', 0.1, 2, {
+                    'tests_run': 1, 'failures': [], 'errors': [], 'skipped': [],
+                    'expected_failures': [], 'unexpected_successes': [], 'output': '',
+                }, ''
+
+            with patch.object(ci, 'preflight', return_value={'problems': []}), \
+                    patch.object(check, 'load', return_value=(fake_ids, [])), \
+                    patch.object(check, 'prepare', return_value=0.0), \
+                    patch.object(check, 'units', return_value=fake_units), \
+                    patch.object(ci, 'run_worker_unit', side_effect=short_worker):
+                code = ci.run_checks(path, stream=io.StringIO(), jobs=2)
+            report = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(code, 1)
+            self.assertEqual(report['status'], 'failed')
+            self.assertEqual(report['errors'][0]['test'], 'ci.completeness')

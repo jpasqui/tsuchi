@@ -82,15 +82,20 @@ def build_program(program, flags, sources, extra_objects=()):
 
 def tls_archive():
     """Mbed TLS compiled once into build/obj/session-tls as an archive, so a program links only what it uses."""
+    from concurrent.futures import ThreadPoolExecutor
     out = BUILD / 'obj' / 'session-tls'
     out.mkdir(parents=True, exist_ok=True)
     config = ROOT / 'runtime' / 'https' / 'https_tls_config.h'
-    objects = []
+    clang = shutil.which('clang')
+    objects, todo = [], []
     for source in sorted((ROOT / 'third_party' / 'mbedtls-3.6.7' / 'library').glob('*.c')):
         obj = out / (source.stem + '.o')
         if not obj.exists() or obj.stat().st_mtime < max(source.stat().st_mtime, config.stat().st_mtime):
-            run([shutil.which('clang'), *TLS_FLAGS, '-std=c99', '-O1', '-D_CRT_SECURE_NO_WARNINGS', '-c', source, '-o', obj])
+            todo.append([clang, *TLS_FLAGS, '-std=c99', '-O1', '-D_CRT_SECURE_NO_WARNINGS', '-c', source, '-o', obj])
         objects.append(obj)
+    if todo:
+        with ThreadPoolExecutor(build_module.build_jobs()) as pool:
+            list(pool.map(run, todo))
     archive = out / 'mbedtls.lib'
     if not archive.exists() or archive.stat().st_mtime < max(obj.stat().st_mtime for obj in objects):
         archive.unlink(missing_ok=True)
@@ -100,16 +105,21 @@ def tls_archive():
 
 def lua_objects():
     """Lua compiled once into build/obj/lua-checked and reused. It checks how it is called, as the module's does not."""
+    from concurrent.futures import ThreadPoolExecutor
     out = BUILD / 'obj' / 'lua-checked'
     out.mkdir(parents=True, exist_ok=True)
-    objects = []
+    clang = shutil.which('clang')
+    objects, todo = [], []
     for source in sorted(LUA.glob('*.c')):
         if source.name in ('lua.c', 'luac.c'):
             continue
         obj = out / (source.stem + '.o')
         if not obj.exists() or obj.stat().st_mtime < source.stat().st_mtime:
-            run([shutil.which('clang'), '-std=c99', '-O1', '-DLUA_USE_APICHECK', '-c', source, '-o', obj])
+            todo.append([clang, '-std=c99', '-O1', '-DLUA_USE_APICHECK', '-c', source, '-o', obj])
         objects.append(obj)
+    if todo:
+        with ThreadPoolExecutor(build_module.build_jobs()) as pool:
+            list(pool.map(run, todo))
     return objects
 
 
@@ -124,17 +134,22 @@ OWN_LIBC = ['-ffreestanding', '-nostdlibinc', '-U_WIN32', '-I', LIBC / 'include'
 
 def script_lua_objects(own_library):
     """The framework's Lua, compiled once for this machine: on its C library, or on the framework's own."""
+    from concurrent.futures import ThreadPoolExecutor
     out = BUILD / 'obj' / ('lua-own' if own_library else 'lua-host')
     out.mkdir(parents=True, exist_ok=True)
     flags = ['-std=c99', '-O1', '-w', *(OWN_LIBC if own_library else []), *SCRIPT_CONFIG]
     newest = max(path.stat().st_mtime for path in (*LIBC.rglob('*'), ROOT / 'runtime' / 'lua' / 'tsuchi_luauser.h') if path.is_file())
     sources = [LUA / f'{name}.c' for name in SCRIPT_LUA] + ([LIBC / 'libc.c'] if own_library else [])
-    objects = []
+    clang = shutil.which('clang')
+    objects, todo = [], []
     for source in sources:
         obj = out / (source.stem + '.o')
         if not obj.exists() or obj.stat().st_mtime < max(source.stat().st_mtime, newest):
-            run([shutil.which('clang'), *flags, '-c', source, '-o', obj])
+            todo.append([clang, *flags, '-c', source, '-o', obj])
         objects.append(obj)
+    if todo:
+        with ThreadPoolExecutor(build_module.build_jobs()) as pool:
+            list(pool.map(run, todo))
     return objects
 
 
@@ -1108,18 +1123,23 @@ class Generated(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
 
     def test_the_real_table_has_what_the_base_uses(self):
-        for source in (*sorted(BASE.glob('*.cpp')), *sorted(GAME.glob('*.cpp')), CORE / 'hooks.cpp', CORE / 'reflection.cpp'):
-            run([shutil.which('clang++'), *CXX, *TLS_FLAGS, '-fsyntax-only', '-I', GEN / 'include', '-I', GEN / 'framework',
-                 '-I', BASE, '-I', CORE, '-I', GAME, source])
+        from concurrent.futures import ThreadPoolExecutor
+        compiler = shutil.which('clang++')
+        sources = (*sorted(BASE.glob('*.cpp')), *sorted(GAME.glob('*.cpp')), CORE / 'hooks.cpp', CORE / 'reflection.cpp')
+        commands = [[compiler, *CXX, *TLS_FLAGS, '-fsyntax-only', '-I', GEN / 'include', '-I', GEN / 'framework',
+                     '-I', BASE, '-I', CORE, '-I', GAME, source] for source in sources]
+        with ThreadPoolExecutor(build_module.build_jobs()) as pool:
+            list(pool.map(run, commands))
 
     @unittest.skipUnless(shutil.which('ld.lld'), 'needs ld.lld')
     def test_the_module_builds_for_the_game(self):
-        report = build_module.build(BUILD / 'module', reuse=True)
+        common = BUILD / 'obj' / 'module-common'
+        report = build_module.build(BUILD / 'module', reuse=True, common_objects=common)
         self.assertGreater(report['bytes'], 0x100)
         self.assertTrue((BUILD / 'module' / 'exefs' / 'subsdk9').read_bytes().startswith(b'NSO0'))
         # The build with the framework's own checks is another file, and far the larger: the checks are
         # in no part of the build people run.
-        checking = build_module.build(BUILD / 'check-module', selfcheck=True, reuse=True)
+        checking = build_module.build(BUILD / 'check-module', selfcheck=True, reuse=True, common_objects=common)
         self.assertGreater(checking['bytes'], report['bytes'] + 0x8000)
         self.assertNotIn(b'check.library', (BUILD / 'module' / 'exefs' / 'subsdk9').read_bytes())
 
