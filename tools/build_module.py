@@ -250,14 +250,17 @@ def builds_digest(root=ROOT):
     return hashed.hexdigest()
 
 
-def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False, code_access=True):
+def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False, code_access=True, common_objects=None):
     """`selfcheck` builds in the framework's own checks, which run in the game: never the build people run.
 
     `code_access=False` leaves out the code-write backend, which needs system calls the game's own main.npdm doesn't
     grant. A Switch 2 runs the game's own main.npdm, so the release's Switch 2 console files are this build.
 
     `reuse` keeps an object of the last build in `out` while its command and every file it was made from are as they
-    were (tools/object_cache.py); the checks ask for it. Without it every object is made again, as for a release."""
+    were (tools/object_cache.py); the checks ask for it. Without it every object is made again, as for a release.
+    `common_objects` is an optional folder shared across sibling builds (for example `subsdk9` and `subsdk1` in one
+    candidate build) for third-party and script-runtime objects whose compile flags do not depend on `selfcheck` or
+    `code_access`."""
     if not isinstance(name, str) or not re.fullmatch(r'subsdk[0-9]', name):
         raise ValueError('module name must be subsdk0 through subsdk9')
     if native_npdm is not None and not code_access:
@@ -278,6 +281,8 @@ def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False, c
     schema_identity.require_current(ROOT, identity)
     objects = out / 'obj'
     objects.mkdir(parents=True, exist_ok=True)
+    shared = Path(common_objects) if common_objects is not None else objects
+    shared.mkdir(parents=True, exist_ok=True)
     includes = [FRAMEWORK / 'target' / 'include', gen / 'include', gen / 'framework', FRAMEWORK / 'core',
                 FRAMEWORK / 'base', FRAMEWORK / 'game', FRAMEWORK / 'target', LUA_RUNTIME / 'mods', HTTPS / 'include', MBEDTLS / 'include', HTTPS, objects]
     sources = sorted((FRAMEWORK / 'core').glob('*.cpp')) + sorted((FRAMEWORK / 'base').glob('*.cpp'))
@@ -289,52 +294,56 @@ def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False, c
         roots_header.write_text(roots_text, encoding='utf-8')
     sources += sorted(HTTPS.glob('*.cpp'))
     sources += sorted((FRAMEWORK / 'target').glob('*.cpp')) + sorted((gen / 'framework').glob('*.cpp'))
-    built, jobs = [], []  # every object compiles on its own, so they compile at once, and link in this order
+    built, own_jobs, shared_jobs = [], [], []  # every object compiles on its own, so they compile at once, and link in this order
     checks = ['-DTSUCHI_SELFCHECK=1'] if selfcheck else []
     if not code_access:
         checks.append('-DTSUCHI_NATIVE_CODE_ACCESS=0')
     for source in sources:
         target = objects / f'{source.parent.name}_{source.stem}.o'
-        jobs.append([clang, *COMPILE, *checks, '-DMBEDTLS_CONFIG_FILE="https_tls_config.h"', *[f'-I{folder}' for folder in includes], '-c', source, '-o', target])
+        own_jobs.append([clang, *COMPILE, *checks, '-DMBEDTLS_CONFIG_FILE="https_tls_config.h"', *[f'-I{folder}' for folder in includes], '-c', source, '-o', target])
         built.append(target)
     tls_sources = sorted((MBEDTLS / 'library').glob('*.c'))
     for source in tls_sources:
-        target = objects / f'mbedtls_{source.stem}.o'
-        jobs.append([clang, *COMPILE_C, *HTTPS_CONFIG, '-c', source, '-o', target])
+        target = shared / f'mbedtls_{source.stem}.o'
+        shared_jobs.append([clang, *COMPILE_C, *HTTPS_CONFIG, '-c', source, '-o', target])
         built.append(target)
     sources += tls_sources
     # The script runtime: the bindings, which see the framework through its public headers and a few of its own,
     # then Lua itself and the C library it stands on.
+    script_includes = [folder for folder in includes[1:] if folder != objects]
     script_sources = sorted(LUA_RUNTIME.glob('*.cpp')) + sorted((LUA_RUNTIME / 'mods').glob('*.cpp')) + sorted((gen / 'lua').glob('*.cpp'))
     for source in script_sources:
-        target = objects / f'lua_{source.stem}.o'
-        jobs.append([clang, *COMPILE, *LUA_CONFIG, *[f'-I{folder}' for folder in includes[1:]], '-c', source, '-o', target])
+        target = shared / f'lua_{source.stem}.o'
+        shared_jobs.append([clang, *COMPILE, *LUA_CONFIG, *[f'-I{folder}' for folder in script_includes], '-c', source, '-o', target])
         built.append(target)
     c_sources = [LUA / f'{part}.c' for part in LUA_PARTS] + [LUA_RUNTIME / 'libc' / 'libc.c']
     for source in c_sources:
-        target = objects / f'c_{source.stem}.o'
-        jobs.append([clang, *COMPILE_C, *LUA_CONFIG, '-c', source, '-o', target])
+        target = shared / f'c_{source.stem}.o'
+        shared_jobs.append([clang, *COMPILE_C, *LUA_CONFIG, '-c', source, '-o', target])
         built.append(target)
     js_sources = sorted(JS_RUNTIME.glob('*.cpp')) + sorted((gen / 'javascript').glob('*.cpp'))
     for source in js_sources:
-        target = objects / f'js_{source.stem}.o'
-        jobs.append([clang, *COMPILE, *QUICKJS_CONFIG, f'-I{JS_RUNTIME}', '-isystem', QUICKJS,
-             *[f'-I{folder}' for folder in includes[1:]], '-c', source, '-o', target])
+        target = shared / f'js_{source.stem}.o'
+        shared_jobs.append([clang, *COMPILE, *QUICKJS_CONFIG, f'-I{JS_RUNTIME}', '-isystem', QUICKJS,
+             *[f'-I{folder}' for folder in script_includes], '-c', source, '-o', target])
         built.append(target)
     quick_sources = [QUICKJS / (part + '.c') for part in QUICKJS_PARTS]
     for source in quick_sources:
-        target = objects / f'quickjs_{source.stem}.o'
-        jobs.append([clang, *COMPILE_C, *QUICKJS_CONFIG, '-c', source, '-o', target])
+        target = shared / f'quickjs_{source.stem}.o'
+        shared_jobs.append([clang, *COMPILE_C, *QUICKJS_CONFIG, '-c', source, '-o', target])
         built.append(target)
     sources += js_sources + quick_sources
-    jumps = objects / 'setjmp.o'
-    jobs.append([clang, '--target=aarch64-none-elf', '-c', LUA_RUNTIME / 'libc' / 'setjmp_aarch64.S', '-o', jumps])
+    jumps = shared / 'setjmp.o'
+    shared_jobs.append([clang, '--target=aarch64-none-elf', '-c', LUA_RUNTIME / 'libc' / 'setjmp_aarch64.S', '-o', jumps])
     built.append(jumps)
     sources += script_sources + c_sources
-    start = objects / 'start.o'
-    jobs.append([clang, '--target=aarch64-none-elf', '-c', FRAMEWORK / 'target' / 'start.S', '-o', start])
+    start = shared / 'start.o'
+    shared_jobs.append([clang, '--target=aarch64-none-elf', '-c', FRAMEWORK / 'target' / 'start.S', '-o', start])
+    own_compile = compile_reused if reuse else run
+    shared_compile = compile_reused if (reuse or common_objects is not None) else run
     with ThreadPoolExecutor(build_jobs()) as pool:
-        list(pool.map(compile_reused if reuse else run, jobs))
+        list(pool.map(lambda pair: pair[0](pair[1]),
+                      [(own_compile, job) for job in own_jobs] + [(shared_compile, job) for job in shared_jobs]))
     elf = objects / 'tsuchi.pending.elf'
     # A worktree path can put hundreds of object paths beyond Windows' command
     # line limit. LLVM accepts the same arguments through a UTF-8 response file.

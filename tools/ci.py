@@ -7,8 +7,10 @@ Windows TLS harness, which remains an explicit entry in the result report.
 Documentation is built separately with npm ci and npm run build in site/.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import importlib
 import importlib.metadata
+import io
 import json
 import os
 from pathlib import Path
@@ -16,6 +18,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -73,28 +76,161 @@ def preflight():
     return {'problems': problems, 'tools': tools, 'dependencies': dependencies}
 
 
-def result_report(result, host_platform):
+def report_from_records(records, host_platform):
+    """Build the format-1 CI report from raw test outcome lists."""
     allowed = expected_skips(host_platform)
-    skipped = [{'test': test.id(), 'reason': reason,
-                'expected': allowed.get(test.id()) == reason} for test, reason in result.skipped]
+    skipped = [{'test': entry['test'], 'reason': entry['reason'],
+                'expected': allowed.get(entry['test']) == entry['reason']} for entry in records['skipped']]
     unexpected = [entry for entry in skipped if not entry['expected']]
-    passed = result.wasSuccessful() and not unexpected and result.testsRun > 0
+    failures = list(records['failures'])
+    errors = list(records['errors'])
+    unexpected_successes = list(records['unexpected_successes'])
+    tests_run = int(records['tests_run'])
+    passed = not failures and not errors and not unexpected_successes and not unexpected and tests_run > 0
     return {
         'status': 'passed' if passed else 'failed',
-        'tests_run': result.testsRun,
-        'failures': [{'test': test.id(), 'traceback': detail[-12000:]} for test, detail in result.failures],
-        'errors': [{'test': test.id(), 'traceback': detail[-12000:]} for test, detail in result.errors],
+        'tests_run': tests_run,
+        'failures': failures,
+        'errors': errors,
         'skipped': skipped,
         'unexpected_skips': unexpected,
-        'expected_failures': [{'test': test.id(), 'traceback': detail[-12000:]}
-                              for test, detail in result.expectedFailures],
-        'unexpected_successes': [test.id() for test in result.unexpectedSuccesses],
+        'expected_failures': list(records['expected_failures']),
+        'unexpected_successes': unexpected_successes,
         'allowed_skips': allowed,
     }
 
 
-def run_checks(report_path, suite=None, stream=None):
-    """Run discovery once and write preflight or test results as JSON."""
+def records_from_result(result):
+    return {
+        'tests_run': result.testsRun,
+        'failures': [{'test': test.id(), 'traceback': detail[-12000:]} for test, detail in result.failures],
+        'errors': [{'test': test.id(), 'traceback': detail[-12000:]} for test, detail in result.errors],
+        'skipped': [{'test': test.id(), 'reason': reason} for test, reason in result.skipped],
+        'expected_failures': [{'test': test.id(), 'traceback': detail[-12000:]}
+                              for test, detail in result.expectedFailures],
+        'unexpected_successes': [test.id() for test in result.unexpectedSuccesses],
+    }
+
+
+def result_report(result, host_platform):
+    return report_from_records(records_from_result(result), host_platform)
+
+
+def _worker_environment(jobs):
+    import check
+    env = check.environment()
+    if jobs > 1:
+        # Keep parallel test workers from over-subscribing the machine while prepare() and packaging use full jobs.
+        current = env.get('TSUCHI_BUILD_JOBS')
+        if current is None or (current.isascii() and current.isdecimal() and int(current) > 2):
+            env['TSUCHI_BUILD_JOBS'] = '2'
+    return env
+
+
+def run_worker_unit(unit, out_path, jobs):
+    name, tests, count = unit
+    started = time.perf_counter()
+    command = [sys.executable, str(Path(__file__).resolve()), '--worker', str(out_path), *tests]
+    completed = subprocess.run(command, cwd=ROOT, env=_worker_environment(jobs),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    seconds = time.perf_counter() - started
+    raw_output = completed.stdout.decode('utf-8', errors='replace')
+    if completed.returncode != 0 or not out_path.is_file():
+        return name, seconds, count, None, raw_output
+    try:
+        data = json.loads(out_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return name, seconds, count, None, raw_output
+    return name, seconds, count, data, data.get('output', raw_output)
+
+
+def run_parallel_suite(jobs, stream):
+    """Run all discovered checks in parallel using check.py's isolation rules, collecting strict results."""
+    import check
+    out = stream or sys.stdout
+    ids, errors = check.load([])
+    if errors:
+        return {
+            'tests_run': 0, 'failures': [],
+            'errors': [{'test': 'discovery', 'traceback': '\n'.join(errors)[-12000:]}],
+            'skipped': [], 'expected_failures': [], 'unexpected_successes': [],
+        }
+    if not ids:
+        return {
+            'tests_run': 0, 'failures': [], 'errors': [],
+            'skipped': [], 'expected_failures': [], 'unexpected_successes': [],
+        }
+    try:
+        print(f'prepared the shared builds in {check.prepare():.0f}s', file=out, flush=True)
+    except Exception as error:
+        print(f'preparing the shared builds failed: {error}', file=out, flush=True)
+    try:
+        last = json.loads(check.TIMES.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        last = {}
+    todo = check.units(ids)
+    # Without prior timings (as on a fresh CI runner), launch the heavy TOGETHER groups first so they never land in the tail.
+    together_count = sum(1 for group in check.TOGETHER
+                         if any(any(t == n or t.startswith(n + '.') for n in group) for t in ids))
+    todo = [unit for _, unit in sorted(
+        enumerate(todo),
+        key=lambda pair: (
+            0 if (not last and pair[0] < together_count) else 1,
+            -last.get(pair[1][0], float('inf')),
+            -pair[1][2],
+            pair[1][0],
+        ),
+    )]
+    merged = {
+        'tests_run': 0, 'failures': [], 'errors': [],
+        'skipped': [], 'expected_failures': [], 'unexpected_successes': [],
+    }
+    failed_logs = []
+    with tempfile.TemporaryDirectory(prefix='tsuchi-ci-') as folder:
+        base = Path(folder)
+        with ThreadPoolExecutor(max(1, jobs)) as pool:
+            running = [pool.submit(run_worker_unit, unit, base / f'worker-{index}.json', jobs)
+                       for index, unit in enumerate(todo)]
+            for done, future in enumerate(as_completed(running), 1):
+                name, seconds, count, data, text = future.result()
+                if data is None:
+                    merged['errors'].append({'test': f'worker:{name}', 'traceback': text[-12000:]})
+                    failed_logs.append((name, text))
+                    status = 'FAIL'
+                else:
+                    merged['tests_run'] += int(data.get('tests_run', 0))
+                    for key in ('failures', 'errors', 'skipped', 'expected_failures', 'unexpected_successes'):
+                        merged[key].extend(data.get(key, []))
+                    unit_bad = bool(data.get('failures') or data.get('errors') or data.get('unexpected_successes'))
+                    if unit_bad:
+                        failed_logs.append((name, text))
+                    status = 'FAIL' if unit_bad else 'ok  '
+                print(f'{status} {seconds:6.1f}s  [{done}/{len(todo)}]  {name} ({count})', file=out, flush=True)
+    if merged['tests_run'] != len(ids) and not merged['errors']:
+        merged['errors'].append({
+            'test': 'ci.completeness',
+            'traceback': f'Expected {len(ids)} discovered checks to run, but workers reported {merged["tests_run"]}.',
+        })
+    for name, text in failed_logs:
+        print(f'\n{"=" * 70}\n{name}\n{"=" * 70}\n{text}', file=out, flush=True)
+    return merged
+
+
+def run_worker(out_path, tests):
+    sys.path.insert(0, str(ROOT / 'tests'))
+    buffer = io.StringIO()
+    loader = unittest.TestLoader()
+    suite = loader.loadTestsFromNames(tests)
+    result = unittest.TextTestRunner(stream=buffer, verbosity=2).run(suite)
+    payload = records_from_result(result)
+    payload['output'] = buffer.getvalue()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload), encoding='utf-8')
+    return 0
+
+
+def run_checks(report_path, suite=None, stream=None, jobs=None):
+    """Run checks once and write preflight or test results as JSON."""
     started = time.monotonic()
     report = {'format': 1, 'python': platform.python_version(), 'platform': sys.platform,
               'build_jobs': os.environ.get('TSUCHI_BUILD_JOBS'),
@@ -108,16 +244,19 @@ def run_checks(report_path, suite=None, stream=None):
             print(problem, file=stream or sys.stderr)
     else:
         try:
-            if suite is None:
-                suite = unittest.defaultTestLoader.discover(str(ROOT / 'tests'), pattern='test_*.py')
-            result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
-            report.update(result_report(result, sys.platform))
+            if suite is not None:
+                result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
+                report.update(result_report(result, sys.platform))
+            else:
+                workers = max(1, jobs if jobs is not None else (os.cpu_count() or 4))
+                records = run_parallel_suite(workers, stream)
+                report.update(report_from_records(records, sys.platform))
             code = 0 if report['status'] == 'passed' else 1
             if report['unexpected_skips']:
                 names = ', '.join(entry['test'] for entry in report['unexpected_skips'])
                 print('CI failed because required checks were skipped: ' + names,
                       file=stream or sys.stderr)
-            if not result.testsRun:
+            if not report['tests_run']:
                 print('CI failed because no checks ran', file=stream or sys.stderr)
         except Exception as error:
             report.update(status='runner_failed', runner_error=type(error).__name__ + ': ' + str(error))
@@ -132,8 +271,14 @@ def run_checks(report_path, suite=None, stream=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path, default=ROOT / 'build/ci/checks.json')
+    parser.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 4,
+                        help='worker processes at once (default: one per core)')
+    parser.add_argument('--worker', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('tests', nargs='*', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    return run_checks(args.report)
+    if args.worker is not None:
+        return run_worker(args.worker, args.tests)
+    return run_checks(args.report, jobs=args.jobs)
 
 
 if __name__ == '__main__':

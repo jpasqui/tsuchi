@@ -9,7 +9,7 @@ class ShaderTargetLifetimes(unittest.TestCase):
         checks.Generated.setUpClass()
 
     def test_renderer_custody_parameter_copies_and_reentry(self):
-        program = checks.Generated().objects_program("t4-objects")
+        program = checks.Generated().objects_program()
         checks.run([program, checks.ROOT / "tests/game/objects.lua", "--shader-targets"])
 
 

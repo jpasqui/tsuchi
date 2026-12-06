@@ -47,14 +47,16 @@ To reproduce the stricter CI gate, run:
 python tools/check.py --ci --report build/ci/checks.json
 ```
 
-The runner checks required tools before it runs the full suite. The Windows job requires every
-test to run. On another host, only the named Windows TLS check may be skipped, and the JSON
-report records that exception. Any other skipped test fails CI. Windows TLS checks need
-OpenSSL. The resolver checks Git for Windows and `PATH`, or uses the file named by
-`TSUCHI_OPENSSL` when that override is set.
+The runner checks required tools before it runs the full suite side by side in parallel workers,
+merging every worker's test results into the JSON report and failing if any worker crashes or
+leaves checks unrun. The Windows job requires every test to run. On another host, only the named
+Windows TLS check may be skipped, and the JSON report records that exception. Any other skipped
+test fails CI. Windows TLS checks need OpenSSL. The resolver checks Git for Windows and `PATH`, or
+uses the file named by `TSUCHI_OPENSSL` when that override is set.
 
-A clean checkout compiles several host fixtures and both ARM64 modules, so the complete gate
-can take tens of minutes. The host job allows 90 minutes for checks and candidate packaging.
+A clean checkout compiles several host fixtures and both ARM64 modules. On GitHub Actions, LLVM is
+cached by its pinned installer hash and the build runs with `TSUCHI_BUILD_JOBS=4`. The host job
+allows 90 minutes for checks and candidate packaging.
 
 To build the module or docs separately, use `python tools/build_module.py` and
 `npm --prefix site run build`. Set `TSUCHI_BUILD_JOBS` to a positive integer when you need to
