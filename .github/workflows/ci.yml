@@ -31,7 +31,6 @@ jobs:
     env:
       TSUCHI_BUILD_JOBS: '4'
       TSUCHI_CC_WRAPPER: 'sccache'
-      SCCACHE_DIR: ${{ runner.temp }}/sccache-cache
       SCCACHE_CACHE_SIZE: '2G'
       PYTHONUTF8: '1'
       TSUCHI_RELEASE_TAG: ${{ inputs.release_tag }}

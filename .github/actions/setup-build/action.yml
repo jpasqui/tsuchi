@@ -58,7 +58,9 @@ runs:
     - name: Add sccache to PATH (Linux)
       if: runner.os == 'Linux'
       shell: bash
-      run: echo "$RUNNER_TEMP/sccache-bin" >> "$GITHUB_PATH"
+      run: |
+        echo "$RUNNER_TEMP/sccache-bin" >> "$GITHUB_PATH"
+        echo "SCCACHE_DIR=$RUNNER_TEMP/sccache-cache" >> "$GITHUB_ENV"
 
     - name: Cache LLVM 22.1.1 (Windows)
       if: runner.os == 'Windows'
