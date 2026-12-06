@@ -7,7 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from gen import c_header, js_binding, load, service_glue, typescript
-from test_all import CXX, EXE, run
+from test_all import CXX, EXE, build_program, run
 from test_lua_u64 import precision_service
 import quickjs_build
 
@@ -28,15 +28,15 @@ class JavaScript(unittest.TestCase):
             if not path.exists() or path.read_text(encoding='utf-8') != text:
                 path.write_text(text, encoding='utf-8', newline='\n')
         cls.programs = {}
+        sources = [ROOT / 'framework/core' / (n + '.cpp') for n in ('registry','ids','frame')]
+        sources += sorted((cls.out / 'framework').glob('*.cpp')) + sorted((cls.out / 'javascript').glob('*.cpp'))
+        sources += [p for p in sorted((ROOT / 'runtime/javascript').glob('*.cpp')) if p.name != 'script_mods.cpp']
+        sources += [ROOT / 'tests/host/no_dynamic_hooks.cpp', ROOT / 'tests/javascript/fake_host.cpp', ROOT / 'framework/target/uint128.cpp']
+        flags = [*CXX, '-I', cls.out / 'include', '-I', cls.out / 'framework',
+                 '-I', ROOT / 'framework/core', '-I', ROOT / 'runtime/javascript', '-isystem', quickjs_build.QUICKJS]
         for own in (False, True):
             program = cls.out / ('host-' + str(own) + EXE)
-            sources = [ROOT / 'framework/core' / (n + '.cpp') for n in ('registry','ids','frame')]
-            sources += sorted((cls.out / 'framework').glob('*.cpp')) + sorted((cls.out / 'javascript').glob('*.cpp'))
-            sources += [p for p in sorted((ROOT / 'runtime/javascript').glob('*.cpp')) if p.name != 'script_mods.cpp']
-            sources += [ROOT / 'tests/host/no_dynamic_hooks.cpp', ROOT / 'tests/javascript/fake_host.cpp', ROOT / 'framework/target/uint128.cpp']
-            run([shutil.which('clang++'), *CXX, '-I', cls.out / 'include', '-I', cls.out / 'framework',
-                 '-I', ROOT / 'framework/core', '-I', ROOT / 'runtime/javascript', '-isystem', quickjs_build.QUICKJS,
-                 *sources, *quickjs_build.objects(own), '-o', program])
+            build_program(program, flags, sources, quickjs_build.objects(own))
             cls.programs[own] = program
 
     def test_combat_events_errors_defaults_flags_and_cleanup(self):
@@ -75,10 +75,10 @@ class JavaScript(unittest.TestCase):
         sources += sorted((GEN / 'javascript').glob('*.cpp'))
         sources += [p for p in (ROOT / 'runtime/javascript').glob('*.cpp') if p.name != 'script_mods.cpp']
         sources += [ROOT / 'tests/host/no_dynamic_hooks.cpp', ROOT / 'tests/javascript/reflect_host.cpp', ROOT / 'framework/target/uint128.cpp']
-        run([shutil.which('clang++'), *CXX, '-I', GEN / 'include', '-I', fixture / 'framework',
-             '-I', GEN / 'framework', '-I', BASE, '-I', CORE, '-I', ROOT / 'tests/base',
-             '-I', ROOT / 'runtime/javascript', '-isystem', quickjs_build.QUICKJS,
-             *sources, *quickjs_build.objects(), '-o', program])
+        flags = [*CXX, '-I', GEN / 'include', '-I', fixture / 'framework',
+                 '-I', GEN / 'framework', '-I', BASE, '-I', CORE, '-I', ROOT / 'tests/base',
+                 '-I', ROOT / 'runtime/javascript', '-isystem', quickjs_build.QUICKJS]
+        build_program(program, flags, sources, quickjs_build.objects())
         run([program, ROOT / 'tests/javascript/reflect.js'])
 
     def script(self, source):

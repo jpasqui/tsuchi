@@ -73,7 +73,8 @@ def build_program(program, flags, sources, extra_objects=()):
     # A worktree adds enough path text for the full framework's link to exceed
     # Windows' command-line limit. LLVM reads the same arguments from a file.
     response = out / 'link.rsp'
-    arguments = [*objects, *extra_objects, '-o', program]
+    linker_flags = ['-fuse-ld=lld'] if (sys.platform != 'win32' and shutil.which('ld.lld')) else []
+    arguments = [*linker_flags, *objects, *extra_objects, '-o', program]
     response.write_text('\n'.join('"' + str(value).replace('\\', '/').replace('"', '\\"') + '"'
                                   for value in arguments) + '\n', encoding='utf-8')
     run([compiler, '@' + str(response)])
@@ -1251,8 +1252,8 @@ class Generated(unittest.TestCase):
                    ROOT / 'tests' / 'host' / 'fake_host.cpp']
         sources += sorted((GEN / 'framework').glob('*.cpp')) + sorted((GEN / 'lua').glob('*.cpp'))
         program = BUILD / f'combat_host{EXE}'
-        run([shutil.which('clang++'), *CXX, '-I', GEN / 'include', '-I', GEN / 'framework', '-I', CORE,
-             '-I', ROOT / 'runtime' / 'lua', '-I', LUA, *sources, *lua_objects(), '-o', program])
+        flags = [*CXX, '-I', GEN / 'include', '-I', GEN / 'framework', '-I', CORE, '-I', ROOT / 'runtime' / 'lua', '-I', LUA]
+        build_program(program, flags, sources, lua_objects())
         run([program, ROOT / 'tests' / 'host' / 'combat.lua'])
 
     def test_the_reference_page_follows_the_layout(self):
