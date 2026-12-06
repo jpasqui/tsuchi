@@ -332,6 +332,7 @@ constants:
   save_kinds: 7
   generators_built: 1
   generator_added: 65536
+  placement_build_lists: 1
   ai_stream_version: 8626647834
   mutex_ready: 1
   shader_map_registered: 1
@@ -1223,6 +1224,7 @@ structs:
       fix_delta: 1648
       min_delta: 780
       max_delta: 784
+      placement_lists: 1104
   engine:
     fields:
       flags: 1956

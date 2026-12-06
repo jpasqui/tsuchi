@@ -7,7 +7,7 @@
     const uint64_t set_type = fake::object(u"PlaceListHolder", w.root), settings_type = fake::object(u"PlaceSettings", w.root);
     fake::field(set_type, u"AssetList", u"ArrayProperty", int32_t(list_reads.held_at), 0x10, fake::loose_field(u"ObjectProperty", 8, list_type));
     fake::field(settings_type, u"ActorPlacementInfoListAssetsCache", u"ArrayProperty", int32_t(list_reads.settings_at), 0x10, fake::loose_field(u"ObjectProperty", 8, set_type));
-    CHECK(list_reads.rows_at == uint32_t(kRowsAt));
+    CHECK(list_reads.rows_at == uint32_t(kRowsAt) && uint64_t(t::world_settings::placement_lists) == list_reads.settings_at);
     const auto array_of = [&](uint64_t at, std::vector<uint64_t> items) {
         const uint64_t data = fake::memory(items.size() * 8 + 8);
         for (size_t i = 0; i < items.size(); ++i) fake::put(data + i * 8, items[i]);
@@ -33,6 +33,7 @@
     const uint64_t cave = fake::object(u"Cave_P", world_type, 0x100), level = fake::object(u"PersistentLevel", w.root, 0x100), playing = fake::memory(0x100);
     fake::put(cave + t::object::outer, fake::object(u"/G/Cave_P", w.root, 0x40));
     fake::put(cave + t::world::persistent_level, level), fake::put(level + t::engine_level::owning_world, cave), fake::put(level + t::engine_level::world_settings, settings);
+    fake::put(settings + t::object::outer, level);
     fake::put<uint8_t>(playing + t::actor_play::state, uint8_t(t::constant::actor_play_state_mask));
     array_of(level + t::engine_level::actors, {playing});
     keeper = keeper_of(0, true);
@@ -114,6 +115,25 @@
     CHECK(told("[change.c] maps: the placement list /G/C/Objects has no row 99999 as the game reads it for /G/Cave_P, so none of this mod's changes to the list were made\n") &&
           !told("[change.c] maps: /G/C/Objects, row") && !told("change.c changes it too"));
     CHECK(told("[change.d] maps: /G/Cave_P has no placement list /G/C/Missing, so the changes to it were not made\n") && !told("[change.e]"));
+    // 2.0.0's builder is given no world: the lists come where the world was, and the world is the one whose settings
+    // hold them. Lists that no world's settings hold are read as they are, and the framework's log says why.
+    {
+        t::cells[t::constant::placement_build_lists.index] = 1;
+        const auto build_given_lists = [&](uint64_t lists) {
+            list_reads.log.clear(), logged.lines.clear();
+            thunks::call(tsuchi_hook_target(tsuchi::kCodeSiteThunk | t::code_site::placement_build.number), keeper, lists, uint64_t(0));
+            return list_reads.log;
+        };
+        CHECK(build_given_lists(settings + list_reads.settings_at) == "build: 7001@111/111 7003@300/300 " && unchanged() &&
+              told("[change.b] maps: /G/C/Objects, row 28673 was moved as the game read the list for /G/Cave_P\n"));
+        const uint32_t unknown = tsuchi::placement_change_counts().worlds_unknown;
+        const uint64_t loose = fake::memory(0x40);
+        array_of(loose, {holder});
+        CHECK(build_given_lists(loose) == "build: 7001@10/10 7002@20/20 7003@30/30 7101@40/40 " && unchanged() && !told("[change.") &&
+              told("maps: the game built a map from placement lists whose world could not be found, so no mod's changes were made to them\n"));
+        CHECK(tsuchi::placement_change_counts().worlds_unknown == unknown + 1);
+        t::cells[t::constant::placement_build_lists.index] = 2;
+    }
     // The read itself, as the game's reader has it: the moved row's transforms, both, with its turn and its scale.
     {
         CHECK(fake::get<int32_t>(objects + kRowsAt + t::array::count) == 3);

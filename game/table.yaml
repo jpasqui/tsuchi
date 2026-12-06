@@ -371,6 +371,8 @@ constants:
   save_kinds: 7                     # the game instance's current saves: config, story, quest, report, map fog, generators, player
   generators_built: 1               # what a generator keeper's `built` holds once the map's generators are made and their actors spawned
   generator_added: 0x10000          # set in the flags of a generator given to a map that is running
+  placement_build_lists: 2          # which argument of placement_build holds the lists of lists, the keeper being 0: here the
+                                    # world comes first; a build whose builder is given no world has them in 1
   ai_stream_version: 0x20230331A    # the version an AI part's values are written at now
   mutex_ready: 1                    # a system lock's `state` once it is set up
   shader_map_registered: 0x1        # the bit of a shader map's `flags` that says the engine finds it by its hash
@@ -1260,7 +1262,8 @@ structs:
              seconds: 0x598, real_seconds: 0x5A0, delta_seconds: 0x5A8}  # its clocks, as floats
   world_settings:
     fields: {fix_delta: 0x668,        # the entry of its function table that clamps a frame's length; see fix_delta
-             min_delta: 0x30C, max_delta: 0x310}  # the two limits, before the world's own dilation of time
+             min_delta: 0x30C, max_delta: 0x310,  # the two limits, before the world's own dilation of time
+             placement_lists: 0x450}  # ActorPlacementInfoListAssetsCache, the lists of lists; reflection checks it
   engine:
     fields: {flags: 0x7A4,            # see engine_fixed_rate
              fixed_rate: 0x7A8,       # the frame rate the engine is held to, a float
@@ -2480,6 +2483,7 @@ code_sites:
   # An action marker (a prompt such as "Ride") projects its actor and sets its place in the viewport itself: (marker).
   action_marker_place: {address: 0x02219A30, instruction: 0xD102C3FF, args: [pointer]}
   # A map's generators are made from its placement lists: (keeper, world, the world settings' array of lists of lists).
+  # 2.0.0 drops the world: (keeper, the array). placement_build_lists says which a build has.
   # The game reads each row as it copies it to a generator. Only this and placement_restore read the rows.
   placement_build: {address: 0x01C013B0, instruction: 0xFC180FEA, args: [pointer, pointer, pointer]}
   # A map's generators are made from the save's record of them: (keeper, world, 1 to skip reading the save again) ->
