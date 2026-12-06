@@ -17,7 +17,7 @@ def objects(own=False):
     out.mkdir(parents=True, exist_ok=True)
     config = ['-std=c99', '-O1', '-w', '-DTSUCHI_QUICKJS', '-Dalloca=__builtin_alloca', '-DCONFIG_VERSION="2025-09-13"']
     if own:
-        config += ['-ffreestanding', '-nostdlibinc', '-U_WIN32', '-I', libc / 'include', '-include', libc / 'host_names.h']
+        config += ['-ffreestanding', '-nostdlibinc', '-U_WIN32', '-U__linux__', '-I', libc / 'include', '-include', libc / 'host_names.h']
     elif sys.platform == 'win32': config += ['-I', ROOT / 'runtime/javascript/host']
     else: config += ['-D_GNU_SOURCE']
     sources = [QUICKJS / (p + '.c') for p in PARTS] + ([libc / 'libc.c'] if own else [])
