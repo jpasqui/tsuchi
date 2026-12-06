@@ -250,3 +250,36 @@ class CIRunner(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(report['status'], 'failed')
             self.assertEqual(report['errors'][0]['test'], 'ci.completeness')
+
+    def test_only_and_no_prepare_filter_parallel_ci(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'checks.json'
+            fake_ids = ['test_host_tools.HostTools.test_one']
+            fake_units = [('test_host_tools', fake_ids, 1)]
+
+            def ok_worker(unit, out_path, jobs):
+                return unit[0], 0.1, unit[2], {
+                    'tests_run': 1, 'failures': [], 'errors': [], 'skipped': [],
+                    'expected_failures': [], 'unexpected_successes': [], 'output': '',
+                }, ''
+
+            with patch.object(ci, 'preflight', return_value={'problems': []}), \
+                    patch.object(check, 'load', return_value=(fake_ids, [])) as load_mock, \
+                    patch.object(check, 'prepare') as prep_mock, \
+                    patch.object(check, 'units', return_value=fake_units), \
+                    patch.object(ci, 'run_worker_unit', side_effect=ok_worker):
+                code = ci.main(['--report', str(path), '--only', 'test_host_tools', '--no-prepare'])
+            self.assertEqual(code, 0)
+            load_mock.assert_called_once_with(['test_host_tools'])
+            prep_mock.assert_not_called()
+
+    def test_compiler_wrapper_wraps_only_single_object_clang_compiles(self):
+        import object_cache
+        with patch.dict(os.environ, {'TSUCHI_CC_WRAPPER': 'sccache'}), \
+                patch.object(object_cache.shutil, 'which', return_value='/usr/bin/sccache'):
+            self.assertEqual(object_cache.wrap_compile(['clang++', '-c', 'a.cpp', '-o', 'a.o']),
+                             ['/usr/bin/sccache', 'clang++', '-c', 'a.cpp', '-o', 'a.o'])
+            self.assertEqual(object_cache.wrap_compile(['clang++', 'a.o', '-o', 'a.exe']),
+                             ['clang++', 'a.o', '-o', 'a.exe'])
+            self.assertEqual(object_cache.wrap_compile(['python', '-c', 'print(1)']),
+                             ['python', '-c', 'print(1)'])

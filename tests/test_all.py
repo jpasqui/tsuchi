@@ -40,7 +40,7 @@ EXE = '.exe' if sys.platform == 'win32' else ''
 
 
 def run(command):
-    result = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    result = subprocess.run(object_cache.wrap_compile(command), capture_output=True, text=True)
     if result.returncode:
         raise AssertionError(f'{" ".join(str(c) for c in command[:3])} ...\n{result.stdout}{result.stderr}')
     return result

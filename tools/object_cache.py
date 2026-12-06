@@ -71,6 +71,17 @@ def current(command, cwd=None):
         return False
 
 
+def wrap_compile(command):
+    """Prepend TSUCHI_CC_WRAPPER (such as sccache) to single-object clang compile commands when configured."""
+    command = [str(part) for part in command]
+    wrapper = os.environ.get('TSUCHI_CC_WRAPPER', '').strip()
+    if wrapper and command and '-c' in command and Path(command[0]).stem.lower() in ('clang', 'clang++'):
+        resolved = shutil.which(wrapper)
+        if resolved:
+            return [resolved, *command]
+    return command
+
+
 def compile(command, cwd=None):
     """Runs the compile command unless its object is current. Returns the completed process, or None when it was kept.
 
@@ -83,7 +94,7 @@ def compile(command, cwd=None):
     stamp, depfile = obj.with_name(obj.name + '.cmd'), obj.with_name(obj.name + '.d')
     stamp.unlink(missing_ok=True)  # first: an object half made by a stopped run is never taken for current
     obj.parent.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run([*command, '-MMD', '-MF', str(depfile)], capture_output=True, text=True, cwd=cwd)
+    result = subprocess.run([*wrap_compile(command), '-MMD', '-MF', str(depfile)], capture_output=True, text=True, cwd=cwd)
     if result.returncode:
         raise subprocess.CalledProcessError(result.returncode, command, result.stdout, result.stderr)
     stamp.write_text(json.dumps({'command': command, 'cwd': str(cwd or os.getcwd()), 'compiler': _compiler_identity(command[0])}),

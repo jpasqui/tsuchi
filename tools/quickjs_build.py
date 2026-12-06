@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import build_module
+import object_cache
 ROOT = Path(__file__).resolve().parents[1]
 QUICKJS = ROOT / 'third_party/quickjs-2025-09-13'
 PARTS = ('quickjs', 'cutils', 'libregexp', 'libunicode', 'dtoa')
@@ -29,7 +30,7 @@ def objects(own=False):
         result.append(target)
 
     def compile_one(command):
-        ran = subprocess.run(command, capture_output=True, text=True)
+        ran = subprocess.run(object_cache.wrap_compile(command), capture_output=True, text=True)
         if ran.returncode: raise AssertionError(ran.stdout + ran.stderr)
 
     if todo:

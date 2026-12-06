@@ -65,7 +65,8 @@ def build_jobs():
 
 
 def run(command):
-    result = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    import object_cache
+    result = subprocess.run(object_cache.wrap_compile(command), capture_output=True, text=True)
     if result.returncode:
         sys.exit(f'{Path(str(command[0])).name} failed:\n{result.stdout}{result.stderr}')
 

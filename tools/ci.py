@@ -73,6 +73,9 @@ def preflight():
     value = os.environ.get('TSUCHI_BUILD_JOBS')
     if value is not None and (not value.isascii() or not value.isdecimal() or int(value) < 1):
         problems.append('TSUCHI_BUILD_JOBS must be a positive integer')
+    wrapper = os.environ.get('TSUCHI_CC_WRAPPER', '').strip()
+    if wrapper and not shutil.which(wrapper):
+        problems.append('TSUCHI_CC_WRAPPER could not be found: ' + wrapper)
     return {'problems': problems, 'tools': tools, 'dependencies': dependencies}
 
 
@@ -144,11 +147,11 @@ def run_worker_unit(unit, out_path, jobs):
     return name, seconds, count, data, data.get('output', raw_output)
 
 
-def run_parallel_suite(jobs, stream):
-    """Run all discovered checks in parallel using check.py's isolation rules, collecting strict results."""
+def run_parallel_suite(jobs, stream, names=None, do_prepare=True):
+    """Run discovered checks in parallel using check.py's isolation rules, collecting strict results."""
     import check
     out = stream or sys.stdout
-    ids, errors = check.load([])
+    ids, errors = check.load(names or [])
     if errors:
         return {
             'tests_run': 0, 'failures': [],
@@ -160,10 +163,11 @@ def run_parallel_suite(jobs, stream):
             'tests_run': 0, 'failures': [], 'errors': [],
             'skipped': [], 'expected_failures': [], 'unexpected_successes': [],
         }
-    try:
-        print(f'prepared the shared builds in {check.prepare():.0f}s', file=out, flush=True)
-    except Exception as error:
-        print(f'preparing the shared builds failed: {error}', file=out, flush=True)
+    if do_prepare:
+        try:
+            print(f'prepared the shared builds in {check.prepare():.0f}s', file=out, flush=True)
+        except Exception as error:
+            print(f'preparing the shared builds failed: {error}', file=out, flush=True)
     try:
         last = json.loads(check.TIMES.read_text(encoding='utf-8'))
     except (OSError, ValueError):
@@ -229,7 +233,7 @@ def run_worker(out_path, tests):
     return 0
 
 
-def run_checks(report_path, suite=None, stream=None, jobs=None):
+def run_checks(report_path, suite=None, stream=None, jobs=None, names=None, do_prepare=True):
     """Run checks once and write preflight or test results as JSON."""
     started = time.monotonic()
     report = {'format': 1, 'python': platform.python_version(), 'platform': sys.platform,
@@ -249,12 +253,12 @@ def run_checks(report_path, suite=None, stream=None, jobs=None):
                 report.update(result_report(result, sys.platform))
             else:
                 workers = max(1, jobs if jobs is not None else (os.cpu_count() or 4))
-                records = run_parallel_suite(workers, stream)
+                records = run_parallel_suite(workers, stream, names=names, do_prepare=do_prepare)
                 report.update(report_from_records(records, sys.platform))
             code = 0 if report['status'] == 'passed' else 1
             if report['unexpected_skips']:
-                names = ', '.join(entry['test'] for entry in report['unexpected_skips'])
-                print('CI failed because required checks were skipped: ' + names,
+                names_text = ', '.join(entry['test'] for entry in report['unexpected_skips'])
+                print('CI failed because required checks were skipped: ' + names_text,
                       file=stream or sys.stderr)
             if not report['tests_run']:
                 print('CI failed because no checks ran', file=stream or sys.stderr)
@@ -273,12 +277,14 @@ def main(argv=None):
     parser.add_argument('--report', type=Path, default=ROOT / 'build/ci/checks.json')
     parser.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 4,
                         help='worker processes at once (default: one per core)')
+    parser.add_argument('--only', nargs='+', help='only run these unittest modules, classes, or tests')
+    parser.add_argument('--no-prepare', action='store_true', help='skip preparing shared host builds')
     parser.add_argument('--worker', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('tests', nargs='*', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.worker is not None:
         return run_worker(args.worker, args.tests)
-    return run_checks(args.report, jobs=args.jobs)
+    return run_checks(args.report, jobs=args.jobs, names=args.only, do_prepare=not args.no_prepare)
 
 
 if __name__ == '__main__':

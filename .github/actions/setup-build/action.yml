@@ -1,5 +1,5 @@
 name: Set up the build tools
-description: Install the pinned Python dependencies and verified LLVM distribution.
+description: Install the pinned Python dependencies, verified LLVM 22.1.1 distribution, and (on Linux) sccache.
 runs:
   using: composite
   steps:
@@ -9,16 +9,66 @@ runs:
         cache: pip
         cache-dependency-path: requirements-dev.txt
     - name: Install Python dependencies
-      shell: pwsh
+      shell: bash
       run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
-    - name: Cache LLVM 22.1.1
-      id: llvm-cache
+
+    - name: Cache LLVM 22.1.1 (Linux)
+      if: runner.os == 'Linux'
+      id: llvm-linux-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/llvm
+        key: llvm-22.1.1-linux-x64-efc4d945744f951df00ec72c5b31da5d5a2eaf1d53cc7c9d0644f93f0f9e817d
+    - name: Install LLVM 22.1.1 (Linux)
+      if: runner.os == 'Linux' && steps.llvm-linux-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/LLVM-22.1.1-Linux-X64.tar.xz"
+        dest="$RUNNER_TEMP/llvm"
+        curl -fsSL -o "$archive" "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.1/LLVM-22.1.1-Linux-X64.tar.xz"
+        echo "efc4d945744f951df00ec72c5b31da5d5a2eaf1d53cc7c9d0644f93f0f9e817d  $archive" | sha256sum -c -
+        mkdir -p "$dest"
+        tar --strip-components=1 -xJf "$archive" -C "$dest"
+        rm -f "$archive"
+    - name: Add LLVM to PATH (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: echo "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
+
+    - name: Cache sccache binary (Linux)
+      if: runner.os == 'Linux'
+      id: sccache-bin-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/sccache-bin
+        key: sccache-v0.21.0-linux-musl-178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80
+    - name: Install sccache (Linux)
+      if: runner.os == 'Linux' && steps.sccache-bin-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/sccache.tar.gz"
+        dest="$RUNNER_TEMP/sccache-bin"
+        curl -fsSL -o "$archive" "https://github.com/mozilla/sccache/releases/download/v0.21.0/sccache-v0.21.0-x86_64-unknown-linux-musl.tar.gz"
+        echo "178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80  $archive" | sha256sum -c -
+        mkdir -p "$dest"
+        tar --strip-components=1 -xzf "$archive" -C "$dest"
+        rm -f "$archive"
+    - name: Add sccache to PATH (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: echo "$RUNNER_TEMP/sccache-bin" >> "$GITHUB_PATH"
+
+    - name: Cache LLVM 22.1.1 (Windows)
+      if: runner.os == 'Windows'
+      id: llvm-win-cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/llvm
         key: llvm-22.1.1-win64-e7fec06b4696be82bf8d4b846ebf6b810ed6f27d9eefdce46baf5330ea6e9ed4
-    - name: Install LLVM 22.1.1
-      if: steps.llvm-cache.outputs.cache-hit != 'true'
+    - name: Install LLVM 22.1.1 (Windows)
+      if: runner.os == 'Windows' && steps.llvm-win-cache.outputs.cache-hit != 'true'
       shell: pwsh
       run: |
         $installer = Join-Path $env:RUNNER_TEMP 'LLVM-22.1.1-win64.exe'
@@ -31,6 +81,7 @@ runs:
         $process = Start-Process -FilePath $installer -ArgumentList '/S', "/D=$destination" -Wait -PassThru -WindowStyle Hidden
         if ($process.ExitCode -ne 0) { throw "LLVM installation failed: $($process.ExitCode)" }
         Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
-    - name: Add LLVM to PATH
+    - name: Add LLVM to PATH (Windows)
+      if: runner.os == 'Windows'
       shell: pwsh
       run: (Join-Path $env:RUNNER_TEMP 'llvm\bin') | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
