@@ -73,6 +73,9 @@ inline uint64_t& main_image() {
     static uint64_t image = 0;
     return image;
 }
+// The size start() gives the main image. A table entry a check writes through it must fit: past the end it lands in
+// whatever block the heap put there, if any, and the framework finds it readable only when there is one.
+inline constexpr uint64_t kMainImageBytes = 0x4000;
 
 inline uint32_t& next_name() {
     static uint32_t index = 1;
@@ -85,7 +88,7 @@ inline void start() {
     blocks().clear();
     code().clear();
     next_name() = 1;
-    main_image() = memory(0x4000);
+    main_image() = memory(kMainImageBytes);
     const uint64_t chunk_count = t::constant::max_objects / t::constant::objects_per_chunk;
     const uint64_t chunks = memory(8 * chunk_count);
     put<uint64_t>(main_image() + t::data::object_chunks, chunks);
