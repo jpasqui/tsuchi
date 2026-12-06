@@ -11,6 +11,9 @@ description: |
   every mod's manifest and requirements before it publishes it. A package that fails a check leaves
   nothing installed. Installed mods load at the next start; a cooked container can also load at once.
 
+  Tsuchi never downloads a mod because another one requires it. When required mods are missing, your
+  mod can read which ones and where their manifest says they are published, and install them itself.
+
   Your mod names where a package comes from with two texts of its own choosing, `source` and `key`.
   Tsuchi stores them and compares them, and never reads anything into them. An install with the same
   source and key as an installed package, and at least one of the same mod IDs, replaces it.
@@ -55,6 +58,15 @@ structs:
     - {name: updated, type: u64, doc: "When it was installed, in seconds since 1970 UTC, or 0 if the clock was unavailable."}
     - {name: kind, type: enum<PackageKind>, doc: What the package holds.}
     - {name: mods, type: text, doc: "The IDs of the mods it installed, separated by single spaces."}
+  MissingRequirement:
+    doc: "A mod that a package's mod requires and that is not installed in a version that will do."
+    fields:
+    - {name: id, type: text, doc: "The required mod's ID."}
+    - {name: version, type: text, doc: "The version asked for, as `requires` in the manifest gives it: three numbers, or `*`."}
+    - {name: needed_by, type: text, doc: "The ID of the mod in the package that requires it."}
+    - {name: installed_version, type: text, doc: "The version of the required mod that is installed, or empty if it is not installed."}
+    - {name: source, type: text, doc: "The source that `requires_from` in the manifest gives for the required mod, or empty if it gives none."}
+    - {name: key, type: text, doc: "The key that `requires_from` gives for it, or empty."}
 functions:
 - name: install
   doc: |
@@ -131,6 +143,56 @@ functions:
     busy: An install is running.
     io: The SD card refused the change.
   users: [mod-downloader, mod-updater]
+- name: missing_count
+  doc: |
+    Returns how many required mods an install found missing. It is above 0 only for an install that failed
+    with `required`, or one that was installed with `set_missing_allowed` while mods it requires were missing.
+  owns: true
+  params:
+  - {name: install, type: handle<package_install>, doc: Your install.}
+  returns: {type: u32, doc: The number of missing requirements.}
+  fails:
+    denied: "Your mod's manifest does not list the `packages` capability."
+    not_found: The install is not your mod's latest one.
+  users: [mod-downloader]
+- name: missing_at
+  doc: |
+    Returns one of the required mods an install found missing, by its place from 0. A mod that two mods of the
+    package require is listed once for each.
+  owns: true
+  params:
+  - {name: install, type: handle<package_install>, doc: Your install.}
+  - {name: index, type: u32, doc: "The requirement's place, from 0 to `missing_count(install) - 1`."}
+  returns: {type: struct<MissingRequirement>, doc: The missing requirement.}
+  fails:
+    denied: "Your mod's manifest does not list the `packages` capability."
+    not_found: "The install is not your mod's latest one, or nothing is at that place."
+  users: [mod-downloader]
+- name: missing_allowed
+  doc: Returns whether an install is installed even when mods it requires are missing.
+  owns: true
+  params:
+  - {name: install, type: handle<package_install>, doc: Your install.}
+  returns: {type: bool, doc: "`true` if missing requirements don't fail it."}
+  fails:
+    denied: "Your mod's manifest does not list the `packages` capability."
+    not_found: The install is not your mod's latest one.
+  users: [mod-downloader]
+- name: set_missing_allowed
+  doc: |
+    Chooses whether a running install is installed when missing requirements are the only check it fails. Such
+    a package is installed, `missing_count` lists what it requires, and its mods stay blocked until those mods are
+    installed. A package that would replace an installed one still fails with `required`, so the installed
+    one is kept.
+  owns: true
+  params:
+  - {name: install, type: handle<package_install>, doc: Your install.}
+  - {name: allowed, type: bool, doc: "`true` to install it without the mods it requires."}
+  fails:
+    denied: "Your mod's manifest does not list the `packages` capability."
+    not_found: The install is not your mod's latest one.
+    not_ready: The install has finished.
+  users: [mod-downloader]
 events:
 - name: progress
   doc: Emitted to the mod that started an install at most once a frame while its progress changes.

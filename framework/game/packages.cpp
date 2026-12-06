@@ -4,6 +4,10 @@
 // goes, and extracts it into `<package folder>/mods/` there. Nothing is published by then: the game
 // thread checks the manifests and requirements after the worker ends, and writes the receipt last. A
 // package folder without a receipt is never loaded, and the next start deletes it.
+//
+// Nothing is ever downloaded because a manifest names it. A package whose mods require mods that are
+// not installed fails, or is installed as it is when its installer asked for that, and the installer
+// reads what is missing and decides what to fetch.
 #include "packages.h"
 #include "packages_service.h"
 #include "mod_zip.h"
@@ -55,9 +59,12 @@ struct Install {
     char message[200];
     char expected[65];  // the digest the mod gave, or empty
     char replacing[ps::kModIdBytes];
+    bool missing_allowed; // required mods that are not installed do not fail it
     TSUCHI_InstallPhase shown_phase; uint64_t shown_done; bool shown; // the last `progress` emitted
 };
 Install install_state{};
+// What the install's mods require and did not find, when that failed it or it was installed all the same.
+List<MissingRequirement> missing_list;
 uint64_t next_install = 1;
 https::HttpsJob job;
 https::HttpsAtomic<uint32_t> phase{}, failure{}, archive_error{};
@@ -404,6 +411,25 @@ bool mentions(const char* text, const char* word) {
     return false;
 }
 
+// Ends a sentence with the IDs of the missing mods, each once, as many as fit.
+void name_missing(char* message, size_t room, const char* one, const char* several) {
+    constexpr char more[] = " and more";
+    uint32_t distinct = 0;
+    const auto repeated = [](uint32_t i) { for (uint32_t j = 0; j < i; ++j) if (!strcmp(missing_list[j].id, missing_list[i].id)) return true; return false; };
+    for (uint32_t i = 0; i < missing_list.count; ++i) distinct += !repeated(i);
+    append(message, room, distinct == 1 ? one : several);
+    for (uint32_t i = 0, said = 0; i < missing_list.count; ++i) {
+        if (repeated(i)) continue;
+        const size_t before = strlen(message);
+        if ((said && !append(message, room - sizeof more, ", ")) || !append(message, room - sizeof more, missing_list[i].id)) {
+            message[before] = 0;
+            append(message, room, more);
+            break;
+        }
+        ++said;
+    }
+}
+
 void finish(TSUCHI_InstallPhase result, Failure why, const char* message) {
     install_state.phase = result;
     install_state.failure = result == TSUCHI_INSTALL_PHASE_FAILED ? why : Failure::none;
@@ -441,12 +467,14 @@ void publish() {
     if (result == TSUCHI_OK) result = scan(all);
     if (result == TSUCHI_CAPACITY) why.set("256 packages are installed. Remove one first.");
     bool target_found = !install_state.replacing[0];
+    bool replaces = false; // a package in use goes when this one is published
     for (uint32_t i = 0; result == TSUCHI_OK && i < all.count; ++i) {
         const auto& old = all[i];
         if (ps::same_package(receipt, old)) {
             if (old.revision == UINT64_MAX) { result = TSUCHI_CAPACITY; break; }
             if (old.revision + 1 > receipt.revision) receipt.revision = old.revision + 1;
             if (!add_folders(old, replaced) || !replacing.add(old)) result = TSUCHI_NO_MEMORY;
+            replaces = replaces || (!marked(old.folder) && !superseded(all, i));
             if (install_state.replacing[0] && ps::has_mod(old, install_state.replacing) && !marked(old.folder)) target_found = true;
         } else if (!marked(old.folder) && !superseded(all, i) && !add_folders(old, existing)) result = TSUCHI_NO_MEMORY;
     }
@@ -456,15 +484,19 @@ void publish() {
         failed = Failure::different;
         result = TSUCHI_INVALID;
     }
+    bool lacking = false; // installed without the mods it requires, as its installer asked
     if (result == TSUCHI_OK) {
-        result = validate_mod_installation(incoming, existing, why, &replaced);
-        if (result == TSUCHI_NOT_FOUND) failed = Failure::required;
-        else if (result != TSUCHI_OK && mentions(why.get(), "conflict")) failed = Failure::conflict;
+        result = validate_mod_installation(incoming, existing, why, &replaced, &missing_list);
+        if (result == TSUCHI_NOT_FOUND) {
+            failed = Failure::required;
+            // An update is never installed this way: the package it replaces works, and this one would not load.
+            if (install_state.missing_allowed && !replaces) { lacking = true; result = TSUCHI_OK; }
+        } else if (result != TSUCHI_OK && mentions(why.get(), "conflict")) failed = Failure::conflict;
     }
     files.clear(); mods.clear(); incoming.clear(); existing.clear(); replaced.clear();
     if (result == TSUCHI_NOT_FOUND) {
-        char message[200] = "Install the required mod first: ";
-        append(message, sizeof message, why.get());
+        char message[200]{};
+        name_missing(message, sizeof message, "Install the required mod first: ", "Install the required mods first: ");
         finish(TSUCHI_INSTALL_PHASE_FAILED, failed, message);
     } else if (result != TSUCHI_OK) {
         finish(TSUCHI_INSTALL_PHASE_FAILED, failed, why.get()[0] ? why.get() : "The package could not be installed.");
@@ -498,9 +530,16 @@ void publish() {
                     "Installed. New loads use it; reload affected maps or objects." : "Installed. Restart Pikmin 4 to load this version.";
                 problem.clear();
             }
+            char waits[200]{};
+            if (lacking) {
+                name_missing(waits, sizeof waits, "Installed. It will load once this mod is installed: ", "Installed. It will load once these mods are installed: ");
+                message = waits;
+            }
             finish(TSUCHI_INSTALL_PHASE_INSTALLED, Failure::none, message);
         }
     }
+    // The list is the install's only when missing mods are what failed it, or what it was installed without.
+    if (install_state.phase != TSUCHI_INSTALL_PHASE_INSTALLED && install_state.failure != Failure::required) missing_list.clear();
     replacing.clear();
     why.clear();
     if (fresh) cleanup();
@@ -599,6 +638,7 @@ TSUCHI_Result install(TSUCHI_Mod* mod, const char* url, uint64_t bytes, const ch
     workspace = allocate(size_t(mod_zip::workspace_bytes()));
     if (!workspace) { disown(mod, kInstall, id); return TSUCHI_NO_MEMORY; }
     install_state = {};
+    missing_list.clear();
     install_state.id = id;
     install_state.owner = mod;
     install_state.bytes = bytes;
@@ -690,7 +730,35 @@ TSUCHI_Result remove(TSUCHI_Mod* mod, uint32_t index) {
     if (!allowed(mod)) return TSUCHI_DENIED;
     return remove_installed_package(index);
 }
-const packages::Backend backend{install, status, cancel, count, at, remove};
+TSUCHI_Result missing_count(TSUCHI_Mod* mod, TSUCHI_PackageInstall handle, uint32_t* out) {
+    if (!allowed(mod)) return TSUCHI_DENIED;
+    if (!mine(mod, handle)) return TSUCHI_NOT_FOUND;
+    *out = missing_list.count;
+    return TSUCHI_OK;
+}
+TSUCHI_Result missing_at(TSUCHI_Mod* mod, TSUCHI_PackageInstall handle, uint32_t index, TSUCHI_MissingRequirement* out) {
+    if (!allowed(mod)) return TSUCHI_DENIED;
+    if (!mine(mod, handle) || index >= missing_list.count) return TSUCHI_NOT_FOUND;
+    const MissingRequirement& m = missing_list[index];
+    *out = {m.id, m.version, m.needed_by, m.installed, m.source, m.key};
+    return TSUCHI_OK;
+}
+TSUCHI_Result missing_allowed(TSUCHI_Mod* mod, TSUCHI_PackageInstall handle, bool* out) {
+    if (!allowed(mod)) return TSUCHI_DENIED;
+    const Install* s = mine(mod, handle);
+    if (!s) return TSUCHI_NOT_FOUND;
+    *out = s->missing_allowed;
+    return TSUCHI_OK;
+}
+TSUCHI_Result set_missing_allowed(TSUCHI_Mod* mod, TSUCHI_PackageInstall handle, bool value) {
+    if (!allowed(mod)) return TSUCHI_DENIED;
+    Install* s = mine(mod, handle);
+    if (!s) return TSUCHI_NOT_FOUND;
+    if (!s->active) return TSUCHI_NOT_READY;
+    s->missing_allowed = value;
+    return TSUCHI_OK;
+}
+const packages::Backend backend{install, status, cancel, count, at, remove, missing_count, missing_at, missing_allowed, set_missing_allowed};
 
 } // namespace
 

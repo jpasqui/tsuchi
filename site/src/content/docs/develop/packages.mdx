@@ -136,12 +136,82 @@ and `failure` names the reason:
 | `unsupported` | The ZIP file holds files that are none of the three kinds. |
 | `storage` | The SD card refused the files. |
 | `manifest` | A mod's manifest is invalid, is for another build, or conflicts with an installed mod. |
-| `required` | A mod requires a mod that isn't installed. |
+| `required` | A mod requires a mod that isn't installed. [Missing required mods](#missing-required-mods) says how to find out which. |
 | `conflict` | A mod conflicts with an installed mod. |
 | `different` | The package doesn't replace the mod named by `replacing`. |
 | `receipt` | The record of the installation couldn't be saved. |
 
 After a failure or a success, `packages.status` gives a sentence for the player in `message`.
+
+## Missing required mods
+
+When a package's only fault is that mods it requires aren't installed, or are installed in a
+version that won't do, the install fails with `required`. Tsuchi never downloads those mods
+itself. Your mod can read what is missing and install it.
+
+After the install ends, `packages.missing_count` and `packages.missing_at` list the missing
+requirements of your mod's latest install. Each one has the required mod's ID, the version asked
+for, the ID of the mod in the package that requires it, and the version that is installed, if any.
+`source` and `key` are what that mod's manifest gives in
+[`requires_from`](/develop/manifest/#requirements), and are empty when it gives none. A mod that
+two mods of the package require is listed once for each.
+
+<Tabs syncKey="language">
+<TabItem label="Lua">
+
+```lua title="main.lua"
+packages.on_finished(function(event)
+    for i = 0, packages.missing_count(event.install) - 1 do
+        local missing = packages.missing_at(event.install, i)
+        print(missing.needed_by, "requires", missing.id, missing.version, missing.source, missing.key)
+    end
+end)
+```
+
+</TabItem>
+<TabItem label="JavaScript">
+
+```javascript title="main.js"
+packages.on_finished((event) => {
+    for (let i = 0; i < packages.missing_count(event.install); i++) {
+        const missing = packages.missing_at(event.install, i);
+        console.log(missing.needed_by, "requires", missing.id, missing.version, missing.source, missing.key);
+    }
+});
+```
+
+</TabItem>
+<TabItem label="C">
+
+```c title="main.c"
+static void finished(void *user, const TSUCHI_PackagesFinished *event) {
+    (void)user;
+    uint32_t count = 0;
+    if (tsuchi->packages->missing_count(me, event->install, &count) != TSUCHI_OK) return;
+    for (uint32_t i = 0; i < count; i++) {
+        TSUCHI_MissingRequirement missing;
+        if (tsuchi->packages->missing_at(me, event->install, i, &missing) == TSUCHI_OK)
+            tsuchi->mod->log(me, missing.id);
+    }
+}
+```
+
+</TabItem>
+</Tabs>
+
+The list can be read until another install starts. Treat `source` and `key` as a claim made by the package you just downloaded: show the player what
+you would install and from where before you install it, and check afterwards that the package you
+got holds the mod.
+
+To avoid downloading the first package twice, call `packages.set_missing_allowed(install, true)`
+while the install runs. A package whose only fault is missing requirements is then installed, and
+the install finishes as `installed` with `missing_count` above 0. Its mods stay blocked on the
+Mods page until what they require is installed. Install those mods next, or remove the package
+again if the player doesn't want them.
+
+A package that replaces an installed one is never installed this way. It still fails with
+`required`, so the version the player has keeps working. Install what it requires, then install
+it again.
 
 ## Installed packages
 

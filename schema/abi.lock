@@ -619,7 +619,11 @@
    "at",
    "remove",
    "on_progress",
-   "on_finished"
+   "on_finished",
+   "missing_count",
+   "missing_at",
+   "missing_allowed",
+   "set_missing_allowed"
   ],
   "voice": [
    "start_capture",

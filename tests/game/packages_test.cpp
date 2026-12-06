@@ -26,6 +26,7 @@ bool live_capable = false, live_pending = false, live_active = true;
 TSUCHI_Result live_result = TSUCHI_OK;
 std::vector<bool> live_calls;
 std::string described_id, described_manifest;
+std::vector<tsuchi::MissingRequirement> unmet; // what the manifest check finds missing when it says NOT_FOUND
 tsuchi::https::HttpsJob* queued = nullptr;
 TSUCHI_Result (*listing)(tsuchi::Texts&) = nullptr;
 std::vector<void (*)()> steps;
@@ -103,13 +104,17 @@ void mod_note(const char*, const char*) {}
 uint32_t mod_count() { return uint32_t(records.size()); }
 ModRecord* mod_at(uint32_t i) { return i < records.size() ? &records[i] : nullptr; }
 ModRecord* find_mod(const char* id) { for (auto& r : records) if (!strcmp(r.id, id)) return &r; return nullptr; }
-TSUCHI_Result validate_mod_installation(const Texts& incoming, const Texts& existing, Text& problem, const Texts* replaced) {
+TSUCHI_Result validate_mod_installation(const Texts& incoming, const Texts& existing, Text& problem, const Texts* replaced, List<MissingRequirement>* missing) {
     checked_incoming.clear(); checked_existing.clear(); checked_replaced.clear();
     for (const char* p = incoming.first(); p; p = incoming.after(p)) checked_incoming.push_back(p);
     for (const char* p = existing.first(); p; p = existing.after(p)) checked_existing.push_back(p);
     for (const char* p = replaced ? replaced->first() : nullptr; p; p = replaced->after(p)) checked_replaced.push_back(p);
-    if (install_result == TSUCHI_NOT_FOUND) problem.set("author.lib");
-    else if (install_result != TSUCHI_OK) problem.set("Incompatible test manifest.");
+    if (install_result == TSUCHI_NOT_FOUND) {
+        problem.set("author.lib");
+        assert(missing);
+        missing->clear();
+        for (const auto& m : unmet) missing->add(m);
+    } else if (install_result != TSUCHI_OK) problem.set("Incompatible test manifest.");
     return install_result;
 }
 namespace https { bool https_queue_file(HttpsJob* j) { assert(!queued); if (refuse_queue) return false; queued = j; j->state.store(HTTPS_RUNNING); return true; } }
@@ -172,7 +177,7 @@ size_t package_folders() {
     return n;
 }
 
-struct Options { const char* source = "github"; const char* key = "author/mod"; const char* sha = ""; const char* replacing = ""; uint64_t bytes = 0; bool cancel = false; size_t chunk = 777; };
+struct Options { const char* source = "github"; const char* key = "author/mod"; const char* sha = ""; const char* replacing = ""; uint64_t bytes = 0; bool cancel = false; size_t chunk = 777; bool allow_missing = false; };
 // One install, played through: queued, streamed, committed or aborted, and published at the next frame.
 TSUCHI_Result run(const std::string& data, const Options& o = {}, TSUCHI_PackageInstall* out = nullptr) {
     TSUCHI_PackageInstall handle{};
@@ -181,6 +186,7 @@ TSUCHI_Result run(const std::string& data, const Options& o = {}, TSUCHI_Package
     if (out) *out = handle;
     if (started != TSUCHI_OK) return started;
     assert(queued);
+    if (o.allow_missing) assert(service.set_missing_allowed(downloader, handle, true) == TSUCHI_OK);
     void* stream = nullptr;
     bool fine = queued->sink->open(*queued, &stream);
     for (size_t off = 0; fine && off < data.size(); off += o.chunk) {
@@ -204,7 +210,8 @@ uint32_t count() { uint32_t n = 0; assert(service.count(downloader, &n) == TSUCH
 void reset() {
     disk.clear(); dirs.clear(); records.clear(); mounted.clear(); mounted_folders.clear(); progressed.clear(); finished.clear();
     fail_receipt = refuse_queue = false; install_result = TSUCHI_OK;
-    listed.clear(); cleaned = false; install_state = {};
+    listed.clear(); cleaned = false; install_state = {}; missing_list.clear();
+    unmet.assign(1, MissingRequirement{"author.mod", "author.lib", "1.2.0", "", "", ""});
 }
 ModRecord& loaded(const char* id, const char* folder = "") {
     records.emplace_back();
@@ -316,6 +323,71 @@ void failures_leave_nothing() {
     assert(run(zip("unsupported")) == TSUCHI_OK && last_finished().find(" 4 unsupported") != std::string::npos && package_folders() == 0);
     std::string broken = data; broken[broken.size() / 2] ^= 0x55;
     assert(run(broken) == TSUCHI_OK && last_finished().find(" 4 ") != std::string::npos && package_folders() == 0 && count() == 0);
+}
+
+// What an install's mods require and did not find is data its installer reads, and the installer can have the
+// package installed all the same.
+void missing_requirements() {
+    reset(); add_capable("the.downloader"); loaded("plain.mod");
+    const std::string data = zip("mods");
+    unmet = {{"author.mod", "author.lib", "1.2.0", "1.0.0", "github", "author/lib"}, {"author.mod", "other.lib", "*", "", "", ""},
+             {"second.mod", "author.lib", "1.0.0", "1.0.0", "", ""}};
+    install_result = TSUCHI_NOT_FOUND;
+    TSUCHI_PackageInstall handle{};
+    uint32_t n = 99; bool yes = true;
+    TSUCHI_MissingRequirement m{};
+    TSUCHI_InstallStatus s{};
+    // Refused: nothing is installed, and the list says what to get.
+    assert(run(data, {}, &handle) == TSUCHI_OK && last_finished() == std::to_string(handle.id) + " 4 required" && package_folders() == 0 && count() == 0);
+    assert(service.status(downloader, handle, &s) == TSUCHI_OK && !strcmp(s.message, "Install the required mods first: author.lib, other.lib"));
+    assert(service.missing_count(downloader, handle, &n) == TSUCHI_OK && n == 3);
+    assert(service.missing_at(downloader, handle, 0, &m) == TSUCHI_OK && !strcmp(m.id, "author.lib") && !strcmp(m.version, "1.2.0") && !strcmp(m.needed_by, "author.mod") &&
+           !strcmp(m.installed_version, "1.0.0") && !strcmp(m.source, "github") && !strcmp(m.key, "author/lib"));
+    assert(service.missing_at(downloader, handle, 1, &m) == TSUCHI_OK && !strcmp(m.id, "other.lib") && !strcmp(m.version, "*") && !*m.installed_version && !*m.source && !*m.key);
+    assert(service.missing_at(downloader, handle, 2, &m) == TSUCHI_OK && !strcmp(m.needed_by, "second.mod"));
+    assert(service.missing_at(downloader, handle, 3, &m) == TSUCHI_NOT_FOUND);
+    assert(service.missing_allowed(downloader, handle, &yes) == TSUCHI_OK && !yes);
+    // The choice is for an install that still runs, and the calls are the capable owner's.
+    assert(service.set_missing_allowed(downloader, handle, true) == TSUCHI_NOT_READY);
+    assert(service.missing_count(plain_mod, handle, &n) == TSUCHI_DENIED && service.missing_at(plain_mod, handle, 0, &m) == TSUCHI_DENIED);
+    assert(service.missing_allowed(plain_mod, handle, &yes) == TSUCHI_DENIED && service.set_missing_allowed(plain_mod, handle, true) == TSUCHI_DENIED);
+    assert(service.missing_count(downloader, {handle.id + 1}, &n) == TSUCHI_NOT_FOUND && service.missing_at(downloader, {handle.id + 1}, 0, &m) == TSUCHI_NOT_FOUND);
+    assert(service.missing_allowed(downloader, {handle.id + 1}, &yes) == TSUCHI_NOT_FOUND && service.set_missing_allowed(downloader, {handle.id + 1}, true) == TSUCHI_NOT_FOUND);
+    // Allowed: the package is installed, and the same list says what it waits for.
+    assert(run(data, {.allow_missing = true}, &handle) == TSUCHI_OK && last_finished() == std::to_string(handle.id) + " 3 " && count() == 1);
+    assert(service.status(downloader, handle, &s) == TSUCHI_OK && !*s.failure && !strcmp(s.message, "Installed. It will load once these mods are installed: author.lib, other.lib"));
+    assert(service.missing_count(downloader, handle, &n) == TSUCHI_OK && n == 3 && service.missing_allowed(downloader, handle, &yes) == TSUCHI_OK && yes);
+    assert(service.missing_at(downloader, handle, 0, &m) == TSUCHI_OK && !strcmp(m.id, "author.lib"));
+    const std::string kept = installed_package(0)->folder;
+    assert(start_listing().size() == 1 && disk.count(root_of(kept.c_str()) + "/receipt"));
+    // An update is never installed that way: the package it would replace stays.
+    assert(run(zip("mods2"), {.allow_missing = true}, &handle) == TSUCHI_OK && last_finished() == std::to_string(handle.id) + " 4 required");
+    assert(count() == 1 && installed_package(0)->folder == kept && package_folders() == 1 && service.missing_count(downloader, handle, &n) == TSUCHI_OK && n == 3);
+    // Another package with the choice turned off again is refused, and one with nothing missing has an empty list.
+    assert(service.install(downloader, "https://example.com/a.zip", 10, "s", "k", "t", "", "", "", &handle) == TSUCHI_OK && queued);
+    assert(service.set_missing_allowed(downloader, handle, true) == TSUCHI_OK && service.set_missing_allowed(downloader, handle, false) == TSUCHI_OK);
+    assert(service.missing_allowed(downloader, handle, &yes) == TSUCHI_OK && !yes && service.missing_count(downloader, handle, &n) == TSUCHI_OK && n == 0);
+    queued->state.store(https::HTTPS_FAILED); queued = nullptr;
+    frame_steps();
+    assert(service.missing_count(downloader, handle, &n) == TSUCHI_OK && n == 0);
+    install_result = TSUCHI_OK;
+    assert(run(zip("other"), {.key = "author/other", .allow_missing = true}, &handle) == TSUCHI_OK && last_finished().find(" 3 ") != std::string::npos && count() == 2);
+    assert(service.status(downloader, handle, &s) == TSUCHI_OK && strstr(s.message, "Restart") && service.missing_count(downloader, handle, &n) == TSUCHI_OK && n == 0);
+    // A package that cannot be recorded is not installed, whatever it was allowed to lack.
+    install_result = TSUCHI_NOT_FOUND; fail_receipt = true;
+    assert(run(zip("other"), {.key = "author/third", .allow_missing = true}, &handle) == TSUCHI_OK && last_finished().find(" 4 receipt") != std::string::npos && count() == 2);
+    assert(service.missing_count(downloader, handle, &n) == TSUCHI_OK && n == 0);
+    fail_receipt = false;
+    // Many IDs: the sentence names as many as fit.
+    unmet.clear();
+    for (int i = 0; i < 6; ++i) {
+        MissingRequirement each{};
+        snprintf(each.id, sizeof each.id, "a.very.long.mod.identifier.number.%d.of.several", i);
+        memcpy(each.needed_by, "author.mod", 11); memcpy(each.version, "*", 2);
+        unmet.push_back(each);
+    }
+    assert(run(zip("other"), {.key = "author/third"}, &handle) == TSUCHI_OK && service.status(downloader, handle, &s) == TSUCHI_OK);
+    assert(strstr(s.message, "number.0.of.several, ") && strstr(s.message, " and more") && !strstr(s.message, "number.5") && strlen(s.message) < 200);
 }
 
 void updates_replace() {
@@ -558,6 +630,7 @@ int main(int argc, char** argv) {
     std::printf("installs_and_lists\n"); std::fflush(stdout); installs_and_lists();
     std::printf("capability_and_arguments\n"); std::fflush(stdout); capability_and_arguments();
     std::printf("failures_leave_nothing\n"); std::fflush(stdout); failures_leave_nothing();
+    std::printf("missing_requirements\n"); std::fflush(stdout); missing_requirements();
     std::printf("updates_replace\n"); std::fflush(stdout); updates_replace();
     std::printf("updates_in_use_wait_for_start\n"); std::fflush(stdout); updates_in_use_wait_for_start();
     std::printf("replacing_must_match\n"); std::fflush(stdout); replacing_must_match();

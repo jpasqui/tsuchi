@@ -8,6 +8,7 @@
 #include "host.h"
 #include "list.h"
 #include "mod_service.h"
+#include "package_receipt.h"
 #include "tsuchi/core.h"
 
 namespace tsuchi {
@@ -127,8 +128,8 @@ void forget(ModRecord& record) {
 // The keys a manifest may have at its top. Anything else is a mistake its author should hear of.
 bool known_key(const char* key) {
     const char* const every[] = {"id", "name", "version", "framework", "game", "author", "description", "url", "meta",
-                                 "requires", "optional", "conflicts", "settings", "settings_overrides", "restart",
-                                 "capabilities"};
+                                 "requires", "requires_from", "optional", "conflicts", "settings", "settings_overrides",
+                                 "restart", "capabilities"};
     for (const char* known : every)
         if (!strcmp(key, known)) return true;
     for (uint32_t i = 0; i < sections.count; ++i)
@@ -151,6 +152,24 @@ bool well_formed_needs(ModRecord& record, const char* key) {
         if (!valid_mod_id(need->name) || !strcmp(need->name, record.id)) return blocked(record, "mod.json: \"", key, "\" names something that is no other mod's ID: ", need->name);
         if (need->kind != Json::Kind::text || (strcmp(need->text, "*") && !read_version(need->text, parts)))
             return blocked(record, "mod.json: the version asked of ", need->name, " is three numbers, such as 1.0.0, or * for any");
+    }
+    return true;
+}
+// Where the mods it requires are published, in the words a mod that installs packages records them by. The
+// framework checks the shape and hands them on; it never fetches anything for them.
+bool well_formed_sources(ModRecord& record) {
+    const Json* from = record.manifest->find("requires_from");
+    if (!from) return true;
+    const Json* needs = record.manifest->find("requires");
+    if (from->kind != Json::Kind::object) return blocked(record, "mod.json: \"requires_from\" is an object of required mods' IDs, each with a \"source\" and a \"key\"");
+    for (const Json* where = from->first; where; where = where->next) {
+        if (!needs || !needs->find(where->name)) return blocked(record, "mod.json: \"requires_from\" names a mod that \"requires\" does not: ", where->name);
+        const Json* source = where->kind == Json::Kind::object ? where->find("source") : nullptr;
+        const Json* key = where->kind == Json::Kind::object ? where->find("key") : nullptr;
+        const auto text = [](const Json* said) { return said && said->kind == Json::Kind::text && strlen(said->text) == said->bytes; };
+        if (where->count != 2 || !text(source) || !text(key) || !package_store::source_valid(source->text) ||
+            !package_store::text_valid(key->text, package_store::kKeyBytes, false))
+            return blocked(record, "mod.json: \"requires_from\" gives ", where->name, " a \"source\" of up to 63 letters and signs without spaces, and a \"key\" of up to 127 bytes");
     }
     return true;
 }
@@ -231,7 +250,7 @@ bool read_manifest(ModRecord& record, const char* text, size_t bytes) {
     if (!version || version->kind != Json::Kind::text || !read_version(version->text, record.parts))
         return blocked(record, "mod.json: \"version\" is three numbers with points between them, such as 1.0.0");
     if (!record.name.set(name->text) || !record.version.set(version->text)) return blocked(record, "there is no memory for it");
-    if (!well_formed_needs(record, "requires") || !well_formed_needs(record, "optional")) return false;
+    if (!well_formed_needs(record, "requires") || !well_formed_needs(record, "optional") || !well_formed_sources(record)) return false;
     if (const Json* conflicts = manifest.find("conflicts")) {
         if (conflicts->kind != Json::Kind::list) return blocked(record, "mod.json: \"conflicts\" is a list of mod IDs");
         for (const Json* other = conflicts->first; other; other = other->next)
@@ -1369,7 +1388,10 @@ bool mod_folder_path(Texts& out, const char* id, const char* within) {
 }
 bool mod_file_path(Texts& out, const TSUCHI_Mod* mod, const char* within) { return mod_folder_path(out, mod_id(mod), within); }
 
-TSUCHI_Result validate_mod_installation(const Texts& incoming, const Texts& installed, Text& problem, const Texts* replaced) {
+TSUCHI_Result validate_mod_installation(const Texts& incoming, const Texts& installed, Text& problem, const Texts* replaced,
+                                        List<MissingRequirement>* missing) {
+    List<MissingRequirement> unmet;
+    const auto cut = [](char* out, size_t room, const char* text) { size_t n = strlen(text); if (n >= room) n = room - 1; memcpy(out, text, n); out[n] = 0; };
     const auto superseded = [&](const ModRecord& r){if(replaced)for(const char* p=replaced->first();p;p=replaced->after(p))if(!strcmp(r.folder,p))return true;return false;};
     List<ModRecord> candidates;
     uint32_t incoming_count = 0;
@@ -1402,10 +1424,19 @@ TSUCHI_Result validate_mod_installation(const Texts& incoming, const Texts& inst
         auto& c=candidates[i];
         if (find_mod(c.id) && !superseded(*find_mod(c.id))) { result=fail("A mod with this ID is already installed. Remove it and restart before replacing it."); break; }
         for(uint32_t j=0;j<candidates.count;++j)if(j!=i&&!strcmp(c.id,candidates[j].id))result=fail("A mod with this ID is already installed or appears twice in the package.");
+        // What it requires and does not find is noted, and the other checks go on: a package is only said to
+        // lack required mods when nothing else is wrong with it.
         const Json* needs=c.manifest->find("requires");
+        const Json* from=c.manifest->find("requires_from");
         for(const Json* n=needs?needs->first:nullptr;result==TSUCHI_OK&&n;n=n->next) {
             const ModRecord* other=lookup(n->name);
-            if(!other||!other->manifest_valid||!mod_requirement_satisfied(*other,n->text)) { problem.set(n->name);result=TSUCHI_NOT_FOUND;break; }
+            const bool readable=other&&other->manifest_valid;
+            if(readable&&mod_requirement_satisfied(*other,n->text))continue;
+            MissingRequirement m{};
+            cut(m.needed_by,sizeof m.needed_by,c.id);cut(m.id,sizeof m.id,n->name);cut(m.version,sizeof m.version,n->text);
+            if(readable)cut(m.installed,sizeof m.installed,other->version.get());
+            if(const Json* where=from?from->find(n->name):nullptr){cut(m.source,sizeof m.source,where->find("source")->text);cut(m.key,sizeof m.key,where->find("key")->text);}
+            if(!unmet.add(m))result=TSUCHI_NO_MEMORY;
         }
         const auto clashes = [](const ModRecord& a,const ModRecord& b) {
             const Json* list=a.manifest?a.manifest->find("conflicts"):nullptr;
@@ -1431,6 +1462,19 @@ TSUCHI_Result validate_mod_installation(const Texts& incoming, const Texts& inst
         }
     }
     if(result==TSUCHI_OK&&settled!=incoming_count)result=fail("The package has a dependency cycle.");
+    if(result==TSUCHI_OK&&unmet.count){
+        // Each ID once, in the order met.
+        Texts ids;bool whole=true;
+        for(uint32_t i=0;i<unmet.count;++i){
+            bool said=false;for(uint32_t j=0;j<i;++j)said=said||!strcmp(unmet[j].id,unmet[i].id);
+            if(said)continue;
+            if(ids.used)--ids.used; // the terminator goes, and the rest follows
+            whole=whole&&ids.add(ids.used?", ":"",unmet[i].id);
+        }
+        result=whole&&problem.set(ids.data)?TSUCHI_NOT_FOUND:TSUCHI_NO_MEMORY;ids.clear();
+        if(result==TSUCHI_NOT_FOUND&&missing){missing->clear();*missing=unmet;unmet=List<MissingRequirement>{};}
+    }
+    unmet.clear();
     for(uint32_t i=0;i<candidates.count;++i)forget(candidates[i]);candidates.clear();
     return result;
 }
