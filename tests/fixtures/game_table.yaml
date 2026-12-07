@@ -1281,7 +1281,13 @@ structs:
     size: 0x40
     fields: {velocity: 0x18, damage: 0x24}
   scene_component:
-    fields: {location: 0x40, rotation: 0x50, owner: 0x60, attach_parent: 0x68, velocity: 0x70, attach_children: 0x30}
+    fields: {location: 0x40, rotation: 0x50, owner: 0x60, attach_parent: 0x68, velocity: 0x70, scale: 0x7C, attach_children: 0x30}
+  light_component:
+    fields: {proxy: 0x88}
+  decal_component:
+    fields: {decal_size: 0x88, proxy: 0x98}
+  particle_component:
+    fields: {base_scale: 0x88}
   object_vtable:
     fields: {process_event: {at: 0x10, args: [pointer, pointer, pointer]}}
   struct_vtable:
@@ -2223,6 +2229,11 @@ slots:
   controller_update: {table: 0xE900, offset: 0x90, stock: 0xEA30, args: [pointer, f32]}
   scene_update: {table: 0x4300, offset: 0x28, stock: 0x4400, args: [pointer, pointer]}
   scene_remove: {table: 0x4300, offset: 0x30, stock: 0x4440, args: [pointer, pointer]}
+  scene_update_light: {table: 0x4300, offset: 0x68, stock: 0x4540, args: [pointer, pointer]}
+  scene_remove_light: {table: 0x4300, offset: 0x70, stock: 0x4550, args: [pointer, pointer]}
+  scene_update_decal: {table: 0x4300, offset: 0x78, stock: 0x4560, args: [pointer, pointer]}
+  scene_remove_decal: {table: 0x4300, offset: 0x80, stock: 0x4570, args: [pointer, pointer]}
+  particle_dynamic_data: {table: 0x4300, offset: 0x88, stock: 0x4580, args: [pointer]}
   mesh_update: {table: 0x4300, offset: 0x38, stock: 0x4480, args: [pointer, i32, pointer, pointer, pointer, u32]}
   life_gauge_place: {table: 0x4300, offset: 0x40, stock: 0x44C0, args: [pointer, f32]}
   life_bar_place: {table: 0x4300, offset: 0x48, stock: 0x44E0, args: [pointer, f32]}

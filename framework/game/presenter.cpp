@@ -312,7 +312,7 @@ void poll_controllers() {
 
 // A number written into a line.
 struct Line {
-    char text[512];
+    char text[768];
     unsigned used = 0;
     void add(const char* piece) {
         while (*piece && used + 1 < sizeof text) text[used++] = *piece++;
@@ -439,6 +439,8 @@ void log_row(uint64_t time) {
     const SceneCounts scene = scene_counts(true);
     line.add(" roots "), line.add(int64_t(scene.roots)), line.add("/"), line.add(int64_t(scene.root_blends)), line.add("/"), line.add(int64_t(scene.root_sends));
     line.add(" bones "), line.add(int64_t(scene.bones)), line.add("/"), line.add(int64_t(scene.bone_blends)), line.add("/"), line.add(int64_t(scene.bone_sends));
+    line.add(" lights "), line.add(int64_t(scene.lights)), line.add("/"), line.add(int64_t(scene.light_blends)), line.add("/"), line.add(int64_t(scene.light_sends));
+    line.add(" decals "), line.add(int64_t(scene.decals)), line.add("/"), line.add(int64_t(scene.decal_blends)), line.add("/"), line.add(int64_t(scene.decal_sends));
     line.add(" cuts "), line.add(int64_t(scene.cuts)), line.add(" jumps "), line.add(int64_t(scene.jumps)), line.add(" snaps "), line.add(int64_t(scene.snaps));
     line.add(" unseen "), line.add(int64_t(scene.unseen)), line.add(" reduced "), line.add(int64_t(scene.reduced));
     line.add(" small "), line.add(int64_t(scene.small)), line.add("/"), line.add(int64_t(scene.small_roots)), line.add("/"),
@@ -449,8 +451,12 @@ void log_row(uint64_t time) {
     line.add(" counters "), line.add(int64_t(effects.counters_moved)), line.add("/"), line.add(int64_t(effects.counter_sends));
     line.add(" renders "), line.add(int64_t(effects.renders_known)), line.add("/"), line.add(int64_t(effects.renders));
     line.add(" particles "), line.add(int64_t(effects.sprites)), line.add("/"), line.add(int64_t(effects.meshes));
+    line.add(" pscale "), line.add(int64_t(effects.particle_scales)), line.add("/"), line.add(int64_t(effects.particle_scale_blends)), line.add("/"),
+        line.add(int64_t(effects.particle_scale_sends));
     line.add(" materials "), line.add(int64_t(effects.material_values)), line.add("/"), line.add(int64_t(effects.material_blends)), line.add("/"),
         line.add(int64_t(effects.material_restores)), line.add("/"), line.add(int64_t(effects.material_snaps));
+    if (scene.overflows || effects.overflows)
+        line.add(" overflows "), line.add(int64_t(scene.overflows)), line.add("/"), line.add(int64_t(effects.overflows));
     const MarkerCounts marks = marker_counts(true);
     line.add(" marks "), line.add(int64_t(marks.marks)), line.add("/"), line.add(int64_t(marks.noted)), line.add("/"),
         line.add(int64_t(marks.moved)), line.add("/"), line.add(int64_t(marks.repeated));

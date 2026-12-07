@@ -2,6 +2,7 @@
 
 #include "select_build.h"
 #include "game.h"
+#include "thread_slots.h"
 
 namespace tsuchi::target {
 namespace {
@@ -34,35 +35,16 @@ struct Region {
 };
 constexpr unsigned kCacheRegions = 32;
 struct ThreadCache {
-    uint64_t thread;
     uint64_t epoch;
     unsigned count;
     unsigned last;
     unsigned next;
     Region known[kCacheRegions];
 };
-constexpr unsigned kCacheThreads = 128; // power of two; Switch 2 runs 64+ threads
-ThreadCache caches[kCacheThreads] = {};
+ThreadSlots<ThreadCache, 128> caches{}; // Switch 2 runs 64+ threads
 uint64_t frame_epoch = 1;
 
-ThreadCache* cache_of_thread() {
-    const uint64_t me = current_thread();
-    const unsigned start = unsigned((me >> 9) ^ (me >> 16)) & (kCacheThreads - 1);
-    ThreadCache& first = caches[start];
-    // Slots are write-once per thread, so a relaxed match on our own token is race-free.
-    if (__atomic_load_n(&first.thread, __ATOMIC_RELAXED) == me) return &first;
-    for (unsigned step = 0; step < kCacheThreads; ++step) {
-        ThreadCache& slot = caches[(start + step) & (kCacheThreads - 1)];
-        uint64_t owner = __atomic_load_n(&slot.thread, __ATOMIC_ACQUIRE);
-        if (owner == me) return &slot;
-        if (!owner) {
-            if (__atomic_compare_exchange_n(&slot.thread, &owner, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-                return &slot;
-            if (owner == me) return &slot;
-        }
-    }
-    return nullptr;
-}
+ThreadCache* cache_of_thread() { return caches.get(current_thread()); }
 
 bool region_matches(const Region& region, uint64_t address, uint64_t end, uint32_t need) {
     if (address < region.start || end > region.end) return false;

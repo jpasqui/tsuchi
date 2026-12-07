@@ -22,6 +22,7 @@
 #include "presenter_markers.h"
 #include "presenter_scene.h"
 #include "registry.h"
+#include "thread_slots.h"
 
 namespace t = tsuchi::game::table;
 using namespace tsuchi;
@@ -223,6 +224,24 @@ static void original_scene_update(void* at, void* sent) {
     renderer_x.push_back(get<float>(task + t::transform_task::matrix + 48));
 }
 static void original_scene_remove(void*, void*) { part_registered = false; }
+// Moving lights, decals, and BaseScale-driven particle systems.
+static std::vector<float> light_sent_x, decal_sent_x, decal_sent_size, pscale_sent_x;
+static uint32_t light_removes = 0, decal_removes = 0;
+static void original_scene_update_light(void*, void* comp) {
+    const uint64_t p = reinterpret_cast<uint64_t>(comp);
+    light_sent_x.push_back(get<float>(p + t::scene_component::location));
+}
+static void original_scene_remove_light(void*, void*) { ++light_removes; }
+static void original_scene_update_decal(void*, void* comp) {
+    const uint64_t p = reinterpret_cast<uint64_t>(comp);
+    decal_sent_x.push_back(get<float>(p + t::scene_component::location));
+    decal_sent_size.push_back(get<float>(p + t::decal_component::decal_size));
+}
+static void original_scene_remove_decal(void*, void*) { ++decal_removes; }
+static void original_particle_dynamic_data(void* comp) {
+    const uint64_t p = reinterpret_cast<uint64_t>(comp);
+    pscale_sent_x.push_back(get<float>(p + t::particle_component::base_scale));
+}
 static void original_kernel(void*, const void* given, void*, void*, void*, void*, void*, int32_t lod, uint64_t) {
     const uint64_t array = reinterpret_cast<uint64_t>(given);
     kernel_lod = lod;
@@ -570,6 +589,7 @@ static void original_npad(void* reader) { put<uint64_t>(reinterpret_cast<uint64_
 static uint64_t hung_actor = 0, hung_root = 0; // an actor a mod's widget hangs from, and its root
 static float hung_speed = 0;                  // and how far it goes a step
 static float hung_x() { return get<float>(hung_root + t::scene_component::location); }
+static void (*world_step_hook)() = nullptr;
 static void original_world(void* at, uint32_t, float seconds) {
     ++world_updates;
     now_us += world_cost_us;
@@ -591,6 +611,7 @@ static void original_world(void* at, uint32_t, float seconds) {
     hook_or_game<void (*)(void*)>(slot_key(t::slot::npad_read))(reinterpret_cast<void*>(device));
     ++npad_reads_in_world;
     if (count_pikmin_in_world) classify_pikmin();
+    if (world_step_hook) world_step_hook();
 }
 static void original_view(void*, void* out, int32_t) {
     const float pose[8] = {location_x, 0, 0, 0, location_x / 10, 0, 90, 90};
@@ -748,6 +769,11 @@ static void build() {
     for (auto& bone : bones) bone.q[3] = 1, bone.s[0] = bone.s[1] = bone.s[2] = 1;
     originals[t::slot::scene_update.table + t::slot::scene_update.offset] = reinterpret_cast<void*>(&original_scene_update);
     originals[t::slot::scene_remove.table + t::slot::scene_remove.offset] = reinterpret_cast<void*>(&original_scene_remove);
+    originals[t::slot::scene_update_light.table + t::slot::scene_update_light.offset] = reinterpret_cast<void*>(&original_scene_update_light);
+    originals[t::slot::scene_remove_light.table + t::slot::scene_remove_light.offset] = reinterpret_cast<void*>(&original_scene_remove_light);
+    originals[t::slot::scene_update_decal.table + t::slot::scene_update_decal.offset] = reinterpret_cast<void*>(&original_scene_update_decal);
+    originals[t::slot::scene_remove_decal.table + t::slot::scene_remove_decal.offset] = reinterpret_cast<void*>(&original_scene_remove_decal);
+    originals[t::slot::particle_dynamic_data.table + t::slot::particle_dynamic_data.offset] = reinterpret_cast<void*>(&original_particle_dynamic_data);
     originals[t::slot::mesh_update.table + t::slot::mesh_update.offset] = reinterpret_cast<void*>(&original_mesh);
     originals[site_key(t::code_site::bone_kernel)] = reinterpret_cast<void*>(&original_kernel);
     originals[site_key(t::code_site::actor_warp)] = reinterpret_cast<void*>(&original_warp);
@@ -1755,6 +1781,218 @@ static void material_wrap_in_game() {
     CHECK(forward_or_wrapped(xs, 30, 600, wraps) && wraps == 4);
     CHECK(forward_or_wrapped(widths, 3, 60, width_wraps) && width_wraps == 4);
     line_on = false, line_loop = 0, line_speed = 60;
+}
+
+static void material_sine_crest_in_game() {
+    // A small smooth turnaround near a sine peak (e.g. plant wind sway) must NOT trigger a snap,
+    // while a real wraparound (> 0.25 floor and > kSnapTimes reversal) still snaps.
+    const auto scalar_push_fn = hook_of<void (*)(void*, const void*)>(site_key(t::code_site::material_scalar_push));
+    static const float crest_seq[] = {0.985f, 0.998f, 0.999f, 0.985f, 0.960f};
+    static unsigned crest_idx = 0;
+    static void (*push_fn_ref)(void*, const void*) = nullptr;
+    push_fn_ref = scalar_push_fn;
+    crest_idx = 0;
+    // Start fresh so prior line_info state does not mix into crest_seq.
+    effects_forget();
+    world_step_hook = []() {
+        if (crest_idx >= 5) return;
+        alignas(16) uint8_t param[32] = {};
+        std::memcpy(param + t::material_parameter::info, line_info, sizeof line_info);
+        const float v = crest_seq[crest_idx++];
+        std::memcpy(param + t::material_parameter::value, &v, sizeof v);
+        push_fn_ref(reinterpret_cast<void*>(line_material), param);
+    };
+    effect_counts(true);
+    while (!halfway(pictures.back().first)) engine_frame(1.0f / 60);
+    float between_after_crest = -1;
+    for (int i = 0; i < 10; ++i) {
+        engine_frame(1.0f / 60);
+        if (crest_idx == 4 && halfway(pictures.back().first)) between_after_crest = rendered_scalar;
+    }
+    const EffectCounts after_crest = effect_counts(true);
+    CHECK(after_crest.material_snaps == 0);
+    // Midpoint between 0.999 and 0.985 is 0.992 (not snapped to 0.985).
+    CHECK(std::fabs(between_after_crest - 0.992f) < 0.002f);
+
+    // Real wraparound: 0.90 -> 0.95 -> 0.05 (reversal magnitude 0.90 > 0.25 floor and > 4 * 0.05) MUST snap.
+    effects_forget();
+    static const float wrap_seq[] = {0.90f, 0.95f, 0.05f};
+    static unsigned wrap_idx = 0;
+    wrap_idx = 0;
+    world_step_hook = []() {
+        if (wrap_idx >= 3) return;
+        alignas(16) uint8_t param[32] = {};
+        std::memcpy(param + t::material_parameter::info, line_info, sizeof line_info);
+        const float v = wrap_seq[wrap_idx++];
+        std::memcpy(param + t::material_parameter::value, &v, sizeof v);
+        push_fn_ref(reinterpret_cast<void*>(line_material), param);
+    };
+    while (!halfway(pictures.back().first)) engine_frame(1.0f / 60);
+    float between_after_wrap = -1;
+    for (int i = 0; i < 6; ++i) {
+        engine_frame(1.0f / 60);
+        if (wrap_idx == 3 && halfway(pictures.back().first)) between_after_wrap = rendered_scalar;
+    }
+    const EffectCounts after_wrap = effect_counts(true);
+    CHECK(after_wrap.material_snaps == 1);
+    CHECK(std::fabs(between_after_wrap - 0.05f) < 0.002f);
+    world_step_hook = nullptr;
+}
+
+static void lights_decals_and_scales_in_game() {
+    // Generic moving light, moving/scaling decal, and BaseScale-driven particle system (whistle circle).
+    const auto update_light = hook_of<void (*)(void*, void*)>(t::slot::scene_update_light.table + t::slot::scene_update_light.offset);
+    const auto remove_light = hook_of<void (*)(void*, void*)>(t::slot::scene_remove_light.table + t::slot::scene_remove_light.offset);
+    const auto update_decal = hook_of<void (*)(void*, void*)>(t::slot::scene_update_decal.table + t::slot::scene_update_decal.offset);
+    const auto remove_decal = hook_of<void (*)(void*, void*)>(t::slot::scene_remove_decal.table + t::slot::scene_remove_decal.offset);
+    const auto update_pscale = hook_of<void (*)(void*)>(t::slot::particle_dynamic_data.table + t::slot::particle_dynamic_data.offset);
+
+    const uint64_t light = block(0x400), decal = block(0x400), p_off = block(0x800), p_on = block(0x800);
+    const uint64_t light_actor = block(0x200), child_list = block(0x10);
+    const float ident_q[4] = {0, 0, 0, 1}, unit_s[3] = {1, 1, 1};
+    // Wire light_actor -> root = light -> attach_children = {decal}
+    put<uint64_t>(light_actor + t::engine_actor::root, light);
+    put<uint64_t>(child_list, decal);
+    put<uint64_t>(light + t::scene_component::attach_children, child_list);
+    put<int32_t>(light + t::scene_component::attach_children + t::array::count, 1);
+    // Initialize light component
+    put<uint64_t>(light + t::scene_component::owner, light_actor);
+    put<uint64_t>(light + t::light_component::proxy, 0x11110);
+    std::memcpy(reinterpret_cast<void*>(light + t::scene_component::rotation), ident_q, sizeof ident_q);
+    std::memcpy(reinterpret_cast<void*>(light + t::scene_component::scale), unit_s, sizeof unit_s);
+    // Initialize decal component
+    put<uint64_t>(decal + t::scene_component::owner, light_actor);
+    put<uint64_t>(decal + t::decal_component::proxy, 0x22220);
+    std::memcpy(reinterpret_cast<void*>(decal + t::scene_component::rotation), ident_q, sizeof ident_q);
+    std::memcpy(reinterpret_cast<void*>(decal + t::scene_component::scale), unit_s, sizeof unit_s);
+    // Initialize particle components (p_off: constant unit scale, p_on: growing BaseScale)
+    put<uint32_t>(p_off + t::actor_component::lifecycle_flags, 3u);
+    put<uint64_t>(p_off + t::primitive::proxy, 0x33330);
+    put<uint32_t>(p_on + t::actor_component::lifecycle_flags, 3u);
+    put<uint64_t>(p_on + t::primitive::proxy, 0x44440);
+
+    static float lx = 0, dx = 0, ds = 10, ps = 1;
+    static bool drive_on = true, ps_grow = true;
+    static uint64_t s_light, s_decal, s_poff, s_pon;
+    static void (*fn_ul)(void*, void*), (*fn_ud)(void*, void*), (*fn_up)(void*);
+    lx = 0, dx = 0, ds = 10, ps = 1, drive_on = true, ps_grow = true;
+    s_light = light, s_decal = decal, s_poff = p_off, s_pon = p_on;
+    fn_ul = update_light, fn_ud = update_decal, fn_up = update_pscale;
+    light_sent_x.clear(), decal_sent_x.clear(), decal_sent_size.clear(), pscale_sent_x.clear();
+    light_removes = decal_removes = 0;
+
+    world_step_hook = []() {
+        if (!drive_on) return;
+        lx += 30, dx += 30, ds += 10;
+        if (ps_grow) ps += 1.0f;
+        const float lloc[3] = {lx, 0, 0}, dloc[3] = {dx, 0, 0}, dsz[3] = {ds, ds, ds};
+        const float bscale[3] = {ps, ps, ps};
+        std::memcpy(reinterpret_cast<void*>(s_light + t::scene_component::location), lloc, sizeof lloc);
+        fn_ul(reinterpret_cast<void*>(scene), reinterpret_cast<void*>(s_light));
+        // ComponentToWorld MUST be restored synchronously right after UpdateLightTransform!
+        CHECK(std::fabs(get<float>(s_light + t::scene_component::location) - lx) < 1e-4f);
+
+        std::memcpy(reinterpret_cast<void*>(s_decal + t::scene_component::location), dloc, sizeof dloc);
+        std::memcpy(reinterpret_cast<void*>(s_decal + t::decal_component::decal_size), dsz, sizeof dsz);
+        fn_ud(reinterpret_cast<void*>(scene), reinterpret_cast<void*>(s_decal));
+        // ComponentToWorld + DecalSize MUST be restored synchronously!
+        CHECK(std::fabs(get<float>(s_decal + t::scene_component::location) - dx) < 1e-4f);
+        CHECK(std::fabs(get<float>(s_decal + t::decal_component::decal_size) - ds) < 1e-4f);
+
+        // Unit BaseScale {1, 1, 1}: fast pass-through with zero tracking overhead
+        const float unit_scale[3] = {1.0f, 1.0f, 1.0f};
+        std::memcpy(reinterpret_cast<void*>(s_poff + t::particle_component::base_scale), unit_scale, sizeof unit_scale);
+        const size_t before_off = pscale_sent_x.size();
+        fn_up(reinterpret_cast<void*>(s_poff));
+        CHECK(pscale_sent_x.size() == before_off + 1 && std::fabs(pscale_sent_x.back() - 1.0f) < 1e-4f);
+
+        // Changing BaseScale (e.g. whistle circle): blended and synchronously restored
+        std::memcpy(reinterpret_cast<void*>(s_pon + t::particle_component::base_scale), bscale, sizeof bscale);
+        fn_up(reinterpret_cast<void*>(s_pon));
+        CHECK(std::fabs(get<float>(s_pon + t::particle_component::base_scale) - ps) < 1e-4f);
+    };
+
+    // Stop on a between-step frame so the next frame is a step frame.
+    while (!halfway(pictures.back().first)) engine_frame(1.0f / 60);
+    // Run 6 frames: step 1, between 1, step 2, between 2, step 3, between 3!
+    for (int i = 0; i < 6; ++i) engine_frame(1.0f / 60);
+    // On step 3 (lx = 90), step frame sends 60, between-step frame sends 75 (midpoint between 60 and 90)!
+    CHECK(!light_sent_x.empty() && std::fabs(light_sent_x.back() - 75.0f) < 0.2f);
+    CHECK(!decal_sent_x.empty() && std::fabs(decal_sent_x.back() - 75.0f) < 0.2f);
+    CHECK(!decal_sent_size.empty() && std::fabs(decal_sent_size.back() - 35.0f) < 0.2f);
+    // Whistle circle BaseScale: step 1=2, step 2=3, step 3=4 -> between-step sends 3.5!
+    CHECK(!pscale_sent_x.empty() && std::fabs(pscale_sent_x.back() - 3.5f) < 0.05f);
+
+    const SceneCounts sc = scene_counts(false);
+    const EffectCounts ec = effect_counts(false);
+    CHECK(sc.lights == 1 && sc.light_blends > 0 && sc.light_sends > 0);
+    CHECK(sc.decals == 1 && sc.decal_blends > 0 && sc.decal_sends > 0);
+    CHECK(ec.particle_scales == 1 && ec.particle_scale_blends > 0 && ec.particle_scale_sends > 0);
+
+    // Stop growing particle scale: next step sends exact native 4.0 and stops blending.
+    ps_grow = false;
+    engine_frame(1.0f / 60); // step 4
+    CHECK(std::fabs(pscale_sent_x.back() - 4.0f) < 0.05f);
+    const size_t before_still = pscale_sent_x.size();
+    engine_frame(1.0f / 60); // between-step 4 (still -> no resend!)
+    CHECK(pscale_sent_x.size() == before_still);
+
+    // Cut actor: light & decal snap immediately without blending on next step.
+    presenter_cut(light_actor);
+    engine_frame(1.0f / 60); // step 5 (lx = 150)
+    CHECK(std::fabs(light_sent_x.back() - 150.0f) < 0.2f);
+    CHECK(std::fabs(decal_sent_x.back() - 150.0f) < 0.2f);
+
+    // Remove light & decal: unlinks cleanly and stops sending.
+    drive_on = false;
+    world_step_hook = nullptr;
+    remove_light(reinterpret_cast<void*>(scene), reinterpret_cast<void*>(light));
+    remove_decal(reinterpret_cast<void*>(scene), reinterpret_cast<void*>(decal));
+    CHECK(light_removes == 1 && decal_removes == 1);
+    const SceneCounts after_remove = scene_counts(false);
+    CHECK(after_remove.lights == 0 && after_remove.decals == 0);
+
+    // Verify effects_forget restores native BaseScale when forgotten mid-blend.
+    ps_grow = true, drive_on = true;
+    world_step_hook = []() {
+        ps += 1.0f;
+        const float bscale[3] = {ps, ps, ps};
+        std::memcpy(reinterpret_cast<void*>(s_pon + t::particle_component::base_scale), bscale, sizeof bscale);
+        fn_up(reinterpret_cast<void*>(s_pon));
+    };
+    engine_frame(1.0f / 60); // step
+    engine_frame(1.0f / 60); // between
+    engine_frame(1.0f / 60); // step (now paired & sent < 1)
+    const float native_ps = ps;
+    world_step_hook = nullptr;
+    effects_forget();
+    CHECK(std::fabs(pscale_sent_x.back() - native_ps) < 0.05f);
+    CHECK(effect_counts(false).particle_scales == 0);
+}
+
+static void thread_slots_and_moment_alone() {
+    // ThreadSlots<T, 128> must comfortably hold >32 distinct threads (Switch 2 runs 64+ threads).
+    ThreadSlots<uint64_t, 128> slots{};
+    for (uint64_t i = 1; i <= 96; ++i) {
+        const uint64_t token = 0x7000000000ull + (i << 12);
+        uint64_t* cell = slots.get(token);
+        CHECK(cell != nullptr);
+        if (cell) *cell = i * 17;
+    }
+    for (uint64_t i = 1; i <= 96; ++i) {
+        const uint64_t token = 0x7000000000ull + (i << 12);
+        uint64_t* cell = slots.get(token);
+        CHECK(cell != nullptr && *cell == i * 17);
+    }
+    CHECK(slots.get(0) == nullptr);
+
+    // MomentSlot seqlock roundtrip
+    MomentSlot ms{};
+    const PresentedMoment expected{true, 42, 0.5f, 99, kAllParts};
+    ms.store(expected);
+    const PresentedMoment got = ms.load();
+    CHECK(got.active == expected.active && got.steps == expected.steps && got.fraction == expected.fraction &&
+          got.frame == expected.frame && got.parts == expected.parts);
 }
 
 static void pose_plateau_in_game() {
@@ -3002,6 +3240,9 @@ int main(int argc, char** argv) {
     prompts_in_game();
     materials_in_game();
     material_wrap_in_game();
+    material_sine_crest_in_game();
+    lights_decals_and_scales_in_game();
+    thread_slots_and_moment_alone();
     parts_left_out();
     cursor_inline_in_game();
     cursor_identity_guards();

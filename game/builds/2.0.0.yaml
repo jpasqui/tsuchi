@@ -1697,6 +1697,17 @@ structs:
       velocity: 320
       rotation: 448
       location: 464
+      scale: 476
+  light_component:
+    fields:
+      proxy: 688
+  decal_component:
+    fields:
+      decal_size: 540
+      proxy: 552
+  particle_component:
+    fields:
+      base_scale: 1736
   object_vtable:
     fields:
       process_event: 552
@@ -2548,6 +2559,26 @@ slots:
     table: 149699640
     offset: 8
     stock: 73199936
+  scene_update_light:
+    table: 149699640
+    offset: 376
+    stock: 73232912
+  scene_remove_light:
+    table: 149699640
+    offset: 88
+    stock: 73238368
+  scene_update_decal:
+    table: 149699640
+    offset: 152
+    stock: 73215968
+  scene_remove_decal:
+    table: 149699640
+    offset: 144
+    stock: 73214752
+  particle_dynamic_data:
+    table: 153246880
+    offset: 2592
+    stock: 91696528
   mesh_update:
     table: 151724208
     offset: 40

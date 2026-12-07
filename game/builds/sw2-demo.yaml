@@ -547,7 +547,7 @@ structs:
       clipping: 194
       cached_slate: 216
       remove_from_parent: 672
-      visibility: absent
+      visibility: 195
   ui_user_widget:
     fields:
       tree: 488
@@ -1305,11 +1305,11 @@ structs:
       count: 560
   carry_numbers:
     fields:
-      entries: absent
-      count: absent
+      entries: 192
+      count: 200
   carry_number:
     fields:
-      place: absent
+      place: 12
   instanced_mesh:
     fields:
       instances: 1392
@@ -1330,7 +1330,7 @@ structs:
       position: 560
   action_marker:
     fields:
-      actor: absent
+      actor: 2512
   material_instance_values:
     fields:
       scalars: 224
@@ -1384,7 +1384,7 @@ structs:
       actor_list: 4008
       pikmin_list: 4056
       pikmin_counters: 3968
-      carry_numbers: absent
+      carry_numbers: 1264
   actor_node:
     size: 24
     fields:
@@ -1697,6 +1697,17 @@ structs:
       velocity: 320
       rotation: 448
       location: 464
+      scale: 476
+  light_component:
+    fields:
+      proxy: 688
+  decal_component:
+    fields:
+      decal_size: 540
+      proxy: 552
+  particle_component:
+    fields:
+      base_scale: 1736
   object_vtable:
     fields:
       process_event: 560
@@ -2548,6 +2559,26 @@ slots:
     table: 128299632
     offset: 8
     stock: 566496
+  scene_update_light:
+    table: 128299632
+    offset: 376
+    stock: 20750944
+  scene_remove_light:
+    table: 128299632
+    offset: 88
+    stock: 6339952
+  scene_update_decal:
+    table: 128299632
+    offset: 152
+    stock: 78759328
+  scene_remove_decal:
+    table: 128299632
+    offset: 144
+    stock: 11283728
+  particle_dynamic_data:
+    table: 131921992
+    offset: 2608
+    stock: 1445168
   mesh_update:
     table: 130385232
     offset: 40

@@ -34,6 +34,7 @@
 #include "presenter.h"
 #include "presenter_logic.h"
 #include "registry.h"
+#include "thread_slots.h"
 
 namespace tsuchi {
 namespace {
@@ -41,12 +42,27 @@ namespace {
 namespace t = game::table;
 using namespace presenter;
 
-PresentedMoment moment{};
+MomentSlot moment_slot{};
 EffectCounts counts{};
 uint64_t (*microseconds)() = nullptr;
 void count(uint32_t& counter, uint32_t by = 1) { __atomic_fetch_add(&counter, by, __ATOMIC_RELAXED); }
 
-double at() { return double(moment.steps) - 1 + moment.fraction; }
+double at_of(const PresentedMoment& m) { return double(m.steps) - 1 + m.fraction; }
+
+struct Lock {
+    int held = 0;
+    void take() {
+        uint32_t tries = 0;
+        while (__atomic_exchange_n(&held, 1, __ATOMIC_ACQUIRE))
+            while (__atomic_load_n(&held, __ATOMIC_RELAXED)) lock_wait(tries);
+    }
+    void give() { __atomic_store_n(&held, 0, __ATOMIC_RELEASE); }
+};
+struct Held {
+    Lock& lock;
+    explicit Held(Lock& which) : lock(which) { lock.take(); }
+    ~Held() { lock.give(); }
+};
 
 // ---- Carry counters ------------------------------------------------------------------------------------
 
@@ -71,9 +87,9 @@ Counter* counter_of(uint64_t item) {
     return free;
 }
 
-void counters_present() {
+void counters_present(const PresentedMoment& m) {
     namespace n = t::carry_numbers;
-    if (!(moment.parts & kPartMarkers) || !t::bound(t::fn::mark_end_of_frame) || !t::present(t::game_framework::carry_numbers) ||
+    if (!(m.parts & kPartMarkers) || !t::bound(t::fn::mark_end_of_frame) || !t::present(t::game_framework::carry_numbers) ||
         !t::present(n::entries) || !t::present(n::count) || !t::present(t::carry_number::place))
         return;
     const uint64_t framework = game::global<uint64_t>(t::data::game_framework);
@@ -85,10 +101,10 @@ void counters_present() {
     const int32_t listed = game::read_or<int32_t>(numbers + n::count);
     const uint64_t entries = game::read_or<uint64_t>(numbers + n::entries);
     if (listed <= 0 || listed > int32_t(kCounters) || !entries || !game::readable(entries, uint64_t(listed) * kCounterEntry)) return;
-    const bool fresh = counters_step != moment.steps; // the first picture since a step
+    const bool fresh = counters_step != m.steps; // the first picture since a step
     if (fresh)
         for (Counter& c : counters) c.seen = false;
-    const double place = at();
+    const double place = at_of(m);
     bool moved = false;
     for (int32_t i = 0; i < listed; ++i) {
         const uint64_t item = game::read_or<uint64_t>(entries + uint64_t(i) * kCounterEntry);
@@ -98,13 +114,13 @@ void counters_present() {
         if (!(p[0] - p[0] == 0 && p[1] - p[1] == 0 && p[2] - p[2] == 0)) continue;
         Counter* c = counter_of(item);
         if (!c) continue;
-        if (c->step != moment.steps) {
+        if (c->step != m.steps) {
             float real[3];
             memcpy(real, c->wrote && !memcmp(p, c->shown, sizeof p) ? c->now : p, sizeof real);
-            c->pair = c->used && c->step + 1 == moment.steps;
+            c->pair = c->used && c->step + 1 == m.steps;
             if (c->pair) memcpy(c->before, c->now, sizeof c->before);
             memcpy(c->now, real, sizeof c->now);
-            c->step = moment.steps, c->used = true, c->wrote = false;
+            c->step = m.steps, c->used = true, c->wrote = false;
         }
         c->seen = true;
         // One that didn't move between its last two steps is where its step put it: nothing to send for it.
@@ -125,7 +141,7 @@ void counters_present() {
     if (fresh) {
         for (Counter& c : counters)
             if (c.used && !c.seen) c.used = false;
-        counters_step = moment.steps;
+        counters_step = m.steps;
     }
     if (!moved) return;
     // Its dynamic data is sent again, as its own update asks for it.
@@ -150,6 +166,7 @@ struct CrowdPart {
     uint8_t* kind; // 0: unchanged, 1: held/jumped, 2: blend
 };
 CrowdPart crowds[kCrowdParts] = {};
+uint32_t crowds_active = 0;
 
 unsigned first_bit(uint64_t mask) {
 #if defined(__GNUC__) || defined(__clang__)
@@ -174,9 +191,11 @@ CrowdPart* crowd_of(uint64_t part, bool add) {
         if (entry.used && entry.part == part) return &entry;
         if (!entry.used && !empty) empty = &entry;
     }
-    if (!add || !empty) return nullptr;
+    if (!add) return nullptr;
+    if (!empty) return count(counts.overflows), nullptr;
     empty->used = true, empty->part = part, empty->weak = game::to_weak_value(part), empty->step = empty->trs_step = 0;
     empty->count = 0, empty->pair = empty->any_blended = false;
+    ++crowds_active;
     return empty;
 }
 
@@ -207,7 +226,8 @@ DrawerUpdate next_drawer = nullptr;
 void drawer_update(void* at) {
     next_drawer(at);
     const uint64_t found = reinterpret_cast<uint64_t>(at);
-    if (!moment.active || !(moment.parts & kPartCrowds) || found != drawer() || !on_game_thread()) return;
+    const PresentedMoment m = moment_slot.load();
+    if (!m.active || !(m.parts & kPartCrowds) || found != drawer() || !on_game_thread()) return;
     const uint64_t list = game::read_or<uint64_t>(found + t::instance_drawer::components);
     const int32_t parts = game::read_or<int32_t>(found + t::instance_drawer::count);
     for (int32_t i = 0; list && i < parts && i < 256; ++i) {
@@ -219,18 +239,18 @@ void drawer_update(void* at) {
         if (!entry) continue;
         if (many <= 0 || uint32_t(many) > kMostInstances || !data || !make_room(*entry, uint32_t(many)) ||
             !game::readable(data, uint64_t(many) * 64)) {
-            entry->used = false; // no instances, or ones it cannot keep: shown as the game leaves them
+            if (entry->used) entry->used = false, --crowds_active; // no instances, or ones it cannot keep: shown as the game leaves them
             continue;
         }
         // A second update in one step keeps the newest; a count that changed is another list.
-        const bool next = entry->step && moment.steps == entry->step + 1 && uint32_t(many) == entry->count;
+        const bool next = entry->step && m.steps == entry->step + 1 && uint32_t(many) == entry->count;
         if (next) {
             float* swap = entry->before;
             entry->before = entry->now, entry->now = swap;
         }
-        entry->pair = next || (entry->pair && moment.steps == entry->step && uint32_t(many) == entry->count);
+        entry->pair = next || (entry->pair && m.steps == entry->step && uint32_t(many) == entry->count);
         memcpy(entry->now, reinterpret_cast<const void*>(data), 64 * uint64_t(many));
-        entry->count = uint32_t(many), entry->step = moment.steps, entry->trs_step = 0;
+        entry->count = uint32_t(many), entry->step = m.steps, entry->trs_step = 0;
     }
 }
 
@@ -300,7 +320,7 @@ MaterialValue* material_of(uint64_t material, const uint8_t info[16], bool scala
         unsigned oldest = kMaterialValues;
         for (unsigned i = 0; i < kMaterialValues; ++i)
             if (materials[i].used && (oldest >= kMaterialValues || materials[i].to < materials[oldest].to)) oldest = i;
-        if (oldest >= kMaterialValues || materials[oldest].sent < 1) return nullptr; // its renderer copy would keep a value between
+        if (oldest >= kMaterialValues || materials[oldest].sent < 1) return count(counts.overflows), nullptr; // its renderer copy would keep a value between
         material_unlink(oldest);
         slot = oldest;
     }
@@ -315,7 +335,8 @@ MaterialValue* material_of(uint64_t material, const uint8_t info[16], bool scala
 }
 
 void keep_material(void* material, const void* parameter, bool scalar) {
-    if (giving || !moment.active || !(moment.parts & kPartMaterials) || !material || !parameter || !on_game_thread()) return;
+    const PresentedMoment m = moment_slot.load();
+    if (giving || !m.active || !(m.parts & kPartMaterials) || !material || !parameter || !on_game_thread()) return;
     uint8_t info[16];
     float value[4] = {};
     const uint64_t at = reinterpret_cast<uint64_t>(parameter);
@@ -334,12 +355,14 @@ void keep_material(void* material, const void* parameter, bool scalar) {
     }
     MaterialValue* entry = material_of(reinterpret_cast<uint64_t>(material), info, scalar, true);
     if (!entry) return;
-    const uint64_t step = moment.steps;
+    const uint64_t step = m.steps;
     if (!entry->to) {
         memcpy(entry->b, value, sizeof value), entry->to = step;
     } else if (step == entry->to) {
         memcpy(entry->b, value, sizeof value); // set again in the same step: the newest is the step's
     } else {
+        // A tiny reversal near a smooth peak (e.g. plant wind sway sine crest) is not a wraparound.
+        constexpr float kMaterialSnapFloor = 0.25f;
         float most = 0, rate[4];
         bool snap = false;
         for (unsigned i = 0; i < 4; ++i) {
@@ -349,7 +372,7 @@ void keep_material(void* material, const void* parameter, bool scalar) {
             // as a looping clip's time or a turning angle does, or was set again: shown at once, not swept back.
             rate[i] = (value[i] - entry->b[i]) / float(step - entry->to);
             const float before = entry->rate[i] < 0 ? -entry->rate[i] : entry->rate[i], now = rate[i] < 0 ? -rate[i] : rate[i];
-            if (rate[i] * entry->rate[i] < 0 && now > kSnapTimes * before) snap = true;
+            if (rate[i] * entry->rate[i] < 0 && now > kMaterialSnapFloor && now > kSnapTimes * before) snap = true;
         }
         if (snap) count(counts.material_snaps);
         entry->pair = most > 0 && step - entry->to <= kMaterialGap && most < kMaterialJump && !snap;
@@ -390,13 +413,15 @@ ScalarSetIndex next_scalar_set_index = nullptr;
 VectorSet next_vector_set = nullptr;
 void scalar_set(void* material, uint64_t name, float value) {
     next_scalar_set(material, name, value);
-    if (giving || !moment.active || !(moment.parts & kPartMaterials) || !material || !on_game_thread()) return;
+    const PresentedMoment m = moment_slot.load();
+    if (giving || !m.active || !(m.parts & kPartMaterials) || !material || !on_game_thread()) return;
     if (const uint64_t kept = value_named(reinterpret_cast<uint64_t>(material), name, true))
         keep_material(material, reinterpret_cast<const void*>(kept), true);
 }
 bool scalar_set_index(void* material, int32_t index, float value) {
     const bool set = next_scalar_set_index(material, index, value);
-    if (!set || giving || !moment.active || !(moment.parts & kPartMaterials) || !material || index < 0 || !on_game_thread()) return set;
+    const PresentedMoment m = moment_slot.load();
+    if (!set || giving || !m.active || !(m.parts & kPartMaterials) || !material || index < 0 || !on_game_thread()) return set;
     const uint64_t values = reinterpret_cast<uint64_t>(material) + t::material_instance_values::scalars;
     int32_t count = 0;
     uint64_t data = 0;
@@ -406,7 +431,8 @@ bool scalar_set_index(void* material, int32_t index, float value) {
 }
 void vector_set(void* material, uint64_t name, float r, float g, float b, float a) {
     next_vector_set(material, name, r, g, b, a);
-    if (giving || !moment.active || !(moment.parts & kPartMaterials) || !material || !on_game_thread()) return;
+    const PresentedMoment m = moment_slot.load();
+    if (giving || !m.active || !(m.parts & kPartMaterials) || !material || !on_game_thread()) return;
     if (const uint64_t kept = value_named(reinterpret_cast<uint64_t>(material), name, false))
         keep_material(material, reinterpret_cast<const void*>(kept), false);
 }
@@ -429,20 +455,20 @@ void give(MaterialValue& entry, const float value[4]) {
     giving = false;
 }
 
-void materials_present() {
+void materials_present(const PresentedMoment& m) {
     if (!next_vector || !next_scalar) return;
-    const double place = at();
+    const double place = at_of(m);
     for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
-        uint64_t m = material_used[w];
-        while (m) {
-            const unsigned idx = w * 64 + first_bit(m);
-            m &= m - 1;
+        uint64_t bits = material_used[w];
+        while (bits) {
+            const unsigned idx = w * 64 + first_bit(bits);
+            bits &= bits - 1;
             MaterialValue& entry = materials[idx];
             if (!entry.weak || game::from_weak_value(entry.weak) != entry.material) {
                 material_unlink(idx);
                 continue;
             }
-            const bool between = (moment.parts & kPartMaterials) && entry.pair && entry.to == moment.steps;
+            const bool between = (m.parts & kPartMaterials) && entry.pair && entry.to == m.steps;
             const float f = between ? place_between(entry.from, entry.to, place) : 1;
             if (f < 1) {
                 float value[4];
@@ -454,9 +480,226 @@ void materials_present() {
                 give(entry, entry.b); // it stopped changing: its renderer copy gets the game's value back
                 entry.sent = 1;
                 count(counts.material_restores);
-            } else if (entry.to + kMaterialForget < moment.steps) {
+            } else if (entry.to + kMaterialForget < m.steps) {
                 material_unlink(idx);
             }
+        }
+    }
+}
+
+// ---- Particle system BaseScale (whistle circle and scaled Cascade emitters) -----------------------------
+//
+// When a UParticleSystemComponent scales its particles through BaseScale (for example the expanding whistle
+// circle), FillReplayData reads BaseScale during UpdateDynamicData before handing replay data to the render
+// proxy. Keeping the last two steps of BaseScale and temporarily presenting the blended scale during
+// UpdateDynamicData smooths scale growth without leaving gameplay state modified.
+
+constexpr unsigned kParticleScales = 128;
+constexpr unsigned kParticleScaleBuckets = 256;
+constexpr uint64_t kScaleGap = 4;
+constexpr uint64_t kScaleForget = 300;
+constexpr float kScaleJump = 50.0f;
+constexpr float kScaleSnapFloor = 0.25f;
+
+struct ParticleScale {
+    uint64_t part, weak, from, to, sent_frame;
+    float a[3], b[3], rate[3], sent;
+    uint16_t bucket;
+    bool used, pair, measured;
+};
+Lock scales_lock;
+ParticleScale scales[kParticleScales] = {};
+uint64_t scale_used[kParticleScales / 64] = {};
+uint16_t scale_head[kParticleScaleBuckets] = {};
+uint16_t scale_next[kParticleScales] = {};
+uint16_t scale_bucket_counts[kParticleScaleBuckets] = {};
+
+using ParticleDynamicData = decltype(t::slot::particle_dynamic_data)::Function;
+ParticleDynamicData next_particle_dynamic = nullptr;
+
+uint16_t scale_bucket(uint64_t part) {
+    return uint16_t((((part >> 4) * 0x9E3779B97F4A7C15ull) >> 32) & (kParticleScaleBuckets - 1));
+}
+
+bool scale_maybe_present(uint64_t part) {
+    return __atomic_load_n(&scale_bucket_counts[scale_bucket(part)], __ATOMIC_ACQUIRE) != 0;
+}
+
+void scale_unlink(unsigned slot) {
+    ParticleScale& entry = scales[slot];
+    if (!entry.used) return;
+    const uint16_t target = uint16_t(slot + 1);
+    uint16_t* link = &scale_head[entry.bucket];
+    while (*link && *link != target) link = &scale_next[*link - 1];
+    if (*link == target) *link = scale_next[slot];
+    scale_next[slot] = 0;
+    scale_used[slot / 64] &= ~(uint64_t(1) << (slot & 63));
+    __atomic_fetch_sub(&scale_bucket_counts[entry.bucket], uint16_t(1), __ATOMIC_RELEASE);
+    entry.used = false;
+}
+
+ParticleScale* scale_of(uint64_t part, bool add) {
+    const uint16_t b = scale_bucket(part);
+    for (uint16_t cur = scale_head[b]; cur; cur = scale_next[cur - 1]) {
+        ParticleScale& entry = scales[cur - 1];
+        if (entry.part == part) return &entry;
+    }
+    if (!add) return nullptr;
+    unsigned slot = kParticleScales;
+    for (unsigned w = 0; w < kParticleScales / 64; ++w) {
+        const uint64_t free_bits = ~scale_used[w];
+        if (free_bits) {
+            slot = w * 64 + first_bit(free_bits);
+            break;
+        }
+    }
+    if (slot >= kParticleScales) {
+        unsigned oldest = kParticleScales;
+        for (unsigned i = 0; i < kParticleScales; ++i)
+            if (scales[i].used && (oldest >= kParticleScales || scales[i].to < scales[oldest].to)) oldest = i;
+        if (oldest >= kParticleScales || scales[oldest].sent < 1) return count(counts.overflows), nullptr;
+        scale_unlink(oldest);
+        slot = oldest;
+    }
+    ParticleScale& at = scales[slot];
+    at = {};
+    at.used = true, at.part = part, at.weak = game::to_weak_value(part), at.sent = 1, at.bucket = b;
+    scale_used[slot / 64] |= uint64_t(1) << (slot & 63);
+    scale_next[slot] = scale_head[b];
+    scale_head[b] = uint16_t(slot + 1);
+    __atomic_fetch_add(&scale_bucket_counts[b], uint16_t(1), __ATOMIC_RELEASE);
+    return &at;
+}
+
+bool particle_scale_live(uint64_t part, uint64_t weak) {
+    if (!part || !weak || game::from_weak_value(weak) != part) return false;
+    const uint32_t flags = game::read_or<uint32_t>(part + t::actor_component::lifecycle_flags);
+    if ((~flags & 3) != 0) return false;
+    return game::read_or<uint64_t>(part + t::primitive::proxy) != 0;
+}
+
+void particle_dynamic_data(void* part) {
+    const PresentedMoment m = moment_slot.load();
+    if (!part || !m.active || !(m.parts & kPartParticles) || !t::present(t::particle_component::base_scale))
+        return next_particle_dynamic(part);
+    const uint64_t at_part = reinterpret_cast<uint64_t>(part);
+    float now[3];
+    if (!game::read(at_part + t::particle_component::base_scale, now) || !finite(now[0]) || !finite(now[1]) || !finite(now[2]))
+        return next_particle_dynamic(part);
+    // Most particle systems stay at unit BaseScale {1, 1, 1}: skip lock and table lookup unless already tracked.
+    if (now[0] == 1.0f && now[1] == 1.0f && now[2] == 1.0f && !scale_maybe_present(at_part))
+        return next_particle_dynamic(part);
+    float from_s[3] = {}, to_s[3] = {};
+    float f = 1;
+    {
+        Held held(scales_lock);
+        ParticleScale* entry = scale_of(at_part, true);
+        if (!entry) return next_particle_dynamic(part);
+        const uint64_t step = m.steps;
+        if (!entry->to) {
+            memcpy(entry->b, now, sizeof now), entry->to = step, entry->pair = false, entry->measured = false;
+        } else if (step == entry->to) {
+            memcpy(entry->b, now, sizeof now);
+        } else if (!memcmp(entry->b, now, sizeof now)) {
+            entry->pair = false, entry->to = step, entry->measured = false;
+            entry->rate[0] = entry->rate[1] = entry->rate[2] = 0;
+        } else {
+            float most = 0, rate[3];
+            bool snap = false, flipped = false;
+            const float span = float(step - entry->to);
+            for (unsigned i = 0; i < 3; ++i) {
+                const float d = now[i] > entry->b[i] ? now[i] - entry->b[i] : entry->b[i] - now[i];
+                if (d > most) most = d;
+                if ((entry->b[i] < 0) != (now[i] < 0)) flipped = true;
+                rate[i] = (now[i] - entry->b[i]) / span;
+                const float before = entry->rate[i] < 0 ? -entry->rate[i] : entry->rate[i];
+                const float cur = rate[i] < 0 ? -rate[i] : rate[i];
+                if (entry->measured && rate[i] * entry->rate[i] < 0 && cur > kScaleSnapFloor && cur > kSnapTimes * before)
+                    snap = true;
+            }
+            entry->pair = most > 0 && step - entry->to <= kScaleGap && most < kScaleJump && !flipped && !snap;
+            memcpy(entry->rate, rate, sizeof rate);
+            entry->measured = true;
+            memcpy(entry->a, entry->b, sizeof now), memcpy(entry->b, now, sizeof now);
+            entry->from = entry->to, entry->to = step;
+        }
+        f = entry->pair ? place_between(entry->from, entry->to, at_of(m)) : 1;
+        if (f < 1) memcpy(from_s, entry->a, sizeof from_s), memcpy(to_s, entry->b, sizeof to_s);
+        entry->sent = f, entry->sent_frame = m.frame;
+    }
+    if (f < 1) {
+        float shown[3];
+        for (unsigned i = 0; i < 3; ++i) shown[i] = from_s[i] + (to_s[i] - from_s[i]) * f;
+        if (game::write(at_part + t::particle_component::base_scale, shown)) {
+            next_particle_dynamic(part);
+            game::write(at_part + t::particle_component::base_scale, now);
+            count(counts.particle_scale_blends);
+            return;
+        }
+    }
+    next_particle_dynamic(part);
+}
+
+void particle_scales_present(const PresentedMoment& m) {
+    if (!next_particle_dynamic || !t::present(t::particle_component::base_scale))
+        return;
+    struct DueScale {
+        uint64_t part;
+        float real[3], shown[3];
+        bool blend;
+    };
+    DueScale due[kParticleScales];
+    unsigned many = 0;
+    const double place = at_of(m);
+    {
+        Held held(scales_lock);
+        bool any = false;
+        for (unsigned w = 0; w < kParticleScales / 64; ++w)
+            if (scale_used[w]) any = true;
+        if (!any) return;
+        for (unsigned w = 0; w < kParticleScales / 64; ++w) {
+            uint64_t bits = scale_used[w];
+            while (bits) {
+                const unsigned idx = w * 64 + first_bit(bits);
+                bits &= bits - 1;
+                ParticleScale& entry = scales[idx];
+                if (!particle_scale_live(entry.part, entry.weak)) {
+                    scale_unlink(idx);
+                    continue;
+                }
+                if (entry.sent_frame == m.frame) continue;
+                const bool between = (m.parts & kPartParticles) && entry.pair && entry.to == m.steps;
+                const float f = between ? place_between(entry.from, entry.to, place) : 1;
+                if (f < 1) {
+                    float real[3];
+                    if (!game::read(entry.part + t::particle_component::base_scale, real)) continue;
+                    DueScale& out = due[many++];
+                    out.part = entry.part, out.blend = true;
+                    memcpy(out.real, real, sizeof real);
+                    for (unsigned i = 0; i < 3; ++i) out.shown[i] = entry.a[i] + (entry.b[i] - entry.a[i]) * f;
+                    entry.sent = f, entry.sent_frame = m.frame;
+                } else if (entry.sent < 1) {
+                    DueScale& out = due[many++];
+                    out.part = entry.part, out.blend = false;
+                    entry.sent = 1, entry.sent_frame = m.frame;
+                } else if (entry.to + kScaleForget < m.steps) {
+                    scale_unlink(idx);
+                }
+            }
+        }
+    }
+    for (unsigned i = 0; i < many; ++i) {
+        const DueScale& item = due[i];
+        if (item.blend) {
+            if (game::write(item.part + t::particle_component::base_scale, item.shown)) {
+                next_particle_dynamic(reinterpret_cast<void*>(item.part));
+                game::write(item.part + t::particle_component::base_scale, item.real);
+                count(counts.particle_scale_blends);
+                count(counts.particle_scale_sends);
+            }
+        } else {
+            next_particle_dynamic(reinterpret_cast<void*>(item.part));
+            count(counts.particle_scale_sends);
         }
     }
 }
@@ -497,7 +740,8 @@ void scene_render(void* command, void* commands) {
         }
     }
     count(counts.renders);
-    if (!(moment.parts & kPartParticles)) fraction = -1; // drawn as the game left them, and still timed
+    const PresentedMoment m = moment_slot.load();
+    if (!(m.parts & kPartParticles)) fraction = -1; // drawn as the game left them, and still timed
     if (fraction >= 0 && fraction < 1) count(counts.renders_known);
     set_drawing(fraction >= 0 && fraction < 1 ? fraction : -1.0f);
     const uint64_t began = microseconds ? microseconds() : 0;
@@ -573,20 +817,12 @@ void on_sprite(NativeFrame& frame) {
 
 // Where each thread keeps the place it gives a mesh particle's transform.
 struct ThreadPlace {
-    uint64_t thread;
     alignas(16) float place[4];
 };
-constexpr unsigned kThreads = 32;
-ThreadPlace places[kThreads] = {};
+ThreadSlots<ThreadPlace, 128> places{};
 float* place_of_thread() {
-    const uint64_t me = current_thread_token();
-    for (ThreadPlace& slot : places)
-        if (__atomic_load_n(&slot.thread, __ATOMIC_ACQUIRE) == me) return slot.place;
-    for (ThreadPlace& slot : places) {
-        uint64_t none = 0;
-        if (__atomic_compare_exchange_n(&slot.thread, &none, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return slot.place;
-    }
-    return nullptr;
+    ThreadPlace* slot = places.get(current_thread_token());
+    return slot ? slot->place : nullptr;
 }
 
 // A mesh particle's transform is made from the location a register points at: it is given the shown place instead.
@@ -642,6 +878,8 @@ bool effects_start(TSUCHI_Mod* self, uint64_t (*clock_microseconds)()) {
         all = hook_site(self, t::code_site::material_scalar_set_index, &scalar_set_index, &next_scalar_set_index, &id, kHookFast) == TSUCHI_OK && all;
         all = hook_site(self, t::code_site::material_vector_set, &vector_set, &next_vector_set, &id, kHookFast) == TSUCHI_OK && all;
     }
+    if (t::present(t::slot::particle_dynamic_data.table) && t::present(t::slot::particle_dynamic_data.stock))
+        all = hook_slot(self, t::slot::particle_dynamic_data, &particle_dynamic_data, &next_particle_dynamic, kHookNeedsStock | kHookFast, &id) == TSUCHI_OK && all;
     // Without the drawing's fraction the particles' routes would have none to go by.
     if (next_render) {
         all = native_route(t::native_route::particle_sprite, &on_sprite) && all;
@@ -658,7 +896,7 @@ bool effects_start(TSUCHI_Mod* self, uint64_t (*clock_microseconds)()) {
     return all;
 }
 
-void effects_moment(const PresentedMoment& now) { moment = now; }
+void effects_moment(const PresentedMoment& now) { moment_slot.store(now); }
 
 void effects_family(float world_seconds, float fraction) {
     uint32_t time, bits;
@@ -669,17 +907,20 @@ void effects_family(float world_seconds, float fraction) {
 }
 
 void effects_present() {
-    if (!moment.active) return;
-    materials_present();
-    counters_present();
-    if (!(moment.parts & kPartCrowds) || !t::bound(t::fn::mark_render_state)) return;
-    const double place = at();
+    const PresentedMoment m = moment_slot.load();
+    if (!m.active) return;
+    materials_present(m);
+    particle_scales_present(m);
+    counters_present(m);
+    if (!crowds_active || !(m.parts & kPartCrowds) || !t::bound(t::fn::mark_render_state)) return;
+    const double place = at_of(m);
     for (CrowdPart& entry : crowds) {
-        if (!entry.used || !entry.pair || entry.step != moment.steps) continue;
+        if (!entry.used || !entry.pair || entry.step != m.steps) continue;
         const float f = place_between(entry.step - 1, entry.step, place);
         if (f >= 1) continue;
         if (!entry.weak || game::from_weak_value(entry.weak) != entry.part) {
             entry.used = false;
+            --crowds_active;
             continue;
         }
         const uint64_t data = game::read_or<uint64_t>(entry.part + t::instanced_mesh::instances);
@@ -745,6 +986,7 @@ void effects_present() {
 
 void effects_forget() {
     for (CrowdPart& entry : crowds) entry.used = false, entry.trs_step = 0; // its block is kept for the next
+    crowds_active = 0;
     for (Counter& c : counters) c.used = false;
     counters_step = 0;
     for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
@@ -758,6 +1000,24 @@ void effects_forget() {
             material_unlink(idx);
         }
     }
+    uint64_t restore_scales[kParticleScales];
+    unsigned restoring = 0;
+    {
+        Held held(scales_lock);
+        for (unsigned w = 0; w < kParticleScales / 64; ++w) {
+            uint64_t bits = scale_used[w];
+            while (bits) {
+                const unsigned idx = w * 64 + first_bit(bits);
+                bits &= bits - 1;
+                ParticleScale& entry = scales[idx];
+                if (entry.sent < 1 && next_particle_dynamic && particle_scale_live(entry.part, entry.weak))
+                    restore_scales[restoring++] = entry.part;
+                scale_unlink(idx);
+            }
+        }
+    }
+    for (unsigned i = 0; i < restoring; ++i)
+        next_particle_dynamic(reinterpret_cast<void*>(restore_scales[i]));
     for (uint64_t& packed : families) __atomic_store_n(&packed, uint64_t(0), __ATOMIC_RELEASE);
 }
 
@@ -767,6 +1027,14 @@ EffectCounts effect_counts(bool clear) {
     for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
         uint64_t m = material_used[w];
         while (m) m &= m - 1, ++out.material_values;
+    }
+    out.particle_scales = 0;
+    {
+        Held held(scales_lock);
+        for (unsigned w = 0; w < kParticleScales / 64; ++w) {
+            uint64_t bits = scale_used[w];
+            while (bits) bits &= bits - 1, ++out.particle_scales;
+        }
     }
     if (clear) counts = {};
     return out;
