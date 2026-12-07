@@ -464,55 +464,11 @@ static constexpr ConsoleDefault kFastLoadDefaults[] = {
     {"C4.DistributedCreationEftPoolNum", 64.0f},
 };
 
-// Console-safe lossless render pipeline and animation threading defaults applied
-// once the presenter activates above 30 FPS. Leaves nvn.TiledCaching,
-// r.EarlyZPass and HZB occlusion at stock defaults for Switch 1 hardware safety.
-static constexpr ConsoleDefault kHighRateRenderDefaults[] = {
-    {"r.FinishCurrentFrame", 0.0f},
-    {"r.OneFrameThreadLag", 1.0f},
-    {"r.GTSyncType", 0.0f},
-    {"nvn.NumBufferedFrames", 3.0f},
-    {"nvn.Lockstep", 0.0f},
-    {"nvn.QueueFinishPercentage", 0.0f},
-    {"r.NumBufferedOcclusionQueries", 4.0f},
-    {"r.C4.OcclusionBeforeBasePass", 0.0f},
-    {"r.DoPrepareDistanceFieldSceneAfterRHIFlush", 0.0f},
-    {"r.RHICmdFlushRenderThreadTasks", 0.0f},
-    {"r.RHICmdFlushRenderThreadTasksBasePass", 0.0f},
-    {"r.RHICmdFlushRenderThreadTasksPrePass", 0.0f},
-    {"r.RHICmdFlushRenderThreadTasksShadowPass", 0.0f},
-    {"r.RHICmdFlushRenderThreadTasksTranslucentPass", 0.0f},
-    {"r.RHICmdFlushRenderThreadTasksSingleLayerWater", 0.0f},
-    {"r.RHICmdFlushRenderThreadTasksVelocityPass", 0.0f},
-    {"r.RHICmdForceRHIFlush", 0.0f},
-    {"r.RHICmdFlushUpdateTextureReference", 0.0f},
-    {"r.FlushRHIThreadOnSTreamingTextureLocks", 0.0f},
-    {"r.C4.AllowApproximateOcclusionMovable", 1.0f},
-    {"r.C4.BasePassPostOpt", 1.0f},
-    {"r.C4.SkyLightCaptureOpt", 1.0f},
-    {"r.C4.ShadowProjectionDepthSkip", 1.0f},
-    {"r.C4.LightFunctionDepthSkip", 1.0f},
-    {"r.C4.InstancedCarryNumNotPassParamsToRenderingThread", 1.0f},
-    {"r.C4.SetDecalEnabledAsync", 1.0f},
-    {"r.Shadow.CacheWholeSceneShadows", 1.0f},
-    {"r.Shadow.CachePreshadow", 1.0f},
-    {"r.Cache.UpdatePrimsTaskEnabled", 1.0f},
-    {"r.GPUScene.UploadEveryFrame", 0.0f},
-    {"r.Cache.UpdateEveryFrame", 0.0f},
-    {"a.ParallelAnimEvaluation", 1.0f},
-    {"a.ParallelAnimUpdate", 1.0f},
-    {"a.ParallelAnimInterpolation", 1.0f},
-    {"a.ParallelBlendPhysics", 1.0f},
-};
-
 static void apply_console_defaults() {
     if (!serves(t::family::console_variables)) return;
     static bool load_applied = false;
-    static bool render_applied = false;
     if (!load_applied)
         load_applied = console_variables_apply_defaults(kFastLoadDefaults, uint32_t(sizeof kFastLoadDefaults / sizeof kFastLoadDefaults[0]));
-    if (!render_applied && presenter_limit() != 30)
-        render_applied = console_variables_apply_defaults(kHighRateRenderDefaults, uint32_t(sizeof kHighRateRenderDefaults / sizeof kHighRateRenderDefaults[0]));
 }
 
 extern "C" void tsuchi_target_frame(float seconds) {
