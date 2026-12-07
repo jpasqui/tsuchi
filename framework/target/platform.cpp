@@ -23,32 +23,53 @@ uint64_t query(MemoryInfo* info, uint64_t address) {
 
 uint64_t game_base = 0;
 
-// Readable regions the system has reported this frame, cached per thread so
-// worker hooks (such as the presenter's scene and pose updates) avoid
-// repeating svcQueryMemory on every field read. Every thread's slot is
-// invalidated automatically when new_frame() advances the frame epoch.
+// Readable and plain-writable regions the system has reported this frame,
+// cached per thread so worker hooks (such as the presenter's scene and pose
+// updates) avoid repeating svcQueryMemory on every field access. Every
+// thread's slot is invalidated automatically when new_frame() advances the
+// frame epoch.
 struct Region {
     uint64_t start, end;
+    uint32_t permission;
 };
+constexpr unsigned kCacheRegions = 32;
 struct ThreadCache {
     uint64_t thread;
     uint64_t epoch;
+    unsigned count;
+    unsigned last;
     unsigned next;
-    Region known[16];
+    Region known[kCacheRegions];
 };
-constexpr unsigned kCacheThreads = 32;
+constexpr unsigned kCacheThreads = 128; // power of two; Switch 2 runs 64+ threads
 ThreadCache caches[kCacheThreads] = {};
 uint64_t frame_epoch = 1;
 
 ThreadCache* cache_of_thread() {
     const uint64_t me = current_thread();
-    for (ThreadCache& slot : caches)
-        if (__atomic_load_n(&slot.thread, __ATOMIC_ACQUIRE) == me) return &slot;
-    for (ThreadCache& slot : caches) {
-        uint64_t none = 0;
-        if (__atomic_compare_exchange_n(&slot.thread, &none, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return &slot;
+    const unsigned start = unsigned((me >> 9) ^ (me >> 16)) & (kCacheThreads - 1);
+    ThreadCache& first = caches[start];
+    // Slots are write-once per thread, so a relaxed match on our own token is race-free.
+    if (__atomic_load_n(&first.thread, __ATOMIC_RELAXED) == me) return &first;
+    for (unsigned step = 0; step < kCacheThreads; ++step) {
+        ThreadCache& slot = caches[(start + step) & (kCacheThreads - 1)];
+        uint64_t owner = __atomic_load_n(&slot.thread, __ATOMIC_ACQUIRE);
+        if (owner == me) return &slot;
+        if (!owner) {
+            if (__atomic_compare_exchange_n(&slot.thread, &owner, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+                return &slot;
+            if (owner == me) return &slot;
+        }
     }
     return nullptr;
+}
+
+bool region_matches(const Region& region, uint64_t address, uint64_t end, uint32_t need) {
+    if (address < region.start || end > region.end) return false;
+    if ((region.permission & need) != need) return false;
+    // Cached write permission applies only to plain data/heap pages (RW without X),
+    // never to executable segments whose permissions change during code patching.
+    return !(need & kWrite) || region.permission == (kRead | kWrite);
 }
 
 bool mapped(uint64_t address, uint64_t bytes, uint32_t need, bool reuse) {
@@ -56,14 +77,23 @@ bool mapped(uint64_t address, uint64_t bytes, uint32_t need, bool reuse) {
     const uint64_t end = address + bytes;
     ThreadCache* cache = reuse ? cache_of_thread() : nullptr;
     if (cache) {
-        const uint64_t now = __atomic_load_n(&frame_epoch, __ATOMIC_ACQUIRE);
+        const uint64_t now = __atomic_load_n(&frame_epoch, __ATOMIC_RELAXED);
         if (cache->epoch != now) {
-            for (Region& region : cache->known) region = {};
+            cache->count = 0;
+            cache->last = 0;
             cache->next = 0;
             cache->epoch = now;
         }
-        for (const Region& region : cache->known)
-            if (address >= region.start && end <= region.end) return true;
+        const unsigned count = cache->count;
+        if (count) {
+            if (region_matches(cache->known[cache->last], address, end, need)) return true;
+            for (unsigned i = 0; i < count; ++i) {
+                if (region_matches(cache->known[i], address, end, need)) {
+                    cache->last = i;
+                    return true;
+                }
+            }
+        }
     }
     while (address < end) {
         MemoryInfo info{};
@@ -71,7 +101,12 @@ bool mapped(uint64_t address, uint64_t bytes, uint32_t need, bool reuse) {
         if (info.base > address || info.size > ~uint64_t(0) - info.base) return false;
         const uint64_t next = info.base + info.size;
         if (next <= address) return false;
-        if (cache) cache->known[cache->next++ & 15] = {info.base, next};
+        if (cache) {
+            const unsigned slot = cache->next++ & (kCacheRegions - 1);
+            cache->known[slot] = {info.base, next, info.permission};
+            if (cache->count < kCacheRegions) ++cache->count;
+            cache->last = slot;
+        }
         address = next;
     }
     return true;
@@ -153,7 +188,7 @@ namespace tsuchi::game {
 uint64_t main_base() { return target::game_base; }
 bool executable(uint64_t address) { return target::executable(address); }
 bool readable(uint64_t address, uint64_t bytes) { return target::mapped(address, bytes, target::kRead, true); }
-// Writes ask the system every time: permissions can change within a frame.
-bool writable(uint64_t address, uint64_t bytes) { return target::mapped(address, bytes, target::kRead | target::kWrite, false); }
+// Plain RW data/heap pages are cached per frame; executable pages always ask the system.
+bool writable(uint64_t address, uint64_t bytes) { return target::mapped(address, bytes, target::kRead | target::kWrite, true); }
 
 } // namespace tsuchi::game

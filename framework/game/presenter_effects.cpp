@@ -370,10 +370,15 @@ uint64_t value_named(uint64_t material, uint64_t name, bool scalar) {
     if (!game::read(values + t::array::data, data) || !game::read(values + t::array::count, count) || !data || count <= 0 ||
         uint32_t(count) > t::constant::max_objects)
         return 0;
+    if (!game::readable(data, uint64_t(count) * size)) return 0;
     for (int32_t i = 0; i < count; ++i) {
         const uint64_t at = data + uint64_t(i) * size;
-        if (game::read_or<uint64_t>(at + t::material_parameter::info, 0) == name && game::read_or<int32_t>(at + t::material_parameter::index, 0) == -1)
-            return at;
+        uint64_t entry_name = 0;
+        memcpy(&entry_name, reinterpret_cast<const void*>(at + t::material_parameter::info), sizeof entry_name);
+        if (entry_name != name) continue;
+        int32_t entry_index = 0;
+        memcpy(&entry_index, reinterpret_cast<const void*>(at + t::material_parameter::index), sizeof entry_index);
+        if (entry_index == -1) return at;
     }
     return 0;
 }
@@ -385,20 +390,23 @@ ScalarSetIndex next_scalar_set_index = nullptr;
 VectorSet next_vector_set = nullptr;
 void scalar_set(void* material, uint64_t name, float value) {
     next_scalar_set(material, name, value);
+    if (giving || !moment.active || !(moment.parts & kPartMaterials) || !material || !on_game_thread()) return;
     if (const uint64_t kept = value_named(reinterpret_cast<uint64_t>(material), name, true))
         keep_material(material, reinterpret_cast<const void*>(kept), true);
 }
 bool scalar_set_index(void* material, int32_t index, float value) {
     const bool set = next_scalar_set_index(material, index, value);
+    if (!set || giving || !moment.active || !(moment.parts & kPartMaterials) || !material || index < 0 || !on_game_thread()) return set;
     const uint64_t values = reinterpret_cast<uint64_t>(material) + t::material_instance_values::scalars;
     int32_t count = 0;
     uint64_t data = 0;
-    if (set && index >= 0 && game::read(values + t::array::count, count) && index < count && game::read(values + t::array::data, data) && data)
+    if (game::read(values + t::array::count, count) && index < count && game::read(values + t::array::data, data) && data)
         keep_material(material, reinterpret_cast<const void*>(data + uint64_t(index) * t::material_scalar_value::size), true);
     return set;
 }
 void vector_set(void* material, uint64_t name, float r, float g, float b, float a) {
     next_vector_set(material, name, r, g, b, a);
+    if (giving || !moment.active || !(moment.parts & kPartMaterials) || !material || !on_game_thread()) return;
     if (const uint64_t kept = value_named(reinterpret_cast<uint64_t>(material), name, false))
         keep_material(material, reinterpret_cast<const void*>(kept), false);
 }

@@ -77,15 +77,22 @@ struct ThreadPart {
     BonePose* scratch;
     uint32_t room;
 };
-constexpr unsigned kThreads = 32;
+constexpr unsigned kThreads = 128; // power of two; Switch 2 runs 64+ threads
 ThreadPart threads[kThreads] = {};
 ThreadPart* this_thread() {
     const uint64_t me = current_thread_token();
-    for (ThreadPart& slot : threads)
-        if (__atomic_load_n(&slot.thread, __ATOMIC_ACQUIRE) == me) return &slot;
-    for (ThreadPart& slot : threads) {
-        uint64_t none = 0;
-        if (__atomic_compare_exchange_n(&slot.thread, &none, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return &slot;
+    const unsigned start = unsigned((me >> 9) ^ (me >> 16)) & (kThreads - 1);
+    ThreadPart& first = threads[start];
+    if (__atomic_load_n(&first.thread, __ATOMIC_RELAXED) == me) return &first;
+    for (unsigned step = 0; step < kThreads; ++step) {
+        ThreadPart& slot = threads[(start + step) & (kThreads - 1)];
+        uint64_t owner = __atomic_load_n(&slot.thread, __ATOMIC_ACQUIRE);
+        if (owner == me) return &slot;
+        if (!owner) {
+            if (__atomic_compare_exchange_n(&slot.thread, &owner, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+                return &slot;
+            if (owner == me) return &slot;
+        }
     }
     return nullptr;
 }
@@ -393,14 +400,17 @@ struct Lend {
 };
 constexpr unsigned kLends = 64;
 Lend lends[kLends] = {};
+uint64_t lends_mask = 0;
 uint32_t active_lends = 0;
 
 // The data an array holds of its own: while it is lent, what it held before.
 uint64_t own_data(uint64_t array) {
     if (!__atomic_load_n(&active_lends, __ATOMIC_ACQUIRE)) return game::read_or<uint64_t>(array);
     Held held(lends_lock);
-    for (const Lend& entry : lends)
-        if (entry.users && entry.array == array) return entry.own;
+    for (uint64_t m = lends_mask; m; m &= m - 1) {
+        const Lend& entry = lends[first_bit(m)];
+        if (entry.array == array) return entry.own;
+    }
     return game::read_or<uint64_t>(array);
 }
 
@@ -409,7 +419,7 @@ uint64_t own_data(uint64_t array) {
 // same owner. No inferred update from equal bytes, a dirty flag, or our own deferred request is needed.
 bool native_pose(uint64_t part, uint64_t given, NativePose& out) {
     out.part_weak = game::to_weak_value(part);
-    if (!out.part_weak || game::from_weak_value(out.part_weak) != part ||
+    if (!out.part_weak || out.part_weak == 0xFFFFFFFFull ||
         !game::read(part + t::skinned_pose::master, out.master)) return false;
     const uint64_t master = game::from_weak_value(out.master);
     const uint64_t owner = master ? master : part;
@@ -418,7 +428,7 @@ bool native_pose(uint64_t part, uint64_t given, NativePose& out) {
         given != owner + t::skinned_pose::arrays + uint64_t(out.read_index) * sizeof(PoseArray) ||
         !game::read(given, out.array) || !(out.array.data = own_data(given)) || out.array.count <= 0 || out.array.room < out.array.count ||
         !game::read(owner + t::skinned_pose::revision, out.revision)) return false;
-    return game::from_weak_value(out.part_weak) == part && game::from_weak_value(out.owner_weak) == owner;
+    return game::from_weak_value(out.part_weak) == part && (owner == part || game::from_weak_value(out.owner_weak) == owner);
 }
 
 bool same_native(const NativePose& a, const NativePose& b) {
@@ -592,21 +602,41 @@ void bone_kernel(void* out, const void* given, void* visible, void* mapping, voi
 }
 
 bool lend(uint64_t array, const ShownArray& shown) {
-    Held held(lends_lock);
-    for (Lend& entry : lends)
-        if (entry.users && entry.array == array) return ++entry.users, true;
-    for (Lend& entry : lends) {
-        if (entry.users) continue;
-        const uint64_t bytes = uint64_t(shown.count) * sizeof(BonePose);
-        auto* blend = static_cast<BonePose*>(allocate(bytes));
-        if (!blend) return false;
-        memcpy(blend, reinterpret_cast<const void*>(shown.data), bytes);
-        entry = {array, game::read_or<uint64_t>(array), blend, 1};
-        __atomic_fetch_add(&active_lends, 1, __ATOMIC_RELEASE);
-        game::write(array, reinterpret_cast<uint64_t>(blend));
-        return true;
+    if (__atomic_load_n(&active_lends, __ATOMIC_ACQUIRE)) {
+        Held held(lends_lock);
+        for (uint64_t m = lends_mask; m; m &= m - 1) {
+            Lend& entry = lends[first_bit(m)];
+            if (entry.array == array) return ++entry.users, true;
+        }
     }
-    return false;
+    const uint64_t bytes = uint64_t(shown.count) * sizeof(BonePose);
+    auto* blend = static_cast<BonePose*>(allocate(bytes));
+    if (!blend) return false;
+    memcpy(blend, reinterpret_cast<const void*>(shown.data), bytes);
+    bool keep = false;
+    bool ok = false;
+    {
+        Held held(lends_lock);
+        for (uint64_t m = lends_mask; m; m &= m - 1) {
+            Lend& entry = lends[first_bit(m)];
+            if (entry.array == array) {
+                ++entry.users;
+                ok = true;
+                break;
+            }
+        }
+        if (!ok && ~lends_mask) {
+            const unsigned slot = first_bit(~lends_mask);
+            lends[slot] = {array, game::read_or<uint64_t>(array), blend, 1};
+            lends_mask |= uint64_t(1) << slot;
+            __atomic_fetch_add(&active_lends, 1, __ATOMIC_RELEASE);
+            game::write(array, reinterpret_cast<uint64_t>(blend));
+            keep = true;
+            ok = true;
+        }
+    }
+    if (!keep) release(blend);
+    return ok;
 }
 // A blend given back may still be read by an update the hooks do not see, which took the array while it was lent:
 // it is freed two frames later, when every update of its frame is over.
@@ -615,8 +645,10 @@ struct Retired {
     uint64_t frame;
 };
 constexpr unsigned kRetired = 1024;
+static_assert((kRetired & (kRetired - 1)) == 0, "retired ring size must be a power of two");
 constexpr uint64_t kRetiredFrames = 2;
 Retired retired[kRetired] = {};
+unsigned retired_head = 0, retired_tail = 0, retired_count = 0;
 
 void give_back(uint64_t array) {
     BonePose* done[kRetired];
@@ -624,23 +656,35 @@ void give_back(uint64_t array) {
     {
         Held held(lends_lock);
         BonePose* given = nullptr;
-        for (Lend& entry : lends) {
-            if (!entry.users || entry.array != array || --entry.users) continue;
+        for (uint64_t m = lends_mask; m; m &= m - 1) {
+            const unsigned slot = first_bit(m);
+            Lend& entry = lends[slot];
+            if (entry.array != array) continue;
+            if (--entry.users) break;
             if (game::read_or<uint64_t>(array) == reinterpret_cast<uint64_t>(entry.blend)) game::write(array, entry.own);
             given = entry.blend;
             entry = {};
+            lends_mask &= ~(uint64_t(1) << slot);
             __atomic_fetch_sub(&active_lends, 1, __ATOMIC_RELEASE);
+            break;
         }
-        Retired* oldest = nullptr;
-        for (Retired& entry : retired) {
-            if (entry.blend && entry.frame + kRetiredFrames < moment.frame) done[freeing++] = entry.blend, entry = {};
-            if (!entry.blend) oldest = &entry;
-            else if (oldest && oldest->blend && entry.frame < oldest->frame) oldest = &entry;
-            else if (!oldest) oldest = &entry;
+        const uint64_t now_frame = moment.frame;
+        while (retired_count) {
+            const Retired& head = retired[retired_head];
+            if (head.frame <= now_frame && head.frame + kRetiredFrames >= now_frame) break;
+            done[freeing++] = head.blend;
+            retired_head = (retired_head + 1) & (kRetired - 1);
+            --retired_count;
         }
         if (given) {
-            if (oldest->blend) done[freeing++] = oldest->blend; // more given back within two frames than there is room for
-            *oldest = {given, moment.frame};
+            if (retired_count == kRetired) {
+                done[freeing++] = retired[retired_head].blend; // more given back within two frames than there is room for
+                retired_head = (retired_head + 1) & (kRetired - 1);
+                --retired_count;
+            }
+            retired[retired_tail] = {given, now_frame};
+            retired_tail = (retired_tail + 1) & (kRetired - 1);
+            ++retired_count;
         }
     }
     for (unsigned i = 0; i < freeing; ++i) release(done[i]);
