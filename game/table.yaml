@@ -1784,6 +1784,16 @@ structs:
     fields: {throw_height: 0x2D4}
   squad_game_config:
     fields: {throw_length_max: 0x44C}
+  # NVN1 RHI uniform buffer structures (FNvnUniformBuffer, FRHIUniformBufferLayout, FNvnBuffer).
+  nvn_uniform_buffer:
+    fields: {layout: 0x18, resource_table: 0x28, resource_count: 0x30, current_buffer: 0x40,
+             pending_buffer: 0x50, pending_offset: 0x58, usage: 0x70}
+  rhi_uniform_buffer_layout:
+    fields: {constant_buffer_size: 0x0, resources: 0x10, resource_count: 0x18}
+  nvn_buffer:
+    fields: {mapped_memory: 0x28}
+  rhi_resource_holder:
+    fields: {resource: 0x10}
 
   # carry: original Attach 0x1A71074..0x1A710E4 and DrainAttachmentList3B8.
 functions:

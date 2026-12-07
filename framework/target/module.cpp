@@ -33,6 +33,7 @@
 #include "pikmin_content.h"
 #include "platform.h"
 #include "presenter.h"
+#include "rhi_optimizations.h"
 #include "reflect.h"
 #include "reflection.h"
 #include "registry.h"
@@ -365,6 +366,7 @@ extern "C" void tsuchi_initialize() {
         uint64_t preload_id = 0;
         hook_slot(self, t::slot::shader_archive_preload_map, &skip_preload_shader_map, &next_preload, kHookNeedsStock | kHookFast, &preload_id);
     }
+    if (serves(t::family::rhi_optimizations)) rhi_optimizations_start(self);
     if (serves(t::family::presenter)) presenter_start(self, [] { return uint64_t(tsuchi_libc_ticks()); }, [](uint32_t us) {
         register uint64_t nanoseconds __asm__("x0") = uint64_t(us) * 1000;
         asm volatile("svc 0x0B" : "+r"(nanoseconds) : : "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "cc", "memory");

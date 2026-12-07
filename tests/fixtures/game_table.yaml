@@ -1592,6 +1592,15 @@ structs:
     fields: {throw_height: 724}
   squad_game_config:
     fields: {throw_length_max: 1100}
+  nvn_uniform_buffer:
+    fields: {layout: 0x18, resource_table: 0x28, resource_count: 0x30, current_buffer: 0x40,
+             pending_buffer: 0x50, pending_offset: 0x58, usage: 0x70}
+  rhi_uniform_buffer_layout:
+    fields: {constant_buffer_size: 0x0, resources: 0x10, resource_count: 0x18}
+  nvn_buffer:
+    fields: {mapped_memory: 0x28}
+  rhi_resource_holder:
+    fields: {resource: 0x10}
 
   # carry: stand-in fields for the attachment-list backend.
 functions:

@@ -2116,6 +2116,26 @@ structs:
   squad_game_config:
     fields:
       throw_length_max: 1100
+  nvn_uniform_buffer:
+    fields:
+      layout: 24
+      resource_table: 40
+      resource_count: 48
+      current_buffer: 64
+      pending_buffer: 80
+      pending_offset: 88
+      usage: 112
+  rhi_uniform_buffer_layout:
+    fields:
+      constant_buffer_size: 0
+      resources: 16
+      resource_count: 24
+  nvn_buffer:
+    fields:
+      mapped_memory: 40
+  rhi_resource_holder:
+    fields:
+      resource: 16
 functions:
   find_loaded_object: absent
   io_chunk_exists: absent
