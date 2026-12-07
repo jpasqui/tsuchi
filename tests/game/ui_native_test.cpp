@@ -186,7 +186,9 @@ void test_native_class_seed() {
     fake::measured_read_address = root_class + t::object::name; fake::measured_reads = 0;
     assert(game::is_a(replacement_object, seeded));
     assert(seeded.found == replacement && seeded.handle == game::to_handle(replacement));
-    assert(fake::measured_reads > 0); // An unavailable seed leaves ordinary global lookup intact.
+    assert(fake::measured_reads == 0); // is_a resolves through the object's class chain without scanning.
+    seeded.found = seeded.handle = 0;
+    assert(game::find_class(seeded) == replacement && fake::measured_reads > 0);
     fake::measured_read_address = 0; fake::measured_reads = 0;
 }
 void slots_for(uint64_t panel) {

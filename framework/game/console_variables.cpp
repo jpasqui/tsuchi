@@ -127,4 +127,24 @@ TSUCHI_Result release_value(TSUCHI_Mod* mod,const char* name) {
 const ConsoleVariables backend{get,hold,release_value};
 }
 void console_variables_start() { holds.start(); set_console_variables(&backend); }
+bool console_variables_apply_defaults(const ConsoleDefault* entries, uint32_t count) {
+    if (!entries || !count) return true;
+    const uint64_t manager=game::global<uint64_t>(t::data::console_manager);
+    if (!game::method(manager,t::console_manager_table::find_variable)) return false;
+    // ECVF_SetByDeviceProfile (0x05000000): preserve ConsoleVariables.ini, commandline, code and console overrides.
+    constexpr uint32_t kMaxDefaultPriority=0x05000000u;
+    for (uint32_t i=0;i<count;++i) {
+        char checked[128]; uint64_t key=0,variable=0;
+        if (!entries[i].name || !tsuchi::finite(entries[i].value) || !name_of(entries[i].name,checked,key)) continue;
+        if (holds.find(0,key)) continue;
+        const auto found=find(checked,variable);
+        if (found==TSUCHI_NOT_READY) return false;
+        if (found!=TSUCHI_OK) continue;
+        float before=0; uint32_t flags=0;
+        if (!read(variable,before,flags)) continue;
+        if ((flags&t::constant::console_read_only) || (flags&t::constant::console_priority_mask)>kMaxDefaultPriority) continue;
+        if (!same(before,entries[i].value)) write(variable,entries[i].value,flags);
+    }
+    return true;
+}
 }

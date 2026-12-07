@@ -151,7 +151,7 @@ struct Counts {
     uint32_t held;
     uint64_t held_us, late_us;
 } counts{};
-uint64_t second_started = 0, checked_at = 0, last_picture = 0, frame_began = 0, drawn_at = 0, last_began = 0;
+uint64_t second_started = 0, checked_at = 0, last_picture = 0, frame_began = 0, drawn_at = 0, last_began = 0, smooth_start_us = 0;
 bool drawn_stepped = false;
 bool log_started = false;
 
@@ -201,6 +201,7 @@ TSUCHI_Result set_vsync(int32_t value) {
 
 void forget_pictures() {
     for (Camera& camera : cameras) camera = {};
+    smooth_start_us = 0;
     view_time.forget();
     paces.forget();
     widget_bases.forget();
@@ -519,6 +520,8 @@ void hold_picture() {
     if (!active || now.step || !even_pictures || !wait_us || !microseconds || !last_picture || !frame_began || (applied != 60 && applied != 120))
         return;
     const uint64_t length = 1000000 / applied;
+    // Do not sleep on between-step frames when sustained frame rate is already below the target cap.
+    if (smooth_start_us > length * 115 / 100) return;
     uint64_t until = last_picture + length - kHoldEarly;
     const uint64_t latest = frame_began + length * kHoldLatest / 100;
     if (until > latest) until = latest;
@@ -614,10 +617,17 @@ void blend_view(void* player, void* output, int32_t eye) {
     const bool cut = game::read_or<uint8_t>(manager + t::camera_manager::cut) & t::constant::camera_cut;
     CameraPose shown;
     if (!camera->history.capture(clock.steps(), pose, cut) || !camera->history.sample(now.fraction, shown)) return;
-    game::write(out + t::view_info::location, shown.location);
-    game::write(out + t::view_info::rotation, shown.rotation);
-    game::write(out + t::view_info::fov, shown.fov);
-    game::write(out + t::view_info::desired_fov, shown.desired_fov);
+    if (game::writable(out, t::view_info::size)) {
+        memcpy(reinterpret_cast<void*>(out + t::view_info::location), shown.location, sizeof shown.location);
+        memcpy(reinterpret_cast<void*>(out + t::view_info::rotation), shown.rotation, sizeof shown.rotation);
+        memcpy(reinterpret_cast<void*>(out + t::view_info::fov), &shown.fov, sizeof shown.fov);
+        memcpy(reinterpret_cast<void*>(out + t::view_info::desired_fov), &shown.desired_fov, sizeof shown.desired_fov);
+    } else {
+        game::write(out + t::view_info::location, shown.location);
+        game::write(out + t::view_info::rotation, shown.rotation);
+        game::write(out + t::view_info::fov, shown.fov);
+        game::write(out + t::view_info::desired_fov, shown.desired_fov);
+    }
     scene_view(shown.location, shown.fov);
     ++counts.cameras;
 }
@@ -640,9 +650,21 @@ void family_made(void* family, const void* values) {
                            game::read_or<float>(at + t::view_family_values::real_seconds)};
     WorldTimes shown;
     if (!view_time.sample(pictures, clock.steps(), now.fraction, given, shown)) return;
-    game::write(made + t::view_family::world_seconds, shown.seconds);
-    game::write(made + t::view_family::delta_seconds, shown.delta);
-    game::write(made + t::view_family::real_seconds, shown.real);
+    namespace vf = t::view_family;
+    const uint64_t lo = vf::world_seconds < vf::delta_seconds ? (vf::world_seconds < vf::real_seconds ? vf::world_seconds : vf::real_seconds)
+                                                              : (vf::delta_seconds < vf::real_seconds ? vf::delta_seconds : vf::real_seconds);
+    const uint64_t hi = (vf::world_seconds > vf::delta_seconds ? (vf::world_seconds > vf::real_seconds ? vf::world_seconds : vf::real_seconds)
+                                                               : (vf::delta_seconds > vf::real_seconds ? vf::delta_seconds : vf::real_seconds)) +
+                        sizeof(float);
+    if (game::writable(made + lo, hi - lo)) {
+        memcpy(reinterpret_cast<void*>(made + vf::world_seconds), &shown.seconds, sizeof shown.seconds);
+        memcpy(reinterpret_cast<void*>(made + vf::delta_seconds), &shown.delta, sizeof shown.delta);
+        memcpy(reinterpret_cast<void*>(made + vf::real_seconds), &shown.real, sizeof shown.real);
+    } else {
+        game::write(made + vf::world_seconds, shown.seconds);
+        game::write(made + vf::delta_seconds, shown.delta);
+        game::write(made + vf::real_seconds, shown.real);
+    }
     effects_family(shown.seconds, now.fraction);
     ++counts.families;
 }
@@ -759,8 +781,8 @@ void presenter_start(TSUCHI_Mod* owner, uint64_t (*clock_microseconds)(), void (
     uint64_t id = 0;
     // The world's update and the drawing make the presenter; without them it stays at 30. The rest are put on
     // when the limit first goes above 30 (hook_between).
-    ready = hook_site(self, t::code_site::world_tick, &world_tick, &next_world, &id) == TSUCHI_OK &&
-            hook_slot(self, t::slot::redraw_viewports, &redraw, &next_redraw, kHookNeedsStock, &id) == TSUCHI_OK;
+    ready = hook_site(self, t::code_site::world_tick, &world_tick, &next_world, &id, kHookFast) == TSUCHI_OK &&
+            hook_slot(self, t::slot::redraw_viewports, &redraw, &next_redraw, kHookNeedsStock | kHookFast, &id) == TSUCHI_OK;
 }
 
 // The parts a list names. A name it does not know is told, and every part is drawn.
@@ -861,17 +883,17 @@ static bool hook_between() {
     if (tried) return tried > 0;
     uint64_t id = 0;
     // Each keeps one thing right; one that cannot be put on leaves only that thing as at 30.
-    hook_slot(self, t::slot::view_point, &view_point, &next_view, 0, &id);
-    hook_slot(self, t::slot::npad_read, &npad_read, &next_npad, kHookNeedsStock, &id);
-    hook_site(self, t::code_site::view_family, &family_made, &next_family, &id);
-    hook_site(self, t::code_site::widget_base_tick, &widget_base_tick, &next_widget_base, &id);
-    hook_site(self, t::code_site::widget_script_tick, &widget_script_tick, &next_widget_script, &id);
-    hook_site(self, t::code_site::pikmin_counter_update, &counter_update, &next_counter_update, &id);
+    hook_slot(self, t::slot::view_point, &view_point, &next_view, kHookFast, &id);
+    hook_slot(self, t::slot::npad_read, &npad_read, &next_npad, kHookNeedsStock | kHookFast, &id);
+    hook_site(self, t::code_site::view_family, &family_made, &next_family, &id, kHookFast);
+    hook_site(self, t::code_site::widget_base_tick, &widget_base_tick, &next_widget_base, &id, kHookFast);
+    hook_site(self, t::code_site::widget_script_tick, &widget_script_tick, &next_widget_script, &id, kHookFast);
+    hook_site(self, t::code_site::pikmin_counter_update, &counter_update, &next_counter_update, &id, kHookFast);
     for (unsigned i = 0; i < kWidgetTables; ++i)
-        hook_group_entry(self, t::slot_group::widget_tick, i, kWidgetHooks.at[i], &next_widget[i], &id);
-    hook_site(self, t::code_site::widget_animation_tick, kWidgetHooks.at[kWidgetTables], &next_widget[kWidgetTables], &id);
-    hook_site(self, t::code_site::widget_hud_number_tick, kWidgetHooks.at[kWidgetTables + 1], &next_widget[kWidgetTables + 1], &id);
-    hook_site(self, t::code_site::widget_digit_tick, kWidgetHooks.at[kWidgetTables + 2], &next_widget[kWidgetTables + 2], &id);
+        hook_group_entry(self, t::slot_group::widget_tick, i, kWidgetHooks.at[i], &next_widget[i], &id, kHookFast);
+    hook_site(self, t::code_site::widget_animation_tick, kWidgetHooks.at[kWidgetTables], &next_widget[kWidgetTables], &id, kHookFast);
+    hook_site(self, t::code_site::widget_hud_number_tick, kWidgetHooks.at[kWidgetTables + 1], &next_widget[kWidgetTables + 1], &id, kHookFast);
+    hook_site(self, t::code_site::widget_digit_tick, kWidgetHooks.at[kWidgetTables + 2], &next_widget[kWidgetTables + 2], &id, kHookFast);
     scene_start(self);                 // without it, what moves in the world is shown at its steps
     effects_start(self, microseconds); // and without this, the Pikmin's tops and the particles
     markers_start(self);               // and the gauges and markers on the screen
@@ -888,7 +910,11 @@ bool presenter_frame(float seconds) {
     if (drawn_at && frame_began > drawn_at && counts.tails < 240)
         counts.tail_ms[counts.tails] = float(frame_began - drawn_at) / 1000, counts.tail_stepped[counts.tails++] = drawn_stepped;
     drawn_at = 0;
-    if (last_began && frame_began > last_began && counts.starts < 240) counts.start_ms[counts.starts++] = float(frame_began - last_began) / 1000;
+    if (last_began && frame_began > last_began) {
+        const uint64_t gap = frame_began - last_began;
+        if (gap < 250000) smooth_start_us = smooth_start_us ? (smooth_start_us * 7 + gap) / 8 : gap;
+        if (counts.starts < 240) counts.start_ms[counts.starts++] = float(gap) / 1000;
+    }
     last_began = frame_began;
     stepped = false;
     const uint64_t time = microseconds ? microseconds() : 0;

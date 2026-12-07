@@ -142,12 +142,24 @@ constexpr float kFarthest = 150; // farther than this between steps is another i
 
 // The instances of one of the drawer's meshes at the last two steps, matched by their place in its list.
 struct CrowdPart {
-    uint64_t part, weak, step;
-    uint32_t count, room;
-    bool used, pair;
+    uint64_t part, weak, step, trs_step;
+    uint32_t count, room, trs_room;
+    bool used, pair, any_blended;
     float *before, *now; // count matrices each, two halves of one block
+    Trs *from_trs, *to_trs_buf; // cached TRS transforms for the current step's intermediate frames
+    uint8_t* kind; // 0: unchanged, 1: held/jumped, 2: blend
 };
 CrowdPart crowds[kCrowdParts] = {};
+
+unsigned first_bit(uint64_t mask) {
+#if defined(__GNUC__) || defined(__clang__)
+    return unsigned(__builtin_ctzll(mask));
+#else
+    unsigned bit = 0;
+    while (!(mask & 1)) mask >>= 1, ++bit;
+    return bit;
+#endif
+}
 
 uint64_t drawer() {
     const uint64_t framework = game::global<uint64_t>(t::data::game_framework);
@@ -163,7 +175,8 @@ CrowdPart* crowd_of(uint64_t part, bool add) {
         if (!entry.used && !empty) empty = &entry;
     }
     if (!add || !empty) return nullptr;
-    empty->used = true, empty->part = part, empty->weak = game::to_weak_value(part), empty->step = 0, empty->count = 0, empty->pair = false;
+    empty->used = true, empty->part = part, empty->weak = game::to_weak_value(part), empty->step = empty->trs_step = 0;
+    empty->count = 0, empty->pair = empty->any_blended = false;
     return empty;
 }
 
@@ -173,7 +186,18 @@ bool make_room(CrowdPart& entry, uint32_t count) {
     auto* grown = static_cast<float*>(allocate(sizeof(float) * 16 * 2 * count));
     if (!grown) return false;
     release(low);
-    entry.before = grown, entry.now = grown + 16 * count, entry.room = count, entry.pair = false;
+    entry.before = grown, entry.now = grown + 16 * count, entry.room = count, entry.pair = false, entry.trs_step = 0;
+    return true;
+}
+
+bool make_trs_room(CrowdPart& entry, uint32_t count) {
+    if (count <= entry.trs_room) return true;
+    auto* trs = static_cast<Trs*>(allocate(sizeof(Trs) * 2 * count));
+    auto* kind = static_cast<uint8_t*>(allocate(count));
+    if (!trs || !kind) return release(trs), release(kind), false;
+    release(entry.from_trs);
+    release(entry.kind);
+    entry.from_trs = trs, entry.to_trs_buf = trs + count, entry.kind = kind, entry.trs_room = count;
     return true;
 }
 
@@ -206,13 +230,14 @@ void drawer_update(void* at) {
         }
         entry->pair = next || (entry->pair && moment.steps == entry->step && uint32_t(many) == entry->count);
         memcpy(entry->now, reinterpret_cast<const void*>(data), 64 * uint64_t(many));
-        entry->count = uint32_t(many), entry->step = moment.steps;
+        entry->count = uint32_t(many), entry->step = moment.steps, entry->trs_step = 0;
     }
 }
 
 // ---- Material values -----------------------------------------------------------------------------------
 
 constexpr unsigned kMaterialValues = 1024;
+constexpr unsigned kMaterialBuckets = 2048;
 constexpr uint64_t kMaterialGap = 4;     // steps apart that two values are still shown between
 constexpr float kMaterialJump = 1500;    // a value that changed this much in a step jumped (15 m, for a point)
 constexpr uint64_t kMaterialForget = 300; // steps a value stays kept without changing
@@ -222,30 +247,71 @@ struct MaterialValue {
     uint8_t info[16];
     float a[4], b[4], sent;
     float rate[4]; // the change a step across the last two steps
+    uint16_t bucket;
     bool used, pair, scalar;
 };
 MaterialValue materials[kMaterialValues] = {};
+uint64_t material_used[kMaterialValues / 64] = {};
+uint16_t material_head[kMaterialBuckets] = {};
+uint16_t material_next[kMaterialValues] = {};
 bool giving = false; // the presenter's own calls are not kept
 
 using MaterialPush = decltype(t::code_site::material_vector_push)::Function;
 MaterialPush next_vector = nullptr, next_scalar = nullptr;
 
+uint16_t material_bucket(uint64_t material, const uint8_t info[16], bool scalar) {
+    uint64_t a, b;
+    memcpy(&a, info, 8);
+    memcpy(&b, info + 8, 8);
+    uint64_t h = ((material >> 4) * 0x9E3779B97F4A7C15ull) ^ (a * 0xBF58476D1CE4E5B9ull) ^ (b * 0x94D049BB133111EBull) ^ uint64_t(scalar);
+    h ^= h >> 30;
+    return uint16_t(h & (kMaterialBuckets - 1));
+}
+
+void material_unlink(unsigned slot) {
+    MaterialValue& entry = materials[slot];
+    if (!entry.used) return;
+    const uint16_t target = uint16_t(slot + 1);
+    uint16_t* link = &material_head[entry.bucket];
+    while (*link && *link != target) link = &material_next[*link - 1];
+    if (*link == target) *link = material_next[slot];
+    material_next[slot] = 0;
+    material_used[slot / 64] &= ~(uint64_t(1) << (slot & 63));
+    entry.used = false;
+}
+
 MaterialValue* material_of(uint64_t material, const uint8_t info[16], bool scalar, bool add) {
-    MaterialValue *empty = nullptr, *oldest = nullptr;
-    for (MaterialValue& entry : materials) {
-        if (entry.used && entry.material == material && entry.scalar == scalar && !memcmp(entry.info, info, 16)) return &entry;
-        if (!entry.used && !empty) empty = &entry;
-        if (entry.used && (!oldest || entry.to < oldest->to)) oldest = &entry;
+    const uint16_t b = material_bucket(material, info, scalar);
+    for (uint16_t cur = material_head[b]; cur; cur = material_next[cur - 1]) {
+        MaterialValue& entry = materials[cur - 1];
+        if (entry.material == material && entry.scalar == scalar && !memcmp(entry.info, info, 16)) return &entry;
     }
     if (!add) return nullptr;
-    // Full: the value unchanged the longest gives up its place.
-    MaterialValue* at = empty ? empty : oldest;
-    if (!at) return nullptr;
-    if (at == oldest && at->sent < 1) return nullptr; // its renderer copy would keep a value between
-    *at = {};
-    at->used = true, at->material = material, at->weak = game::to_weak_value(material), at->scalar = scalar, at->sent = 1;
-    memcpy(at->info, info, 16);
-    return at;
+    unsigned slot = kMaterialValues;
+    for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
+        const uint64_t free_bits = ~material_used[w];
+        if (free_bits) {
+            slot = w * 64 + first_bit(free_bits);
+            break;
+        }
+    }
+    if (slot >= kMaterialValues) {
+        // Full: the value unchanged the longest gives up its place.
+        unsigned oldest = kMaterialValues;
+        for (unsigned i = 0; i < kMaterialValues; ++i)
+            if (materials[i].used && (oldest >= kMaterialValues || materials[i].to < materials[oldest].to)) oldest = i;
+        if (oldest >= kMaterialValues || materials[oldest].sent < 1) return nullptr; // its renderer copy would keep a value between
+        material_unlink(oldest);
+        slot = oldest;
+    }
+    MaterialValue& at = materials[slot];
+    at = {};
+    at.used = true, at.material = material, at.weak = game::to_weak_value(material), at.scalar = scalar, at.sent = 1, at.bucket = b;
+    memcpy(at.info, info, 16);
+    material_used[slot / 64] |= uint64_t(1) << (slot & 63);
+    material_next[slot] = material_head[b];
+    material_head[b] = uint16_t(slot + 1);
+    return &at;
 }
 
 void keep_material(void* material, const void* parameter, bool scalar) {
@@ -286,7 +352,7 @@ void keep_material(void* material, const void* parameter, bool scalar) {
             if (rate[i] * entry->rate[i] < 0 && now > kSnapTimes * before) snap = true;
         }
         if (snap) count(counts.material_snaps);
-        entry->pair = step - entry->to <= kMaterialGap && most < kMaterialJump && !snap;
+        entry->pair = most > 0 && step - entry->to <= kMaterialGap && most < kMaterialJump && !snap;
         memcpy(entry->rate, rate, sizeof rate);
         memcpy(entry->a, entry->b, sizeof value), memcpy(entry->b, value, sizeof value);
         entry->from = entry->to, entry->to = step;
@@ -358,26 +424,31 @@ void give(MaterialValue& entry, const float value[4]) {
 void materials_present() {
     if (!next_vector || !next_scalar) return;
     const double place = at();
-    for (MaterialValue& entry : materials) {
-        if (!entry.used) continue;
-        if (!entry.weak || game::from_weak_value(entry.weak) != entry.material) {
-            entry.used = false;
-            continue;
-        }
-        const bool between = (moment.parts & kPartMaterials) && entry.pair && entry.to == moment.steps;
-        const float f = between ? place_between(entry.from, entry.to, place) : 1;
-        if (f < 1) {
-            float value[4];
-            for (unsigned i = 0; i < 4; ++i) value[i] = entry.a[i] + (entry.b[i] - entry.a[i]) * f;
-            give(entry, value);
-            entry.sent = f;
-            count(counts.material_blends);
-        } else if (entry.sent < 1) {
-            give(entry, entry.b); // it stopped changing: its renderer copy gets the game's value back
-            entry.sent = 1;
-            count(counts.material_restores);
-        } else if (entry.to + kMaterialForget < moment.steps) {
-            entry.used = false;
+    for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
+        uint64_t m = material_used[w];
+        while (m) {
+            const unsigned idx = w * 64 + first_bit(m);
+            m &= m - 1;
+            MaterialValue& entry = materials[idx];
+            if (!entry.weak || game::from_weak_value(entry.weak) != entry.material) {
+                material_unlink(idx);
+                continue;
+            }
+            const bool between = (moment.parts & kPartMaterials) && entry.pair && entry.to == moment.steps;
+            const float f = between ? place_between(entry.from, entry.to, place) : 1;
+            if (f < 1) {
+                float value[4];
+                for (unsigned i = 0; i < 4; ++i) value[i] = entry.a[i] + (entry.b[i] - entry.a[i]) * f;
+                give(entry, value);
+                entry.sent = f;
+                count(counts.material_blends);
+            } else if (entry.sent < 1) {
+                give(entry, entry.b); // it stopped changing: its renderer copy gets the game's value back
+                entry.sent = 1;
+                count(counts.material_restores);
+            } else if (entry.to + kMaterialForget < moment.steps) {
+                material_unlink(idx);
+            }
         }
     }
 }
@@ -397,7 +468,7 @@ void set_drawing(float f) {
     __atomic_store_n(&drawing_bits, bits, __ATOMIC_RELEASE);
 }
 float drawing() {
-    const uint32_t bits = __atomic_load_n(&drawing_bits, __ATOMIC_ACQUIRE);
+    const uint32_t bits = __atomic_load_n(&drawing_bits, __ATOMIC_RELAXED);
     float f;
     memcpy(&f, &bits, sizeof f);
     return f;
@@ -481,11 +552,10 @@ void on_sprite(NativeFrame& frame) {
     namespace r = t::route_frame::particle_sprite;
     float location[3] = {lane(frame, r::location, 0), lane(frame, r::location, 1), either(frame, r::z)};
     float old[3] = {lane(frame, r::old, 0), lane(frame, r::old, 1), lane(frame, r::old_z, 0)};
-    float shown[3], before[3];
-    for (unsigned i = 0; i < 3; ++i) {
-        const float d = location[i] - old[i];
-        shown[i] = old[i] + d * f, before[i] = shown[i] - d;
-    }
+    const float dx = location[0] - old[0], dy = location[1] - old[1], dz = location[2] - old[2];
+    if (dx == 0 && dy == 0 && dz == 0) return;
+    const float shown[3] = {old[0] + dx * f, old[1] + dy * f, old[2] + dz * f};
+    const float before[3] = {shown[0] - dx, shown[1] - dy, shown[2] - dz};
     if (!finite3(shown) || !finite3(before)) return;
     set_lane(frame, r::location, 0, shown[0]), set_lane(frame, r::location, 1, shown[1]);
     set_either(frame, r::z, shown[2]);
@@ -549,20 +619,148 @@ void on_lone_place(NativeFrame& frame) { mesh_place(frame, lone::particle, lone:
 void on_lone_xy(NativeFrame& frame) { mesh_xy(frame, lone_x::particle, lone_x::xy); }
 void on_lone_z(NativeFrame& frame) { mesh_z(frame, lone_h::particle, lone_h::z); }
 
+// ---- UE4 NVN RHI optimizations (UB update dedup + stall-free CreateStructuredBuffer_RenderThread) ----
+
+struct RhiObjRef {
+    void* ptr;
+    RhiObjRef() : ptr(nullptr) {}
+    ~RhiObjRef() {}
+};
+
+using UpdateUbFn = void (*)(void*, void*, const void*);
+using CreateSbRtFn = RhiObjRef (*)(void* rhi, void* cmdlist, uint32_t stride, uint32_t size, uint32_t usage, uint32_t state, void* create_info);
+using CreateSbFn = RhiObjRef (*)(void* rhi, uint32_t stride, uint32_t size, uint32_t usage, uint32_t state, void* create_info);
+
+UpdateUbFn next_update_ub = nullptr;
+CreateSbRtFn next_create_sb_rt = nullptr;
+CreateSbFn real_create_sb = nullptr;
+
+// FReflectionCaptureShaderData (0xaa80 bytes = 341 captures) leaves unused FMatrix BoxTransform[N..340]
+// (at +0x3ff0..+0x9530) as uninitialized stack memory! Compare all initialized arrays plus active BoxTransforms.
+bool reflection_capture_ub_equal(const uint8_t* old_b, const uint8_t* new_b, uint32_t cb_size) {
+    if (memcmp(old_b, new_b, 0x3ff0) != 0) return false;
+    if (memcmp(old_b + 0x9530, new_b + 0x9530, cb_size - 0x9530) != 0) return false;
+    static constexpr uint32_t kDefaultVec4[4] = {0u, 0u, 0u, 0x3f800000u};
+    for (uint32_t i = 0; i < 341u; ++i) {
+        if (memcmp(new_b + i * 16u, kDefaultVec4, 16) != 0 ||
+            memcmp(new_b + 0x1550u + i * 16u, kDefaultVec4, 16) != 0) {
+            if (memcmp(old_b + 0x3ff0u + i * 64u, new_b + 0x3ff0u + i * 64u, 64) != 0) return false;
+        }
+    }
+    return true;
+}
+
+bool ub_resources_match(uint64_t u, uint64_t layout, const void* contents, uint32_t res_num) {
+    if (res_num == 0) return true;
+    const uint64_t cur_buf = __atomic_load_n(reinterpret_cast<const uint64_t*>(u + 0x40), __ATOMIC_ACQUIRE);
+    const uint64_t pending_buf = *reinterpret_cast<const uint64_t*>(u + 0x50);
+    if (cur_buf != pending_buf) return false;
+    if (*reinterpret_cast<const uint32_t*>(u + 0x30) != res_num) return false;
+    const uint64_t* table = *reinterpret_cast<const uint64_t* const*>(u + 0x28);
+    if (!table) return false;
+    const int64_t raw_ptr = *reinterpret_cast<const int64_t*>(layout + 0x10);
+    const uint8_t* res_arr = (raw_ptr & 1)
+        ? reinterpret_cast<const uint8_t*>(layout + 0x10 + (raw_ptr >> 1))
+        : reinterpret_cast<const uint8_t*>(raw_ptr);
+    if (!res_arr) return false;
+    const uint8_t* src = reinterpret_cast<const uint8_t*>(contents);
+    for (uint32_t i = 0; i < res_num; ++i) {
+        const uint8_t mtype = res_arr[i * 4 + 2];
+        uint64_t expected = 0;
+        const uint32_t shifted = uint32_t(mtype) - 10u;
+        if (!(shifted < 12u && ((0xc91u >> shifted) & 1u))) {
+            uint16_t moff = 0;
+            memcpy(&moff, res_arr + i * 4, 2);
+            uint64_t val = 0;
+            memcpy(&val, src + moff, 8);
+            if (mtype <= 16u && ((0x1ba00u >> mtype) & 1u)) {
+                expected = val ? *reinterpret_cast<const uint64_t*>(val + 0x10) : 0;
+            } else {
+                expected = val;
+            }
+        }
+        if (table[i] != expected) return false;
+    }
+    return true;
+}
+
+void rhi_update_uniform_buffer(void* rhi, void* ub, const void* contents) {
+    if (ub && contents) {
+        const uint64_t u = reinterpret_cast<uint64_t>(ub);
+        if (*reinterpret_cast<const uint32_t*>(u + 0x70) == 2) {
+            const uint64_t layout = *reinterpret_cast<const uint64_t*>(u + 0x18);
+            if (layout) {
+                const uint32_t res_num = *reinterpret_cast<const uint32_t*>(layout + 0x18);
+                const uint32_t cb_size = *reinterpret_cast<const uint32_t*>(layout);
+                const uint64_t pending_buf = *reinterpret_cast<const uint64_t*>(u + 0x50);
+                const uint32_t pending_off = *reinterpret_cast<const uint32_t*>(u + 0x58);
+                if (cb_size >= 4 && cb_size <= 65536 && pending_buf) {
+                    const uint8_t* mapped = *reinterpret_cast<const uint8_t* const*>(pending_buf + 0x28);
+                    if (mapped && ub_resources_match(u, layout, contents, res_num)) {
+                        const uint8_t* old_b = mapped + pending_off;
+                        const uint8_t* new_b = reinterpret_cast<const uint8_t*>(contents);
+                        const bool eq = (cb_size >= 0xaa80u && cb_size <= 0xab00u)
+                            ? reflection_capture_ub_equal(old_b, new_b, cb_size)
+                            : (memcmp(old_b, new_b, cb_size) == 0);
+                        if (eq) return;
+                    }
+                }
+            }
+        }
+    }
+    next_update_ub(rhi, ub, contents);
+}
+
+// FNvnDynamicRHI overrode CreateVertexBuffer_RenderThread (0x6080500) to avoid stalling RHIThread,
+// but left CreateStructuredBuffer_RenderThread on FDynamicRHI's base fallback (0x3e72080) which
+// calls FScopedRHIThreadStaller (0x3e71800) every frame (e.g. SkyIrradianceEnvironmentMap).
+// RHICreateStructuredBuffer (0x6072c30) uses the exact same thread-safe FNvnBuffer ctor (0x605dc70)
+// with bDeferred=1, so calling it directly removes the stall completely.
+RhiObjRef rhi_create_sb_rt(void* rhi, void* /*cmdlist*/, uint32_t stride, uint32_t size, uint32_t usage, uint32_t state, void* create_info) {
+    return real_create_sb(rhi, stride, size, usage, state, create_info);
+}
+
+void rhi_opt_start(TSUCHI_Mod* owner) {
+    const uint64_t main = game::main_base();
+    if (!main) return;
+    uint64_t id = 0;
+    if (!next_update_ub && t::present(t::slot::rhi_update_uniform_buffer.table)) {
+        next_update_ub = reinterpret_cast<UpdateUbFn>(main + t::slot::rhi_update_uniform_buffer.stock);
+        if (hook_slot(owner, t::slot::rhi_update_uniform_buffer, &rhi_update_uniform_buffer, &next_update_ub,
+                      kHookNeedsStock | kHookFast, &id) != TSUCHI_OK) {
+            next_update_ub = nullptr;
+        }
+    }
+    if (!next_create_sb_rt && t::present(t::slot::rhi_create_structured_buffer.table) &&
+        t::present(t::slot::rhi_create_structured_buffer_rt.table)) {
+        const t::Slot& direct = t::slot::rhi_create_structured_buffer;
+        const t::Slot& rt = t::slot::rhi_create_structured_buffer_rt;
+        if (game::read_or<uint64_t>(main + direct.table + direct.offset) == main + direct.stock) {
+            real_create_sb = reinterpret_cast<CreateSbFn>(main + direct.stock);
+            void* orig = nullptr;
+            if (hook_wrap(owner, main + rt.table + rt.offset, main + rt.stock, reinterpret_cast<void*>(&rhi_create_sb_rt),
+                          kHookNeedsStock | kHookFast, &id, &orig) == TSUCHI_OK) {
+                next_create_sb_rt = reinterpret_cast<CreateSbRtFn>(orig);
+            }
+        }
+    }
+}
+
 } // namespace
 
 bool effects_start(TSUCHI_Mod* self, uint64_t (*clock_microseconds)()) {
     microseconds = clock_microseconds;
+    rhi_opt_start(self);
     uint64_t id = 0;
-    bool all = hook_site(self, t::code_site::instance_drawer_update, &drawer_update, &next_drawer, &id) == TSUCHI_OK;
-    all = hook_site(self, t::code_site::scene_render, &scene_render, &next_render, &id) == TSUCHI_OK && all;
-    all = hook_site(self, t::code_site::material_vector_push, &vector_push, &next_vector, &id) == TSUCHI_OK && all;
-    all = hook_site(self, t::code_site::material_scalar_push, &scalar_push, &next_scalar, &id) == TSUCHI_OK && all;
+    bool all = hook_site(self, t::code_site::instance_drawer_update, &drawer_update, &next_drawer, &id, kHookFast) == TSUCHI_OK;
+    all = hook_site(self, t::code_site::scene_render, &scene_render, &next_render, &id, kHookFast) == TSUCHI_OK && all;
+    all = hook_site(self, t::code_site::material_vector_push, &vector_push, &next_vector, &id, kHookFast) == TSUCHI_OK && all;
+    all = hook_site(self, t::code_site::material_scalar_push, &scalar_push, &next_scalar, &id, kHookFast) == TSUCHI_OK && all;
     // A build whose setters make the push inline names them (same_as on a build where they call the pushes).
     if (t::present(t::code_sites[t::code_site::material_scalar_set.number].address)) {
-        all = hook_site(self, t::code_site::material_scalar_set, &scalar_set, &next_scalar_set, &id) == TSUCHI_OK && all;
-        all = hook_site(self, t::code_site::material_scalar_set_index, &scalar_set_index, &next_scalar_set_index, &id) == TSUCHI_OK && all;
-        all = hook_site(self, t::code_site::material_vector_set, &vector_set, &next_vector_set, &id) == TSUCHI_OK && all;
+        all = hook_site(self, t::code_site::material_scalar_set, &scalar_set, &next_scalar_set, &id, kHookFast) == TSUCHI_OK && all;
+        all = hook_site(self, t::code_site::material_scalar_set_index, &scalar_set_index, &next_scalar_set_index, &id, kHookFast) == TSUCHI_OK && all;
+        all = hook_site(self, t::code_site::material_vector_set, &vector_set, &next_vector_set, &id, kHookFast) == TSUCHI_OK && all;
     }
     // Without the drawing's fraction the particles' routes would have none to go by.
     if (next_render) {
@@ -608,18 +806,54 @@ void effects_present() {
         if (!data || game::read_or<int32_t>(entry.part + t::instanced_mesh::count) != int32_t(entry.count) ||
             !game::readable(data, uint64_t(entry.count) * 64))
             continue;
-        for (uint32_t i = 0; i < entry.count; ++i) {
-            const float* a = entry.before + 16 * i;
-            const float* b = entry.now + 16 * i;
-            Trs from, to, shown;
-            float matrix[16], move = 0;
-            if (!to_trs(a, from) || !to_trs(b, to) || (from.s[0] < 0) != (to.s[0] < 0) || jumped(from.t, to.t, kFarthest / 4, move)) {
-                memcpy(matrix, b, sizeof matrix);
-                count(counts.crowd_held);
-            } else {
-                blend(from, to, f, shown);
-                to_matrix(shown, matrix);
+        if (entry.trs_step != entry.step) {
+            if (!make_trs_room(entry, entry.count)) continue;
+            bool any = false;
+            for (uint32_t i = 0; i < entry.count; ++i) {
+                const float* a = entry.before + 16 * i;
+                const float* b = entry.now + 16 * i;
+                bool same = !memcmp(a, b, 64);
+                if (!same) {
+                    same = true;
+                    for (unsigned k = 0; k < 16; ++k) {
+                        const float d = a[k] > b[k] ? a[k] - b[k] : b[k] - a[k];
+                        const float tol = k >= 12 ? 1e-3f : 1e-5f;
+                        if (!(d <= tol)) {
+                            same = false;
+                            break;
+                        }
+                    }
+                }
+                if (same) {
+                    entry.kind[i] = 0;
+                    continue;
+                }
+                float move = 0;
+                if (!to_trs(a, entry.from_trs[i]) || !to_trs(b, entry.to_trs_buf[i]) ||
+                    (entry.from_trs[i].s[0] < 0) != (entry.to_trs_buf[i].s[0] < 0) ||
+                    jumped(entry.from_trs[i].t, entry.to_trs_buf[i].t, kFarthest / 4, move)) {
+                    entry.kind[i] = 1;
+                } else {
+                    entry.kind[i] = 2;
+                    any = true;
+                }
             }
+            entry.any_blended = any;
+            entry.trs_step = entry.step;
+        }
+        if (!entry.any_blended) continue;
+        for (uint32_t i = 0; i < entry.count; ++i) {
+            const uint8_t kind = entry.kind[i];
+            if (kind == 0) continue;
+            if (kind == 1) {
+                memcpy(reinterpret_cast<void*>(data + 64 * uint64_t(i)), entry.now + 16 * i, 64);
+                count(counts.crowd_held);
+                continue;
+            }
+            Trs shown;
+            float matrix[16];
+            blend(entry.from_trs[i], entry.to_trs_buf[i], f, shown);
+            to_matrix(shown, matrix);
             memcpy(reinterpret_cast<void*>(data + 64 * uint64_t(i)), matrix, sizeof matrix);
         }
         game::write<int32_t>(entry.part + t::instanced_mesh::edits, game::read_or<int32_t>(entry.part + t::instanced_mesh::edits) + 1);
@@ -630,13 +864,19 @@ void effects_present() {
 }
 
 void effects_forget() {
-    for (CrowdPart& entry : crowds) entry.used = false; // its block is kept for the next
+    for (CrowdPart& entry : crowds) entry.used = false, entry.trs_step = 0; // its block is kept for the next
     for (Counter& c : counters) c.used = false;
     counters_step = 0;
-    for (MaterialValue& entry : materials) {
-        if (entry.used && entry.sent < 1 && next_vector && next_scalar && game::from_weak_value(entry.weak) == entry.material)
-            give(entry, entry.b);
-        entry.used = false;
+    for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
+        uint64_t m = material_used[w];
+        while (m) {
+            const unsigned idx = w * 64 + first_bit(m);
+            m &= m - 1;
+            MaterialValue& entry = materials[idx];
+            if (entry.sent < 1 && next_vector && next_scalar && game::from_weak_value(entry.weak) == entry.material)
+                give(entry, entry.b);
+            material_unlink(idx);
+        }
     }
     for (uint64_t& packed : families) __atomic_store_n(&packed, uint64_t(0), __ATOMIC_RELEASE);
 }
@@ -644,7 +884,10 @@ void effects_forget() {
 EffectCounts effect_counts(bool clear) {
     EffectCounts out = counts;
     out.material_values = 0;
-    for (const MaterialValue& entry : materials) out.material_values += entry.used;
+    for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
+        uint64_t m = material_used[w];
+        while (m) m &= m - 1, ++out.material_values;
+    }
     if (clear) counts = {};
     return out;
 }

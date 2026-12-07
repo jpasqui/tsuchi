@@ -233,12 +233,27 @@ uint64_t find_class(ClassRef& ref) {
 }
 
 bool is_a(uint64_t object, ClassRef& ref) {
-    const uint64_t wanted = find_class(ref);
-    if (!wanted || !live(object)) return false;
+    if (!live(object)) return false;
+    uint64_t cached = ref.found && from_handle(ref.handle) == ref.found ? ref.found : 0;
+    if (!cached && ref.found) ref.found = ref.handle = 0;
     uint64_t type = class_of(object);
-    for (int depth = 0; type && depth < kMaxClassDepth; ++depth) {
-        if (type == wanted) return true;
-        type = super_of(type);
+    for (int depth = 0; type && depth < kMaxClassDepth; ++depth, type = super_of(type)) {
+        if (cached) {
+            if (type == cached) return true;
+            continue;
+        }
+        if (!live(type) || !name_is(name_of(type), ref.name)) continue;
+        const uint64_t root = class_root();
+        if (root && class_of(type) == root) {
+            ref.found = type;
+            ref.handle = to_handle(type);
+            if (!ref.handle) ref.found = 0;
+            return true;
+        }
+        if (!is_class(type)) continue;
+        cached = find_class(ref);
+        if (!cached) return false;
+        if (type == cached) return true;
     }
     return false;
 }

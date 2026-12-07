@@ -28,6 +28,14 @@ struct ConsoleVariables {
     TSUCHI_Result (*hold)(TSUCHI_Mod*, const char*, float);
     TSUCHI_Result (*release)(TSUCHI_Mod*, const char*);
 };
+struct ConsoleDefault {
+    const char* name;
+    float value;
+};
 void set_console_variables(const ConsoleVariables* backend);
 void console_variables_start();
+// Applies default values once the engine console manager is ready. Skips
+// read-only variables, held variables, and values set above device-profile
+// priority. Returns false only while the console manager is not ready yet.
+bool console_variables_apply_defaults(const ConsoleDefault* entries, uint32_t count);
 } // namespace tsuchi

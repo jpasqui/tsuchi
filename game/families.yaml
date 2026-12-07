@@ -126,6 +126,10 @@ optional:
   - structs.game_framework.carry_numbers
   - structs.ui_actor_access.captain          # content_squad.cpp asks t::present: without them squad.hold_hud_leader is
   - structs.ui_manager.actor_access          # unsupported
+  - slots.shader_archive_preload_map         # module.cpp asks t::present: without it boot keeps eager shader preloads
+  - slots.rhi_update_uniform_buffer          # presenter_effects.cpp asks t::present: NVN1 RHI optimizations are skipped on NVN2
+  - slots.rhi_create_structured_buffer
+  - slots.rhi_create_structured_buffer_rt
 
 # `mod_start` lists entries the mods' start waits on through a helper in a family's file, which the scan of core files
 # does not see. With one absent no mod ever starts, whatever the families say, so a build cannot mark one absent.

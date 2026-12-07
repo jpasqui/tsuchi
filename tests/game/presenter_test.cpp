@@ -153,6 +153,9 @@ TSUCHI_Result tsuchi::hook_wrap(TSUCHI_Mod*, uint64_t entry, uint64_t, void* fun
     *id = entry;
     return TSUCHI_OK;
 }
+TSUCHI_Result tsuchi::hook_code_site(TSUCHI_Mod* mod, uint32_t site, void* function, uint64_t* id, void** original, uint32_t) {
+    return hook_code_site(mod, site, function, id, original);
+}
 TSUCHI_Result tsuchi::hook_code_site(TSUCHI_Mod*, uint32_t site, void* function, uint64_t* id, void** original) {
     const auto found = originals.find(site_key(site));
     if (found == originals.end()) return TSUCHI_NOT_FOUND;

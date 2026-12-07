@@ -56,7 +56,38 @@ struct Mark {
     CursorIdentity cursor;
 };
 constexpr unsigned kMarks = 256;
+constexpr unsigned kMarkBuckets = 512;
 Mark marks[kMarks] = {};
+uint64_t mark_used[kMarks / 64] = {};
+uint16_t mark_head[kMarkBuckets] = {};
+uint16_t mark_next[kMarks] = {};
+
+unsigned first_bit(uint64_t mask) {
+#if defined(__GNUC__) || defined(__clang__)
+    return unsigned(__builtin_ctzll(mask));
+#else
+    unsigned bit = 0;
+    while (!(mask & 1)) mask >>= 1, ++bit;
+    return bit;
+#endif
+}
+
+uint16_t mark_bucket(uint64_t widget) {
+    return uint16_t((((widget >> 4) * 0x9E3779B97F4A7C15ull) >> 32) & (kMarkBuckets - 1));
+}
+
+void mark_unlink(unsigned slot) {
+    Mark& entry = marks[slot];
+    if (!entry.used) return;
+    const uint16_t b = mark_bucket(entry.widget);
+    const uint16_t target = uint16_t(slot + 1);
+    uint16_t* link = &mark_head[b];
+    while (*link && *link != target) link = &mark_next[*link - 1];
+    if (*link == target) *link = mark_next[slot];
+    mark_next[slot] = 0;
+    mark_used[slot / 64] &= ~(uint64_t(1) << (slot & 63));
+    entry.used = false;
+}
 
 // Where the game projects points from, for the log: the return address in its code, and how many of its
 // projections were noted as a mark.
@@ -94,15 +125,28 @@ uint64_t project_hook = 0, canvas_hook = 0;
 MarkerPlace next_marker = nullptr;
 
 Mark* mark_of(uint64_t widget, bool add) {
-    Mark* empty = nullptr;
-    for (Mark& mark : marks) {
-        if (mark.used && mark.widget == widget) return &mark;
-        if (!mark.used && !empty) empty = &mark;
+    const uint16_t b = mark_bucket(widget);
+    for (uint16_t cur = mark_head[b]; cur; cur = mark_next[cur - 1]) {
+        Mark& mark = marks[cur - 1];
+        if (mark.widget == widget) return &mark;
     }
-    if (!add || !empty) return nullptr;
-    *empty = {};
-    empty->used = true, empty->widget = widget, empty->weak = game::to_weak_value(widget);
-    return empty;
+    if (!add) return nullptr;
+    unsigned slot = kMarks;
+    for (unsigned w = 0; w < kMarks / 64; ++w) {
+        const uint64_t free_bits = ~mark_used[w];
+        if (free_bits) {
+            slot = w * 64 + first_bit(free_bits);
+            break;
+        }
+    }
+    if (slot >= kMarks) return nullptr;
+    Mark& entry = marks[slot];
+    entry = {};
+    entry.used = true, entry.widget = widget, entry.weak = game::to_weak_value(widget);
+    mark_used[slot / 64] |= uint64_t(1) << (slot & 63);
+    mark_next[slot] = mark_head[b];
+    mark_head[b] = uint16_t(slot + 1);
+    return &entry;
 }
 
 float scale_of(uint64_t widget) {
@@ -158,7 +202,13 @@ bool world_to_screen(float x, float y, float z, void* controller, void* out, boo
     if (presenting || !(moment.active || watching_prompts) || !on_game_thread()) return front;
     last.valid = front && out;
     last.counted = -1;
+#if defined(__aarch64__)
+    last.caller = __atomic_load_n(&tsuchi_fast_site[t::code_site::world_to_screen.number], __ATOMIC_ACQUIRE)
+        ? reinterpret_cast<uint64_t>(__builtin_return_address(0))
+        : hook_invocation(project_hook).caller;
+#else
     last.caller = hook_invocation(project_hook).caller;
+#endif
     if (last.caller) {
         const uint64_t at = last.caller - game::main_base();
         for (unsigned i = 0; i < kCallers && last.counted < 0; ++i)
@@ -197,10 +247,12 @@ void viewport_position(float x, float y, void* widget, bool pixels) {
     const uint64_t at_widget = reinterpret_cast<uint64_t>(widget);
     float shown[2];
     if (repeated(at_widget, x, y, shown)) return next_position(shown[0], shown[1], widget, pixels);
-    const float scale = pixels ? 1.0f : scale_of(at_widget);
-    if (from_projection(x * scale, y * scale)) {
-        const float placed[2] = {x, y};
-        note(MarkKind::viewport, at_widget, last, placed, pixels);
+    if (last.valid && last.frame == moment.frame) {
+        const float scale = pixels ? 1.0f : scale_of(at_widget);
+        if (from_projection(x * scale, y * scale)) {
+            const float placed[2] = {x, y};
+            note(MarkKind::viewport, at_widget, last, placed, pixels);
+        }
     }
     next_position(x, y, widget, pixels);
 }
@@ -213,11 +265,19 @@ void canvas_position(float x, float y, void* slot) {
     const uint64_t at_slot = reinterpret_cast<uint64_t>(slot);
     float shown[2];
     if (repeated(at_slot, x, y, shown)) return next_canvas(shown[0], shown[1], slot);
-    const uint64_t caller = hook_invocation(canvas_hook).caller;
-    if (last.valid && last.frame == moment.frame && last.caller && caller > last.caller && caller - last.caller < kSameFunction) {
-        last.valid = false;
-        const float placed[2] = {x, y};
-        note(MarkKind::slot, at_slot, last, placed, false);
+    if (last.valid && last.frame == moment.frame && last.caller) {
+#if defined(__aarch64__)
+        const uint64_t caller = __atomic_load_n(&tsuchi_fast_site[t::code_site::canvas_position.number], __ATOMIC_ACQUIRE)
+            ? reinterpret_cast<uint64_t>(__builtin_return_address(0))
+            : hook_invocation(canvas_hook).caller;
+#else
+        const uint64_t caller = hook_invocation(canvas_hook).caller;
+#endif
+        if (caller > last.caller && caller - last.caller < kSameFunction) {
+            last.valid = false;
+            const float placed[2] = {x, y};
+            note(MarkKind::slot, at_slot, last, placed, false);
+        }
     }
     next_canvas(x, y, slot);
 }
@@ -227,10 +287,12 @@ void render_translation(float x, float y, void* widget) {
     const uint64_t at_widget = reinterpret_cast<uint64_t>(widget);
     float shown[2];
     if (repeated(at_widget, x, y, shown)) return next_translation(shown[0], shown[1], widget);
-    const float scale = scale_of(at_widget);
-    if (from_projection(x * scale, y * scale)) {
-        const float placed[2] = {x, y};
-        note(MarkKind::translation, at_widget, last, placed, false);
+    if (last.valid && last.frame == moment.frame) {
+        const float scale = scale_of(at_widget);
+        if (from_projection(x * scale, y * scale)) {
+            const float placed[2] = {x, y};
+            note(MarkKind::translation, at_widget, last, placed, false);
+        }
     }
     next_translation(x, y, widget);
 }
@@ -554,8 +616,8 @@ int markers_watch_prompts(TSUCHI_Mod* self) {
     if (watching_prompts && next_marker && next_project) return 1;
     if ((!next_project || !next_marker) && !self) return 0;
     uint64_t id = 0;
-    if (!next_project) hook_site(self, t::code_site::world_to_screen, &world_to_screen, &next_project, &project_hook);
-    if (!next_marker) hook_site(self, t::code_site::action_marker_place, &marker_place, &next_marker, &id);
+    if (!next_project) hook_site(self, t::code_site::world_to_screen, &world_to_screen, &next_project, &project_hook, kHookFast);
+    if (!next_marker) hook_site(self, t::code_site::action_marker_place, &marker_place, &next_marker, &id, kHookFast);
     if (!next_marker || !t::present(t::action_marker::actor) || !t::present(t::ui_widget::visibility)) return 0;
     watching_prompts = true;
     return 2;
@@ -631,15 +693,15 @@ void markers_cut(uint64_t actor) {
 bool markers_start(TSUCHI_Mod* self) {
     uint64_t id = 0;
     // The projection and the action prompts' placement may be hooked already, for a mod that asked about prompts.
-    bool all = next_project || hook_site(self, t::code_site::world_to_screen, &world_to_screen, &next_project, &project_hook) == TSUCHI_OK;
+    bool all = next_project || hook_site(self, t::code_site::world_to_screen, &world_to_screen, &next_project, &project_hook, kHookFast) == TSUCHI_OK;
     // Without the projection there is nothing to place from.
     if (!next_project) return false;
-    all = hook_site(self, t::code_site::viewport_position, &viewport_position, &next_position, &id) == TSUCHI_OK && all;
-    all = hook_site(self, t::code_site::render_translation, &render_translation, &next_translation, &id) == TSUCHI_OK && all;
-    all = hook_slot(self, t::slot::life_gauge_place, &gauge_place, &next_gauge, kHookNeedsStock, &id) == TSUCHI_OK && all;
-    all = hook_slot(self, t::slot::life_bar_place, &bar_place, &next_bar, kHookNeedsStock, &id) == TSUCHI_OK && all;
-    all = hook_site(self, t::code_site::canvas_position, &canvas_position, &next_canvas, &canvas_hook) == TSUCHI_OK && all;
-    all = (next_marker || hook_site(self, t::code_site::action_marker_place, &marker_place, &next_marker, &id) == TSUCHI_OK) && all;
+    all = hook_site(self, t::code_site::viewport_position, &viewport_position, &next_position, &id, kHookFast) == TSUCHI_OK && all;
+    all = hook_site(self, t::code_site::render_translation, &render_translation, &next_translation, &id, kHookFast) == TSUCHI_OK && all;
+    all = hook_slot(self, t::slot::life_gauge_place, &gauge_place, &next_gauge, kHookNeedsStock | kHookFast, &id) == TSUCHI_OK && all;
+    all = hook_slot(self, t::slot::life_bar_place, &bar_place, &next_bar, kHookNeedsStock | kHookFast, &id) == TSUCHI_OK && all;
+    all = hook_site(self, t::code_site::canvas_position, &canvas_position, &next_canvas, &canvas_hook, kHookFast) == TSUCHI_OK && all;
+    all = (next_marker || hook_site(self, t::code_site::action_marker_place, &marker_place, &next_marker, &id, kHookFast) == TSUCHI_OK) && all;
     // A build whose written route sits after the whole placement has no unchanged path of its own to observe.
     if (t::present(t::native_routes[t::native_route::cursor_unchanged].address))
         all = native_route(t::native_route::cursor_unchanged, &cursor_unchanged) && all;
@@ -657,38 +719,50 @@ void markers_present() {
     hung_present();
     if (!moment.active || !(moment.parts & kPartMarkers) || !next_project) return;
     const double place = at();
-    for (Mark& mark : marks) {
-        if (!mark.used) continue;
-        if (mark.placed_step + kForgetAfter < moment.steps || !mark.weak || game::from_weak_value(mark.weak) != mark.widget ||
-            (mark.kind == MarkKind::cursor && !cursor_alive(mark))) {
-            mark.used = false;
-            continue;
+    for (unsigned w = 0; w < kMarks / 64; ++w) {
+        uint64_t m = mark_used[w];
+        while (m) {
+            const unsigned idx = w * 64 + first_bit(m);
+            m &= m - 1;
+            Mark& mark = marks[idx];
+            if (mark.placed_step + kForgetAfter < moment.steps || !mark.weak || game::from_weak_value(mark.weak) != mark.widget ||
+                (mark.kind == MarkKind::cursor && !cursor_alive(mark))) {
+                mark_unlink(idx);
+                continue;
+            }
+            // Only a mark placed at the newest step is where the game wants it; one it stopped placing is left be.
+            if (mark.placed_step != moment.steps) continue;
+            if (mark.kind == MarkKind::gauge && !game::read_or<uint8_t>(mark.widget + t::life_gauge::shown)) continue;
+            if (mark.kind == MarkKind::bar && !game::read_or<uint8_t>(mark.widget + t::life_bar::shown)) continue;
+            const float f = mark.pair ? place_between(mark.from, mark.to, place) : 1;
+            float point[3], screen[2];
+            for (unsigned i = 0; i < 3; ++i) point[i] = f < 1 ? mark.a[i] + (mark.b[i] - mark.a[i]) * f : mark.b[i];
+            if (!project(mark.controller, mark.relative, point, screen)) continue;
+            // A slot's place is in its canvas's units, the screen's over its scale, as a widget's own place is.
+            const uint64_t scaled = mark.kind == MarkKind::slot ? game::read_or<uint64_t>(mark.widget + t::canvas_slot::content) : mark.widget;
+            const float scale = mark.pixels ? 1.0f : scale_of(scaled);
+            mark.shown[0] = mark.placed[0] + (screen[0] - mark.seen[0]) / scale;
+            mark.shown[1] = mark.placed[1] + (screen[1] - mark.seen[1]) / scale;
+            mark.shown_frame = moment.frame;
+            presenting = true;
+            if (mark.kind == MarkKind::translation) next_translation(mark.shown[0], mark.shown[1], reinterpret_cast<void*>(mark.widget));
+            else if (mark.kind == MarkKind::slot) next_canvas(mark.shown[0], mark.shown[1], reinterpret_cast<void*>(mark.widget));
+            else next_position(mark.shown[0], mark.shown[1], reinterpret_cast<void*>(mark.widget), mark.pixels);
+            presenting = false;
+            count(counts.moved);
         }
-        // Only a mark placed at the newest step is where the game wants it; one it stopped placing is left be.
-        if (mark.placed_step != moment.steps) continue;
-        if (mark.kind == MarkKind::gauge && !game::read_or<uint8_t>(mark.widget + t::life_gauge::shown)) continue;
-        if (mark.kind == MarkKind::bar && !game::read_or<uint8_t>(mark.widget + t::life_bar::shown)) continue;
-        const float f = mark.pair ? place_between(mark.from, mark.to, place) : 1;
-        float point[3], screen[2];
-        for (unsigned i = 0; i < 3; ++i) point[i] = f < 1 ? mark.a[i] + (mark.b[i] - mark.a[i]) * f : mark.b[i];
-        if (!project(mark.controller, mark.relative, point, screen)) continue;
-        // A slot's place is in its canvas's units, the screen's over its scale, as a widget's own place is.
-        const uint64_t scaled = mark.kind == MarkKind::slot ? game::read_or<uint64_t>(mark.widget + t::canvas_slot::content) : mark.widget;
-        const float scale = mark.pixels ? 1.0f : scale_of(scaled);
-        mark.shown[0] = mark.placed[0] + (screen[0] - mark.seen[0]) / scale;
-        mark.shown[1] = mark.placed[1] + (screen[1] - mark.seen[1]) / scale;
-        mark.shown_frame = moment.frame;
-        presenting = true;
-        if (mark.kind == MarkKind::translation) next_translation(mark.shown[0], mark.shown[1], reinterpret_cast<void*>(mark.widget));
-        else if (mark.kind == MarkKind::slot) next_canvas(mark.shown[0], mark.shown[1], reinterpret_cast<void*>(mark.widget));
-        else next_position(mark.shown[0], mark.shown[1], reinterpret_cast<void*>(mark.widget), mark.pixels);
-        presenting = false;
-        count(counts.moved);
     }
 }
 
 void markers_forget() {
-    for (Mark& mark : marks) mark.used = false;
+    for (unsigned w = 0; w < kMarks / 64; ++w) {
+        uint64_t m = mark_used[w];
+        while (m) {
+            const unsigned idx = w * 64 + first_bit(m);
+            m &= m - 1;
+            mark_unlink(idx);
+        }
+    }
     for (Hung& entry : hung_marks) entry.to = 0, entry.pair = false; // hung still, from its next step
     last = {};
 }
@@ -714,7 +788,10 @@ void marker_callers(char* text, unsigned capacity) {
 MarkerCounts marker_counts(bool clear) {
     MarkerCounts out = counts;
     out.marks = out.hung = 0;
-    for (const Mark& mark : marks) out.marks += mark.used;
+    for (unsigned w = 0; w < kMarks / 64; ++w) {
+        uint64_t m = mark_used[w];
+        while (m) m &= m - 1, ++out.marks;
+    }
     for (const Hung& entry : hung_marks) out.hung += entry.used;
     if (clear) counts = {};
     return out;

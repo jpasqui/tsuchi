@@ -23,25 +23,46 @@ uint64_t query(MemoryInfo* info, uint64_t address) {
 
 uint64_t game_base = 0;
 
-// Readable regions the system has reported this frame. A query is a system
-// call and services read thousands of fields a frame, so answers are reused
-// until new_frame(). The list is one thread's: the thread that last called
-// new_frame(), which is the game's. A read on any other thread, as in a hook
-// the game calls from a worker, asks the system every time and leaves the
-// list alone.
+// Readable regions the system has reported this frame, cached per thread so
+// worker hooks (such as the presenter's scene and pose updates) avoid
+// repeating svcQueryMemory on every field read. Every thread's slot is
+// invalidated automatically when new_frame() advances the frame epoch.
 struct Region {
     uint64_t start, end;
 };
-Region known[16];
-unsigned next_known = 0;
-uint64_t known_thread = 0;
+struct ThreadCache {
+    uint64_t thread;
+    uint64_t epoch;
+    unsigned next;
+    Region known[16];
+};
+constexpr unsigned kCacheThreads = 32;
+ThreadCache caches[kCacheThreads] = {};
+uint64_t frame_epoch = 1;
+
+ThreadCache* cache_of_thread() {
+    const uint64_t me = current_thread();
+    for (ThreadCache& slot : caches)
+        if (__atomic_load_n(&slot.thread, __ATOMIC_ACQUIRE) == me) return &slot;
+    for (ThreadCache& slot : caches) {
+        uint64_t none = 0;
+        if (__atomic_compare_exchange_n(&slot.thread, &none, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return &slot;
+    }
+    return nullptr;
+}
 
 bool mapped(uint64_t address, uint64_t bytes, uint32_t need, bool reuse) {
     if (!address || bytes > ~uint64_t(0) - address) return false;
     const uint64_t end = address + bytes;
-    reuse = reuse && current_thread() == known_thread;
-    if (reuse) {
-        for (const Region& region : known)
+    ThreadCache* cache = reuse ? cache_of_thread() : nullptr;
+    if (cache) {
+        const uint64_t now = __atomic_load_n(&frame_epoch, __ATOMIC_ACQUIRE);
+        if (cache->epoch != now) {
+            for (Region& region : cache->known) region = {};
+            cache->next = 0;
+            cache->epoch = now;
+        }
+        for (const Region& region : cache->known)
             if (address >= region.start && end <= region.end) return true;
     }
     while (address < end) {
@@ -50,7 +71,7 @@ bool mapped(uint64_t address, uint64_t bytes, uint32_t need, bool reuse) {
         if (info.base > address || info.size > ~uint64_t(0) - info.base) return false;
         const uint64_t next = info.base + info.size;
         if (next <= address) return false;
-        if (reuse) known[next_known++ % 16] = {info.base, next};
+        if (cache) cache->known[cache->next++ & 15] = {info.base, next};
         address = next;
     }
     return true;
@@ -99,8 +120,7 @@ uint64_t current_thread() {
 }
 
 void new_frame() {
-    known_thread = current_thread();
-    for (Region& region : known) region = {};
+    __atomic_fetch_add(&frame_epoch, 1, __ATOMIC_RELEASE);
 }
 
 bool executable(uint64_t address) { return mapped(address, 4, kRead | kExecute, false); }

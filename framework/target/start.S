@@ -63,6 +63,12 @@ tsuchi_hook_thunks:
 tsuchi_hook_thunks_end:
 
 tsuchi_hook_jump:
+    adrp x16, tsuchi_fast_thunk
+    add x16, x16, :lo12:tsuchi_fast_thunk
+    ldr x16, [x16, w17, uxtw #3]
+    cbz x16, tsuchi_hook_jump_slow
+    br x16
+tsuchi_hook_jump_slow:
     stp x29, x30, [sp, #-224]!
     mov x29, sp
     stp x0, x1, [sp, #16]
@@ -120,8 +126,14 @@ tsuchi_hook_return:
 .global tsuchi_site_jump
 .hidden tsuchi_site_jump
 tsuchi_site_jump:
+    adrp x16, tsuchi_fast_site
+    add x16, x16, :lo12:tsuchi_fast_site
+    ldr x16, [x16, w17, uxtw #3]
+    cbz x16, 1f
+    br x16
+1:
     orr w17, w17, #0x80000000
-    b tsuchi_hook_jump
+    b tsuchi_hook_jump_slow
 
 // The supply of script hook gateways (framework/core/dynamic_hooks.h). The hook
 // engine calls one in place of the game's function. Each is two instructions:
@@ -256,8 +268,16 @@ tsuchi_native_jump:
     bl tsuchi_native_dispatch
     ldr x2, [sp, #0x300]
     ldr x3, [sp, #0x308]
+    mrs x4, fpcr
+    cmp x2, x4
+    b.eq 1f
     msr fpcr, x2
+1:
+    mrs x4, fpsr
+    cmp x3, x4
+    b.eq 2f
     msr fpsr, x3
+2:
     ldp q0, q1, [sp, #0x100]
     ldp q2, q3, [sp, #0x120]
     ldp q4, q5, [sp, #0x140]

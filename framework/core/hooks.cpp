@@ -7,6 +7,9 @@
 #include "hook_service.h"
 #include "registry.h"
 
+extern "C" uint64_t tsuchi_fast_thunk[tsuchi::kHookThunks] = {};
+extern "C" uint64_t tsuchi_fast_site[tsuchi::game::table::code_site_count + 1] = {};
+
 namespace tsuchi {
 namespace {
 
@@ -19,11 +22,12 @@ constexpr int32_t kNone = -1;
 // Something hooks are put on. The first kHookThunks places are for table entries, in the order they were first
 // wrapped. After them comes one place for each code site of the game table, in the table's order.
 struct Site {
-    uint64_t entry;     // where the table entry is; 0 for a code site
-    uint64_t base;      // what the entry held when it was first wrapped. A code site's way back is in the game table
-    uint32_t outermost; // the newest hook's place in `records` plus one, or 0 for none
-    bool stock;         // the game's own function is at the end of the chain
-    uint32_t calls;     // calls through its entry since the last sample, for a test's log
+    uint64_t entry;       // where the table entry is; 0 for a code site
+    uint64_t base;        // what the entry held when it was first wrapped. A code site's way back is in the game table
+    uint32_t outermost;   // the newest hook's place in `records` plus one, or 0 for none
+    uint32_t entry_thunk; // permanent entry thunk index for a table entry
+    bool stock;           // the game's own function is at the end of the chain
+    uint32_t calls;       // calls through its entry since the last sample, for a test's log
 };
 
 struct Hook {
@@ -33,6 +37,7 @@ struct Hook {
     uint32_t site, inner, thunk, calls;
     bool live;
     bool first; // kHookFirst: later hooks go inside it
+    bool fast;  // kHookFast: skips dispatch lock and return tracking when alone on its site
 };
 
 // Entry thunks are permanent. Hook records and their originals stay until their
@@ -84,8 +89,42 @@ int32_t find_site(uint64_t entry) {
         if (sites[i].entry == entry) return int32_t(i);
     return kNone;
 }
+uint64_t base_of(uint32_t site) {
+    return site < kHookThunks ? sites[site].base : game::main_base() + t::code_sites[site - kHookThunks].original;
+}
+// Publishes lock-free dispatch targets when a single kHookFast hook owns `site`;
+// clears them whenever another hook shares the site or the fast hook ends.
+void refresh_fast(uint32_t site) {
+    uint32_t live = 0;
+    const Hook* only = nullptr;
+    for (const Hook& hook : records) {
+        if (!hook.id || hook.site != site) continue;
+        __atomic_store_n(&tsuchi_fast_thunk[hook.thunk], 0, __ATOMIC_RELEASE);
+        if (hook.live && mod_running(hook.mod)) {
+            ++live;
+            only = &hook;
+        }
+    }
+    uint64_t entry_target = 0;
+    if (live == 1 && only->fast) {
+        __atomic_store_n(&tsuchi_fast_thunk[only->thunk], base_of(site), __ATOMIC_RELEASE);
+        entry_target = only->function;
+    } else if (live == 0 && site >= kHookThunks) {
+        // An unhooked code site jumps directly to its original game code with zero lock/spill.
+        entry_target = base_of(site);
+    }
+    if (site < kHookThunks) {
+        if (sites[site].entry)
+            __atomic_store_n(&tsuchi_fast_thunk[sites[site].entry_thunk], entry_target, __ATOMIC_RELEASE);
+    } else {
+        const uint32_t cs = site - kHookThunks;
+        if (cs < t::code_site_count)
+            __atomic_store_n(&tsuchi_fast_site[cs], entry_target, __ATOMIC_RELEASE);
+    }
+}
 void reclaim(Hook& hook) {
     if (hook.live || hook.calls) return;
+    __atomic_store_n(&tsuchi_fast_thunk[hook.thunk], 0, __ATOMIC_RELEASE);
     thunks[hook.thunk] = 0;
     hook = Hook{};
 }
@@ -94,12 +133,14 @@ void end_hook(void*, uint64_t id) {
     for (uint32_t i = 0; i < kHookThunks; ++i) {
         Hook& hook = records[i];
         if (hook.id != id) continue;
+        const uint32_t site = hook.site;
         hook.live = false;
         // Unlink from live chains and from continuations of removed but running
         // outer hooks before any record or original thunk can be reused.
-        if (sites[hook.site].outermost == i + 1) sites[hook.site].outermost = hook.inner;
+        if (sites[site].outermost == i + 1) sites[site].outermost = hook.inner;
         for (Hook& outer : records)
             if (outer.id && outer.inner == i + 1) outer.inner = hook.inner;
+        refresh_fast(site);
         reclaim(hook);
         return;
     }
@@ -110,17 +151,19 @@ TSUCHI_Result put_hook(TSUCHI_Mod* mod, uint32_t site, void* function, uint32_t 
     while (records[at].id) ++at;
     const uint32_t thunk = take_thunk(kForHook | (at + 1));
     // The newest hook is outermost, except that one taken with kHookFirst stays outside those added after it.
-    const bool first = flags & kHookFirst;
+    const bool first = (flags & kHookFirst) != 0;
+    const bool fast = (flags & kHookFast) != 0;
     uint32_t* link = &sites[site].outermost;
     if (!first)
         while (*link && records[*link - 1].first) link = &records[*link - 1].inner;
-    records[at] = Hook{next_id, mod, reinterpret_cast<uint64_t>(function), site, *link, thunk, 0, true, first};
+    records[at] = Hook{next_id, mod, reinterpret_cast<uint64_t>(function), site, *link, thunk, 0, true, first, fast};
     *link = at + 1;
     __atomic_store_n(id, next_id++, __ATOMIC_RELEASE);
     __atomic_store_n(original, reinterpret_cast<void*>(hook_thunk_address(thunk)), __ATOMIC_RELEASE);
+    refresh_fast(site);
     return TSUCHI_OK;
 }
-TSUCHI_Result add_hook(TSUCHI_Mod* mod, uint32_t site, void* function, uint64_t* id, void** original) {
+TSUCHI_Result add_hook(TSUCHI_Mod* mod, uint32_t site, void* function, uint32_t flags, uint64_t* id, void** original) {
     if (next_id >= (uint64_t(1) << 62)) return TSUCHI_CAPACITY;
     {
         Lock lock;
@@ -131,10 +174,7 @@ TSUCHI_Result add_hook(TSUCHI_Mod* mod, uint32_t site, void* function, uint64_t*
     const TSUCHI_Result owned = own(mod, kHook, next_id, end_hook, nullptr);
     if (owned != TSUCHI_OK) return owned;
     Lock lock;
-    return put_hook(mod, site, function, 0, id, original);
-}
-uint64_t base_of(uint32_t site) {
-    return site < kHookThunks ? sites[site].base : game::main_base() + t::code_sites[site - kHookThunks].original;
+    return put_hook(mod, site, function, flags, id, original);
 }
 // Decodes an entry or original thunk while its owner is retained.
 bool chain(uint32_t thunk, uint32_t& site, uint32_t& at) {
@@ -217,18 +257,33 @@ TSUCHI_Result hook_wrap(TSUCHI_Mod* mod, uint64_t entry, uint64_t stock, void* f
     const TSUCHI_Result owned = own(mod, kHook, next_id, end_hook, nullptr);
     if (owned != TSUCHI_OK) return owned;
     Lock lock;
+    uint32_t new_entry_thunk = kHookThunks;
     if (site == kNone) {
-        sites[entries] = Site{entry, held, 0, is_stock, 0};
-        const uint32_t thunk = take_thunk(entries + 1);
+        new_entry_thunk = take_thunk(entries + 1);
+        sites[entries] = Site{entry, held, 0, new_entry_thunk, is_stock, 0};
         site = int32_t(entries++);
-        // The game reads this pointer before reaching our lock. Publish as one
-        // aligned store rather than memcpy's byte stores.
-        __atomic_store_n(reinterpret_cast<uint64_t*>(entry), hook_thunk_address(thunk), __ATOMIC_RELEASE);
     }
-    return put_hook(mod, uint32_t(site), function, flags, id, original);
+    const TSUCHI_Result result = put_hook(mod, uint32_t(site), function, flags, id, original);
+    if (new_entry_thunk != kHookThunks) {
+        // The game reads this pointer before reaching our lock. Publish as one
+        // aligned store after the hook and fast slots are in place.
+        __atomic_store_n(reinterpret_cast<uint64_t*>(entry), hook_thunk_address(new_entry_thunk), __ATOMIC_RELEASE);
+    }
+    return result;
 }
 
-Patch find_patch() { return patch = look_for_patch(); }
+Patch find_patch() {
+    patch = look_for_patch();
+    Lock lock;
+    const uint64_t main = game::main_base();
+    for (uint32_t cs = 0; cs < t::code_site_count; ++cs) {
+        if (patch == Patch::right && main && t::present(t::code_sites[cs].original) && !sites[kHookThunks + cs].outermost)
+            __atomic_store_n(&tsuchi_fast_site[cs], main + t::code_sites[cs].original, __ATOMIC_RELEASE);
+        else if (patch != Patch::right)
+            __atomic_store_n(&tsuchi_fast_site[cs], 0, __ATOMIC_RELEASE);
+    }
+    return patch;
+}
 Patch patch_found() { return patch; }
 const char* patch_problem() { return patch == Patch::right ? nullptr : patch == Patch::other ? kPatchOther : kPatchMissing; }
 
@@ -240,6 +295,10 @@ bool code_site_patched(uint32_t site) {
 }
 
 TSUCHI_Result hook_code_site(TSUCHI_Mod* mod, uint32_t site, void* function, uint64_t* id, void** original) {
+    return hook_code_site(mod, site, function, id, original, 0);
+}
+
+TSUCHI_Result hook_code_site(TSUCHI_Mod* mod, uint32_t site, void* function, uint64_t* id, void** original, uint32_t flags) {
     if (!mod_usable(mod) || !function || !id || !original || site >= t::code_site_count) return TSUCHI_INVALID;
     if (!t::present(t::code_sites[site].address)) return TSUCHI_UNSUPPORTED;
     if (patch != Patch::right) {
@@ -249,7 +308,7 @@ TSUCHI_Result hook_code_site(TSUCHI_Mod* mod, uint32_t site, void* function, uin
         return TSUCHI_NOT_READY;
     }
     if (!code_site_patched(site)) return TSUCHI_NOT_READY;
-    return add_hook(mod, kHookThunks + site, function, id, original);
+    return add_hook(mod, kHookThunks + site, function, flags, id, original);
 }
 
 TSUCHI_Result hook_remove(TSUCHI_Mod* mod, uint64_t id) {
@@ -439,6 +498,14 @@ extern "C" uint64_t tsuchi_hook_target(uint32_t thunk) {
 }
 extern "C" TsuchiHookDispatch tsuchi_hook_enter(uint32_t thunk, uint64_t stack, uint64_t return_to) {
     using namespace tsuchi;
+    if (thunk & kCodeSiteThunk) {
+        const uint32_t cs = thunk & ~kCodeSiteThunk;
+        if (cs < t::code_site_count) {
+            if (const uint64_t fast = __atomic_load_n(&tsuchi_fast_site[cs], __ATOMIC_ACQUIRE)) return {fast, 0};
+        }
+    } else if (thunk < kHookThunks) {
+        if (const uint64_t fast = __atomic_load_n(&tsuchi_fast_thunk[thunk], __ATOMIC_ACQUIRE)) return {fast, 0};
+    }
     const uint64_t thread = current_thread_token();
     Lock lock;
     uint32_t site = 0, at = 0;

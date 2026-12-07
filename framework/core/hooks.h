@@ -29,6 +29,7 @@ namespace tsuchi {
 enum : uint32_t {
     kHookNeedsStock = 1, // refuse an entry that does not hold the game's own function
     kHookFirst = 2,      // stays outermost: hooks added later to the same entry go inside it, so it runs before them
+    kHookFast = 4,       // permanent hook with no provenance: skips dispatch lock & return frame when alone on its site
 };
 
 // Puts `function` in place of the entry at `entry`, an address in the game's
@@ -54,6 +55,7 @@ const char* patch_problem();
 // game. When it is not, this fails with TSUCHI_NOT_READY and the mod is noted as one that
 // cannot run (mod_block), with the patch as the reason. Otherwise as hook_wrap.
 TSUCHI_Result hook_code_site(TSUCHI_Mod* mod, uint32_t site, void* function, uint64_t* id, void** original);
+TSUCHI_Result hook_code_site(TSUCHI_Mod* mod, uint32_t site, void* function, uint64_t* id, void** original, uint32_t flags);
 // True when a code site can be hooked: the right patch is there, and the site's instruction is the patch's.
 bool code_site_patched(uint32_t site);
 // The same three with the types the game table gives: `function` and what `*next` gets are the function the
@@ -71,11 +73,11 @@ TSUCHI_Result hook_slot(TSUCHI_Mod* mod, const game::table::SlotOf<F>& slot, F f
 }
 // One table of a group: its entry is wrapped whatever it holds.
 template <class F>
-TSUCHI_Result hook_group_entry(TSUCHI_Mod* mod, const game::table::SlotGroupOf<F>& group, unsigned table, F function, F* next, uint64_t* id) {
+TSUCHI_Result hook_group_entry(TSUCHI_Mod* mod, const game::table::SlotGroupOf<F>& group, unsigned table, F function, F* next, uint64_t* id, uint32_t flags = 0) {
     void* original = nullptr;
     if (!function || !next || !id || table >= group.table_count) return TSUCHI_INVALID;
     if (uint64_t(group.tables[table]) == game::table::absent_value) return TSUCHI_UNSUPPORTED; // a class this build does not have
-    const TSUCHI_Result result = hook_wrap(mod, game::main_base() + group.tables[table] + group.offset, 0, reinterpret_cast<void*>(function), 0, id, &original);
+    const TSUCHI_Result result = hook_wrap(mod, game::main_base() + group.tables[table] + group.offset, 0, reinterpret_cast<void*>(function), flags, id, &original);
     if (result == TSUCHI_OK) *next = reinterpret_cast<F>(original);
     return result;
 }
@@ -84,6 +86,14 @@ TSUCHI_Result hook_site(TSUCHI_Mod* mod, game::table::SiteOf<F> site, F function
     void* original = nullptr;
     if (!function || !next || !id) return TSUCHI_INVALID;
     const TSUCHI_Result result = hook_code_site(mod, site.number, reinterpret_cast<void*>(function), id, &original);
+    if (result == TSUCHI_OK) *next = reinterpret_cast<F>(original);
+    return result;
+}
+template <class F>
+TSUCHI_Result hook_site(TSUCHI_Mod* mod, game::table::SiteOf<F> site, F function, F* next, uint64_t* id, uint32_t flags) {
+    void* original = nullptr;
+    if (!function || !next || !id) return TSUCHI_INVALID;
+    const TSUCHI_Result result = hook_code_site(mod, site.number, reinterpret_cast<void*>(function), id, &original, flags);
     if (result == TSUCHI_OK) *next = reinterpret_cast<F>(original);
     return result;
 }
@@ -100,6 +110,10 @@ uint64_t hook_entry_base(uint64_t entry);
 bool hook_entry_owned(uint64_t entry);
 // True when the entry held the game's own function when it was first wrapped.
 bool hook_entry_was_stock(uint64_t entry);
+// Lock-free fast dispatch tables read by start.S; non-zero when a single kHookFast hook owns that thunk/code site.
+extern "C" uint64_t tsuchi_fast_thunk[];
+extern "C" uint64_t tsuchi_fast_site[];
+
 // Provenance of the newest active invocation of this hook on this thread.
 // A continuation inherits its caller only from a tracked invocation of its owning
 // outer hook. Calling an original without that invocation has no provenance.

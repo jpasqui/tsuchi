@@ -253,19 +253,31 @@ public:
     static constexpr unsigned kRoom = 256;
     void forget() { memset(bases_, 0, sizeof bases_); }
     bool known(uint64_t key) const {
-        for (const Base& base : bases_)
+        if (!key) return false;
+        const unsigned start = unsigned(((key >> 4) * 0x9E3779B97F4A7C15ull) >> 32) & (kRoom - 1);
+        for (unsigned probe = 0; probe < kRoom; ++probe) {
+            const Base& base = bases_[(start + probe) & (kRoom - 1)];
             if (base.key == key) return true;
+            if (!base.key) return false;
+        }
         return false;
     }
     bool admit(uint64_t key, uint64_t frame) {
+        if (!key) return true;
+        const unsigned start = unsigned(((key >> 4) * 0x9E3779B97F4A7C15ull) >> 32) & (kRoom - 1);
         Base* room = nullptr;
-        for (Base& base : bases_) {
+        for (unsigned probe = 0; probe < kRoom; ++probe) {
+            Base& base = bases_[(start + probe) & (kRoom - 1)];
             if (base.key == key) {
                 if (base.frame == frame) return false;
                 base.frame = frame;
                 return true;
             }
-            if (!room && (!base.key || base.frame + 240 < frame)) room = &base;
+            if (!base.key) {
+                if (!room) room = &base;
+                break;
+            }
+            if (!room && base.frame + 240 < frame) room = &base;
         }
         if (room) *room = {key, frame};
         return true;
@@ -500,6 +512,12 @@ inline uint32_t mark_snaps(const BonePose* a, const BonePose* b, uint32_t count,
     for (uint32_t bone = 0; bone < count; ++bone) {
         BoneMotion& m = motion[bone];
         if (advanced) m.before = m.now, m.known = m.measured;
+        if (!memcmp(&a[bone], &b[bone], 40)) {
+            m.now = {0, 0, 0};
+            m.measured = 1;
+            m.cut = 0;
+            continue;
+        }
         m.now = change_between(a[bone].q, a[bone].t, a[bone].s, b[bone].q, b[bone].t, b[bone].s, steps);
         m.measured = 1;
         m.cut = m.known && snapped(m.now, m.before);
@@ -512,7 +530,7 @@ inline uint32_t mark_snaps(const BonePose* a, const BonePose* b, uint32_t count,
 inline void blend_bones(const BonePose* a, const BonePose* b, uint32_t count, float f, BonePose* out, const BoneMotion* motion = nullptr) {
     for (uint32_t bone = 0; bone < count; ++bone) {
         out[bone] = b[bone];
-        if (motion && motion[bone].cut) continue;
+        if ((motion && motion[bone].cut) || !memcmp(&a[bone], &b[bone], 40)) continue;
         for (unsigned i = 0; i < 3; ++i) {
             out[bone].t[i] = a[bone].t[i] + (b[bone].t[i] - a[bone].t[i]) * f;
             out[bone].s[i] = a[bone].s[i] + (b[bone].s[i] - a[bone].s[i]) * f;

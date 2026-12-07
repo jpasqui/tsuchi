@@ -2588,6 +2588,22 @@ slots:
     table: 144992496
     offset: 144
     stock: 34004592
+  shader_archive_preload_map:
+    table: 149405792
+    offset: 80
+    stock: 66473168
+  rhi_update_uniform_buffer:
+    table: 153952696
+    offset: 272
+    stock: 101555328
+  rhi_create_structured_buffer:
+    table: 153952696
+    offset: 352
+    stock: 101513600
+  rhi_create_structured_buffer_rt:
+    table: 153952696
+    offset: 1208
+    stock: 65859808
 tables:
   ui_hint_text_words: [0xD10543FF] # native rich-text SetText entry
   actor_tables:

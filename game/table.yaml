@@ -2369,6 +2369,12 @@ slots:
   controller_pressed: {table: 0x89D2208, offset: 0x60, stock: 0x20445C0, returns: bool, args: [pointer, i32, pointer, pointer]}
   controller_released: {table: 0x89D2208, offset: 0x68, stock: 0x2043810, returns: bool, args: [pointer, i32]}
   controller_update: {table: 0x89D2208, offset: 0x90, stock: 0x2042B70, args: [pointer, f32]}
+  # FShaderCodeArchive::PreloadShaderMap: skipping eager boot-time bulk preloads defers shader loading to first use.
+  shader_archive_preload_map: {table: 0x8DFD4C0, offset: 0x50, stock: 0x3F07C80, returns: bool, args: [pointer, i32, pointer]}
+  # NVN1 RHI function table (FNvnDynamicRHI): uniform buffer updates and structured buffer creation.
+  rhi_update_uniform_buffer: {table: 0x9253618, offset: 0x110, stock: 0x607CF30, args: [pointer, pointer, const_pointer]}
+  rhi_create_structured_buffer: {table: 0x9253618, offset: 0x160, stock: 0x6072C30}
+  rhi_create_structured_buffer_rt: {table: 0x9253618, offset: 0x4B8, stock: 0x3E72080}
 # What a native route's handler finds where, by route: register numbers, and offsets from the stack pointer
 # where the route's stack is read. Another compiler can put these elsewhere, so each is per build.
 # A number in a route's frame is a register, unless it is listed here as an offset from the stack.

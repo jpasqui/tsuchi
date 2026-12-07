@@ -2252,6 +2252,10 @@ slots:
     stock: 20520
     returns: u64
     args: [pointer, u64]
+  shader_archive_preload_map: {table: 0x4300, offset: 0x50, stock: 0x4500, returns: bool, args: [pointer, i32, pointer]}
+  rhi_update_uniform_buffer: {table: 0x4300, offset: 0x58, stock: 0x4510, args: [pointer, pointer, const_pointer]}
+  rhi_create_structured_buffer: {table: 0x4300, offset: 0x60, stock: 0x4520}
+  rhi_create_structured_buffer_rt: {table: 0x4300, offset: 0x68, stock: 0x4530}
 # What a native route's handler finds where, by route: register numbers, and offsets from the stack pointer
 # where the route's stack is read. Another compiler can put these elsewhere, so each is per build.
 route_frame_offsets: [cursor_written.saved_widget, cursor_written.saved_component, cursor_written.saved_return, cursor_written.projected, cursor_written.frame_end]
