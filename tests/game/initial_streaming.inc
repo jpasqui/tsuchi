@@ -761,6 +761,72 @@ void initial_streaming() {
     CHECK(logged.lines.find("missed its incoming initial streaming boundary, so its levels load as the world runs") != std::string::npos);
     fake::put<uint8_t>(w.framework + t::game_framework::world_begun, 0);
     tsuchi::mod_stop(missed_owner);
+
+    // Real CarrotGameRule stores GameRule inside FGameSettings GameSettings, not
+    // directly on the rule actor. Nested GameSettings.GameRule must resolve mode
+    // before BeginPlay even when a flat GameRule field is non-story, and
+    // placements-only map entries (no "levels") must never be marked failed at
+    // initial_streaming even when mode_now is unresolved.
+    {
+        const uint64_t settings_struct = fake::object(u"GameSettingsStruct", w.root);
+        fake::field(settings_struct, u"GameRule", u"ByteProperty", 0x04, 1);
+        const uint64_t nested_rule_type = fake::object(u"NestedCarrotGameRule", w.root);
+        fake::set_super(nested_rule_type, s.rule_type);
+        fake::field(nested_rule_type, u"GameSettings", u"StructProperty", 0x90, 0x10, settings_struct);
+
+        reset(s);
+        const uint64_t nested_world = fake::engine_object(u"Initial_P", s.world_type, kBytes);
+        fake::put(nested_world + t::object::outer, fake::object(u"/G/Initial_P", w.root));
+        const uint64_t nested_level = fake::engine_object(u"PersistentLevel", s.level_type, kBytes);
+        fake::put(nested_level + t::object::outer, nested_world);
+        fake::put(nested_level + t::engine_level::owning_world, nested_world);
+        fake::put(nested_world + t::world::persistent_level, nested_level);
+        const uint64_t nested_rule = fake::engine_object(u"Rule", nested_rule_type, kBytes);
+        fake::put(nested_rule + t::object::outer, nested_level);
+        fake::put<uint8_t>(nested_rule + 0x80, 0xFF); // flat GameRule intentionally non-story
+        fake::put<uint8_t>(nested_rule + 0x90 + 0x04, t::constant::rule_story); // nested GameSettings.GameRule
+        array(nested_level + t::engine_level::actors, {nested_rule});
+        s.world = nested_world;
+        s.persistent = nested_level;
+        fake::put(fake::main_image() + t::data::world, s.world);
+
+        disk.files.clear(), logged.lines.clear();
+        const std::string mod_json = std::string(tsuchi::kModsFolder) + "/map.nested.rule/mod.json";
+        disk.files[mod_json] = R"({"id":"map.nested.rule","name":"Nested rule","version":"1.0.0","maps":[)"
+            R"({"map":"/G/Initial_P","levels":["/G/Mods/Root"]},)"
+            R"({"map":"/G/Initial_P","mode":"night","levels":["/G/Mods/NightRoot"]}]})";
+        CHECK(tsuchi::find_mods() == TSUCHI_OK);
+        tsuchi::prepare_mods();
+        const uint64_t day_part = next_fixture_part++;
+        const uint64_t night_part = next_fixture_part++;
+        s.part = day_part;
+        CHECK(tsuchi::map_parts() == 2 && !tsuchi::map_part_failed(day_part) && !tsuchi::map_part_failed(night_part));
+        enter(s.world);
+        CHECK(s.constructed.size() == 1 && s.added.size() == 1 && s.flushes.size() == 1);
+        CHECK(ready_after_play() && !tsuchi::map_part_failed(day_part) && !tsuchi::map_part_failed(night_part));
+        CHECK(logged.lines.find("initial streaming refused") == std::string::npos);
+
+        // Placements-only entries (day + night, no "levels") must never be refused
+        // or marked failed by initial_streaming even when the incoming rule is non-story.
+        reset(s);
+        const uint64_t flat_rule = fake::get<uint64_t>(fake::get<uint64_t>(s.persistent + t::engine_level::actors + t::array::data));
+        fake::put<uint8_t>(flat_rule + 0x80, 0xFF); // force PlacementMode::invalid
+        disk.files.clear(), logged.lines.clear();
+        const std::string place_json = std::string(tsuchi::kModsFolder) + "/map.placements.only/mod.json";
+        disk.files[place_json] = R"({"id":"map.placements.only","name":"Placements only","version":"1.0.0","maps":[)"
+            R"({"map":"/G/Initial_P","placements":["/G/Mods/AP_Day"]},)"
+            R"({"map":"/G/Initial_P","mode":"night","placements":["/G/Mods/AP_Night"]}]})";
+        CHECK(tsuchi::find_mods() == TSUCHI_OK);
+        tsuchi::prepare_mods();
+        const uint64_t p_day = next_fixture_part++;
+        const uint64_t p_night = next_fixture_part++;
+        CHECK(tsuchi::map_parts() == 2 && !tsuchi::map_part_failed(p_day) && !tsuchi::map_part_failed(p_night));
+        enter(s.world);
+        CHECK(s.constructed.empty() && s.added.empty() && s.flushes.size() == 1);
+        CHECK(!tsuchi::map_part_failed(p_day) && !tsuchi::map_part_failed(p_night));
+        CHECK(logged.lines.find("initial streaming refused") == std::string::npos);
+    }
+
     tsuchi::forget_mods();
     scene = nullptr;
     std::puts("initial streaming: native ordering, nested progress, serialized policy, callback invalidation, rollback and block restoration checked");

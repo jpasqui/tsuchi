@@ -1131,18 +1131,19 @@ void on_initial_flush(uint64_t world, uint32_t mode) {
         Part* next = order.next();
         if (!next) break;
         Part& part = *next;
-        if (!part.initial || part.initial_seen || !content_path::same(part.map->find("map")->text, world_path.get())) continue;
+        const Json* levels = part.map->find("levels");
+        if (!part.initial || part.initial_seen || !levels || !levels->count || !content_path::same(part.map->find("map")->text, world_path.get())) continue;
         bool ambiguous = mode_now == PlacementMode::invalid && part.map->find("mode");
         if (mode_now == PlacementMode::invalid)
             for (uint32_t j = 0; j < parts.count; ++j)
                 ambiguous = ambiguous || (parts[j].mod == part.mod && parts[j].map->find("mode") &&
+                    parts[j].map->find("levels") && parts[j].map->find("levels")->count &&
                     content_path::same(parts[j].map->find("map")->text, world_path.get()));
         if (ambiguous) { part.initial_seen = true; initial_failure(part.id, "incoming map mode is unresolved"); continue; }
         if (!on_map(part)) continue;
         if (!selected.add(part.id)) { initial_failure(part.id, "no memory to track initial selection"); okay = false; break; }
         part.initial_seen = part.asked = true;
-        const Json* levels = part.map->find("levels");
-        for (const Json* path = levels ? levels->first : nullptr; path; path = path->next) {
+        for (const Json* path = levels->first; path; path = path->next) {
             InitialRoot root{part.id, {}};
             if (roots.count >= kMostStreams || !root.package.set(path->text) || !roots.add(root)) {
                 root.package.clear(); okay = false; break;
@@ -1158,7 +1159,8 @@ void on_initial_flush(uint64_t world, uint32_t mode) {
         // The boundary saw this world and failed before it could select every entry for it. Those entries were
         // refused here too: none of them takes the late path that serves worlds the boundary never saw.
         for (uint32_t j = 0; guard.same_world() && j < parts.count; ++j)
-            if (parts[j].initial && !parts[j].asked && !parts[j].failed && content_path::same(parts[j].map->find("map")->text, world_path.get()))
+            if (parts[j].initial && parts[j].map->find("levels") && parts[j].map->find("levels")->count &&
+                !parts[j].asked && !parts[j].failed && content_path::same(parts[j].map->find("map")->text, world_path.get()))
                 initial_failure(parts[j].id, "the incoming boundary failed before it could select this entry");
         initial_release(streams, world_handle, !initial_progressed);
     }
