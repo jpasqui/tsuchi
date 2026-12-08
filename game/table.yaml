@@ -1259,6 +1259,7 @@ structs:
     fields: {state: 0x5C}
   world:
     fields: {levels: 0x138, persistent_level: 0x30, level_name: 0x18,
+             parameter_collections: 0x188, # TArray<UMaterialParameterCollectionInstance*>
              seconds: 0x598, real_seconds: 0x5A0, delta_seconds: 0x5A8}  # its clocks, as floats
   world_settings:
     fields: {fix_delta: 0x668,        # the entry of its function table that clamps a frame's length; see fix_delta
@@ -1576,6 +1577,10 @@ structs:
     fields: {decal_size: 0x21C, proxy: 0x228}
   particle_component:               # UParticleSystemComponent: BaseScale for scaled emitters (e.g. whistle circle)
     fields: {base_scale: 0x6C8}
+  mpc_instance:                     # UMaterialParameterCollectionInstance: asset pointer and render resource
+    fields: {collection: 0x30, resource: 0xE0}
+  mpc_asset:                        # UMaterialParameterCollection: StateId (FGuid) and parameter counts
+    fields: {state_id: 0x28, scalar_count: 0x40, vector_count: 0x50}
   object_vtable:                    # entries in every object's function table
     fields: {process_event: {at: 0x228, args: [pointer, pointer, pointer]}}
   struct_vtable:
@@ -2156,6 +2161,9 @@ functions:
   mark_render_state: {address: 0x52597B0, args: [pointer]}
   # A widget -> the scale of the screen it is on (the viewport's DPI scale).
   widget_scale: {address: 0x4C85290, returns: f32, args: [pointer]}
+  # Material parameter collection read/push: GetParameterData(instance, out_tarray) and GameThread_UpdateContents(resource, guid, tarray, name, recreate).
+  mpc_get_data: {address: 0x567F850, args: [pointer, pointer]}
+  mpc_update_contents: {address: 0x567E540, args: [pointer, const_pointer, const_pointer, const_pointer, bool]}
 
   # net
   socket_socket: {address: 0x62EE750, returns: i32, args: [i32, i32, i32]}

@@ -242,6 +242,28 @@ static void original_particle_dynamic_data(void* comp) {
     const uint64_t p = reinterpret_cast<uint64_t>(comp);
     pscale_sent_x.push_back(get<float>(p + t::particle_component::base_scale));
 }
+static std::vector<std::pair<float, float>> mpc_sent;
+static float mpc_live_vecs[8] = {};
+static void fake_mpc_get_data(void*, void* out_array) {
+    struct VecArr { uint64_t data; int32_t count, max; };
+    VecArr arr{};
+    std::memcpy(&arr, out_array, sizeof arr);
+    CHECK(arr.max == 2); // must pre-size ArrayMax == needed so UE4 skips ResizeTo!
+    if (arr.data && arr.max >= 2) {
+        std::memcpy(reinterpret_cast<void*>(arr.data), mpc_live_vecs, sizeof mpc_live_vecs);
+        arr.count = 2;
+        std::memcpy(out_array, &arr, sizeof arr);
+    }
+}
+static void fake_mpc_update_contents(void*, const void*, const void* data_array, const void*, bool) {
+    struct VecArr { uint64_t data; int32_t count, max; };
+    VecArr arr{};
+    std::memcpy(&arr, data_array, sizeof arr);
+    if (arr.data && arr.count >= 2) {
+        const auto* v = reinterpret_cast<const float*>(arr.data);
+        mpc_sent.push_back({v[0], v[4]}); // channel 0 (e.g. PlayerWind.x) and channel 4 (e.g. DistanceRate)
+    }
+}
 static void original_kernel(void*, const void* given, void*, void*, void*, void*, void*, int32_t lod, uint64_t) {
     const uint64_t array = reinterpret_cast<uint64_t>(given);
     kernel_lod = lod;
@@ -819,6 +841,8 @@ static void build() {
     originals[site_key(t::code_site::canvas_position)] = reinterpret_cast<void*>(&original_canvas);
     originals[site_key(t::code_site::material_vector_push)] = reinterpret_cast<void*>(&original_vector_push);
     originals[site_key(t::code_site::material_scalar_push)] = reinterpret_cast<void*>(&original_scalar_push);
+    t::fn::mpc_get_data = &fake_mpc_get_data;
+    t::fn::mpc_update_contents = &fake_mpc_update_contents;
     particle = block(0x40), renderer = block(0x100), render_command = block(0x10);
     const float old[3] = {0, 0, 2}, location[3] = {30, 0, 6};
     std::memcpy(reinterpret_cast<void*>(particle + t::particle::old_location), old, sizeof old);
@@ -1968,6 +1992,62 @@ static void lights_decals_and_scales_in_game() {
     effects_forget();
     CHECK(std::fabs(pscale_sent_x.back() - native_ps) < 0.05f);
     CHECK(effect_counts(false).particle_scales == 0);
+
+    // Material parameter collection (MPC_Camera PlayerWind/DistanceRate via UWorld::ParameterCollectionInstances):
+    // verifies zero-realloc GetParameterData, smooth per-channel blending, per-channel jump snap,
+    // native endpoint restore when updates stop, and removal when detached from world.
+    const uint64_t mpc_res = block(0x80), mpc_inst = block(0x140), mpc_asset = block(0x80), mpc_list = block(0x10);
+    put<uint64_t>(mpc_inst + t::mpc_instance::collection, mpc_asset);
+    put<uint64_t>(mpc_inst + t::mpc_instance::resource, mpc_res);
+    put<int32_t>(mpc_asset + t::mpc_asset::scalar_count, 1); // 1 scalar vec + 1 vector vec = 2 FVector4s
+    put<int32_t>(mpc_asset + t::mpc_asset::vector_count, 1);
+    put<uint64_t>(mpc_list, mpc_inst);
+    put<uint64_t>(world + t::world::parameter_collections + t::array::data, mpc_list);
+    put<int32_t>(world + t::world::parameter_collections + t::array::count, 1);
+
+    static float mpc_wind = 0, mpc_dist = 0;
+    static bool mpc_drive = true, mpc_jump_dist = false;
+    mpc_wind = 0, mpc_dist = 0, mpc_drive = true, mpc_jump_dist = false;
+    std::memset(mpc_live_vecs, 0, sizeof mpc_live_vecs);
+    mpc_sent.clear();
+    effect_counts(true);
+
+    world_step_hook = []() {
+        if (!mpc_drive) return;
+        mpc_wind += 30.0f;
+        mpc_dist = mpc_jump_dist ? mpc_dist + 2000.0f : mpc_dist + 0.1f;
+        mpc_live_vecs[0] = mpc_wind;
+        mpc_live_vecs[4] = mpc_dist;
+    };
+
+    while (!halfway(pictures.back().first)) engine_frame(1.0f / 60);
+    // 6 frames: step 1 (30, 0.1), btw 1, step 2 (60, 0.2), btw 2, step 3 (90, 0.3), btw 3 -> sends (75, 0.25)!
+    for (int i = 0; i < 6; ++i) engine_frame(1.0f / 60);
+    CHECK(!mpc_sent.empty() && std::fabs(mpc_sent.back().first - 75.0f) < 0.2f);
+    CHECK(std::fabs(mpc_sent.back().second - 0.25f) < 0.01f);
+    const EffectCounts mpc_c = effect_counts(false);
+    CHECK(mpc_c.mpcs == 1 && mpc_c.mpc_blends > 0 && mpc_c.mpc_sends > 0);
+
+    // Channel 4 jumps > kMaterialJump: channel 4 snaps while channel 0 still blends smoothly!
+    mpc_jump_dist = true;
+    engine_frame(1.0f / 60); // step 4 (wind=120, dist=2000.3)
+    engine_frame(1.0f / 60); // between 4 -> wind=105, dist=2000.3 (snapped!)
+    CHECK(std::fabs(mpc_sent.back().first - 105.0f) < 0.2f);
+    CHECK(std::fabs(mpc_sent.back().second - 2000.3f) < 0.2f);
+
+    // Stop updates: next step restores exact native endpoint (120, 2000.3) once.
+    mpc_drive = false;
+    engine_frame(1.0f / 60); // step 5 (unchanged -> restores native!)
+    CHECK(std::fabs(mpc_sent.back().first - 120.0f) < 0.2f);
+    const size_t before_mpc_still = mpc_sent.size();
+    engine_frame(1.0f / 60); // between 5 -> already restored, no extra send!
+    CHECK(mpc_sent.size() == before_mpc_still);
+
+    // Detach from world: cleaned up cleanly on next step.
+    world_step_hook = nullptr;
+    put<int32_t>(world + t::world::parameter_collections + t::array::count, 0);
+    effects_forget();
+    CHECK(effect_counts(false).mpcs == 0);
 }
 
 static void thread_slots_and_moment_alone() {

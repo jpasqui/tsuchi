@@ -455,6 +455,8 @@ void log_row(uint64_t time) {
         line.add(int64_t(effects.particle_scale_sends));
     line.add(" materials "), line.add(int64_t(effects.material_values)), line.add("/"), line.add(int64_t(effects.material_blends)), line.add("/"),
         line.add(int64_t(effects.material_restores)), line.add("/"), line.add(int64_t(effects.material_snaps));
+    line.add(" mpc "), line.add(int64_t(effects.mpcs)), line.add("/"), line.add(int64_t(effects.mpc_blends)), line.add("/"),
+        line.add(int64_t(effects.mpc_sends));
     if (scene.overflows || effects.overflows)
         line.add(" overflows "), line.add(int64_t(scene.overflows)), line.add("/"), line.add(int64_t(effects.overflows));
     const MarkerCounts marks = marker_counts(true);

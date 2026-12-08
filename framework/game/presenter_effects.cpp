@@ -487,6 +487,186 @@ void materials_present(const PresentedMoment& m) {
     }
 }
 
+// ---- Material parameter collections (MPC_Camera PlayerWind/DistanceRate, MPC_Env) ----------------------
+//
+// UWorld::ParameterCollectionInstances holds the world's active UMaterialParameterCollectionInstance objects
+// (typically 2-4: MPC_Camera, MPC_Env, etc.). Once per step we snapshot each collection's authoritative
+// FVector4 parameter array via GetParameterData into a pre-sized stack buffer (matching ArrayMax == needed
+// so GetParameterData never reallocates), then push the per-channel blended FVector4 array to the render
+// thread via GameThread_UpdateContents before each picture. Gameplay maps are never mutated.
+
+constexpr unsigned kMpcs = 32;
+constexpr uint32_t kMpcMaxVecs = 128;
+constexpr uint64_t kMpcGap = 4;
+constexpr float kMpcSnapFloor = 0.25f;
+
+struct MpcVecArray {
+    uint64_t data;
+    int32_t count, max;
+};
+
+struct MpcEntry {
+    uint64_t instance, weak, resource, from, to;
+    uint8_t guid[16], owner_name[8];
+    uint32_t count, room; // FVector4 count (4 floats each)
+    float sent;
+    bool used, seen, any_pair, has_prev_rate;
+    float *a, *b, *prev_rate, *cur_rate, *shown; // 4 * room floats each in one allocation
+    uint8_t* blend_mask; // 4 * room bytes
+};
+MpcEntry mpcs[kMpcs] = {};
+uint32_t mpcs_active = 0;
+uint64_t mpcs_step = 0;
+
+MpcEntry* mpc_of(uint64_t instance, bool add) {
+    MpcEntry* empty = nullptr;
+    for (MpcEntry& entry : mpcs) {
+        if (entry.used && entry.instance == instance) return &entry;
+        if (!entry.used && !empty) empty = &entry;
+    }
+    if (!add) return nullptr;
+    if (!empty) return count(counts.overflows), nullptr;
+    empty->used = true, empty->seen = false, empty->instance = instance, empty->weak = 0, empty->resource = 0;
+    empty->from = empty->to = 0, empty->count = 0, empty->sent = 1, empty->any_pair = empty->has_prev_rate = false;
+    ++mpcs_active;
+    return empty;
+}
+
+bool make_mpc_room(MpcEntry& entry, uint32_t vecs) {
+    if (vecs <= entry.room) return true;
+    const uint32_t floats = vecs * 4;
+    auto* buf = static_cast<float*>(allocate(sizeof(float) * 5 * floats));
+    auto* mask = static_cast<uint8_t*>(allocate(floats));
+    if (!buf || !mask) return release(buf), release(mask), false;
+    release(entry.a);
+    release(entry.blend_mask);
+    entry.a = buf;
+    entry.b = buf + floats;
+    entry.prev_rate = buf + 2 * floats;
+    entry.cur_rate = buf + 3 * floats;
+    entry.shown = buf + 4 * floats;
+    entry.blend_mask = mask;
+    entry.room = vecs;
+    entry.to = entry.from = 0;
+    entry.any_pair = entry.has_prev_rate = false;
+    return true;
+}
+
+void mpcs_present(const PresentedMoment& m) {
+    if (!(m.parts & kPartMaterials) || !t::bound(t::fn::mpc_get_data) || !t::bound(t::fn::mpc_update_contents) ||
+        !t::present(t::world::parameter_collections) || !t::present(t::mpc_instance::collection) ||
+        !t::present(t::mpc_instance::resource) || !t::present(t::mpc_asset::state_id) ||
+        !t::present(t::mpc_asset::scalar_count) || !t::present(t::mpc_asset::vector_count))
+        return;
+    const uint64_t world = game::global<uint64_t>(t::data::world);
+    if (!world) return;
+    const uint64_t list_at = world + t::world::parameter_collections;
+    uint64_t list_data = 0;
+    int32_t listed = 0;
+    if (!game::read(list_at + t::array::data, list_data) || !game::read(list_at + t::array::count, listed) ||
+        listed <= 0 || listed > int32_t(kMpcs) || !list_data || !game::readable(list_data, uint64_t(listed) * 8))
+        return;
+    const bool fresh = mpcs_step != m.steps;
+    if (fresh)
+        for (MpcEntry& e : mpcs) e.seen = false;
+    const double place = at_of(m);
+    for (int32_t idx = 0; idx < listed; ++idx) {
+        const uint64_t inst = game::read_or<uint64_t>(list_data + uint64_t(idx) * 8);
+        if (!inst) continue;
+        const uint64_t collection = game::read_or<uint64_t>(inst + t::mpc_instance::collection);
+        const uint64_t resource = game::read_or<uint64_t>(inst + t::mpc_instance::resource);
+        if (!collection || !resource) continue;
+        int32_t scalars = 0, vectors = 0;
+        if (!game::read(collection + t::mpc_asset::scalar_count, scalars) ||
+            !game::read(collection + t::mpc_asset::vector_count, vectors) || scalars < 0 || vectors < 0)
+            continue;
+        const int32_t needed = (scalars ? (scalars + 3) / 4 : 0) + vectors;
+        if (needed <= 0 || uint32_t(needed) > kMpcMaxVecs) continue;
+        uint8_t guid[16], owner_name[8];
+        if (!game::read(collection + t::mpc_asset::state_id, guid) ||
+            !game::read(inst + t::object::name, owner_name))
+            continue;
+        MpcEntry* entry = mpc_of(inst, true);
+        if (!entry || !make_mpc_room(*entry, uint32_t(needed))) continue;
+        const uint32_t vecs = uint32_t(needed), floats = vecs * 4;
+        if (entry->resource != resource || entry->count != vecs) {
+            entry->resource = resource, entry->count = vecs;
+            entry->from = entry->to = 0, entry->sent = 1, entry->any_pair = entry->has_prev_rate = false;
+        }
+        entry->weak = game::to_weak_value(inst);
+        memcpy(entry->guid, guid, sizeof guid);
+        memcpy(entry->owner_name, owner_name, sizeof owner_name);
+        entry->seen = true;
+        if (entry->to != m.steps) {
+            alignas(16) float buf[kMpcMaxVecs * 4];
+            MpcVecArray out{reinterpret_cast<uint64_t>(buf), 0, needed};
+            t::fn::mpc_get_data(reinterpret_cast<void*>(inst), &out);
+            if (out.count != needed || out.data != reinterpret_cast<uint64_t>(buf)) continue;
+            if (!entry->to) {
+                memcpy(entry->b, buf, size_t(floats) * sizeof(float));
+                memset(entry->prev_rate, 0, size_t(floats) * sizeof(float));
+                memset(entry->cur_rate, 0, size_t(floats) * sizeof(float));
+                memset(entry->blend_mask, 0, floats);
+                entry->to = m.steps, entry->from = 0, entry->any_pair = entry->has_prev_rate = false;
+            } else {
+                const bool changed = memcmp(entry->b, buf, size_t(floats) * sizeof(float)) != 0;
+                if (entry->from) {
+                    memcpy(entry->prev_rate, entry->cur_rate, size_t(floats) * sizeof(float));
+                    entry->has_prev_rate = true;
+                }
+                memcpy(entry->a, entry->b, size_t(floats) * sizeof(float));
+                memcpy(entry->b, buf, size_t(floats) * sizeof(float));
+                entry->from = entry->to, entry->to = m.steps;
+                if (changed && entry->to - entry->from <= kMpcGap) {
+                    const float span = float(entry->to - entry->from);
+                    bool any = false;
+                    for (uint32_t k = 0; k < floats; ++k) {
+                        const float a = entry->a[k], b = entry->b[k];
+                        if (!finite(a) || !finite(b) || a == b) {
+                            entry->cur_rate[k] = 0, entry->blend_mask[k] = 0;
+                            continue;
+                        }
+                        const float d = b > a ? b - a : a - b;
+                        const float r = (b - a) / span;
+                        entry->cur_rate[k] = r;
+                        const float before = entry->prev_rate[k] < 0 ? -entry->prev_rate[k] : entry->prev_rate[k];
+                        const float cur = r < 0 ? -r : r;
+                        const bool snap = entry->has_prev_rate && r * entry->prev_rate[k] < 0 && cur > kMpcSnapFloor &&
+                                          cur > kSnapTimes * before;
+                        if (d < kMaterialJump && !snap) entry->blend_mask[k] = 1, any = true;
+                        else entry->blend_mask[k] = 0;
+                    }
+                    entry->any_pair = any;
+                } else {
+                    memset(entry->cur_rate, 0, size_t(floats) * sizeof(float));
+                    memset(entry->blend_mask, 0, floats);
+                    entry->any_pair = false;
+                }
+            }
+        }
+        const float f = entry->any_pair ? place_between(entry->from, entry->to, place) : 1;
+        if (f < 1) {
+            for (uint32_t k = 0; k < floats; ++k)
+                entry->shown[k] = entry->blend_mask[k] ? entry->a[k] + (entry->b[k] - entry->a[k]) * f : entry->b[k];
+            const MpcVecArray temp{reinterpret_cast<uint64_t>(entry->shown), needed, needed};
+            t::fn::mpc_update_contents(reinterpret_cast<void*>(resource), entry->guid, &temp, entry->owner_name, false);
+            entry->sent = f;
+            count(counts.mpc_blends);
+            count(counts.mpc_sends);
+        } else if (entry->sent < 1) {
+            const MpcVecArray native{reinterpret_cast<uint64_t>(entry->b), needed, needed};
+            t::fn::mpc_update_contents(reinterpret_cast<void*>(resource), entry->guid, &native, entry->owner_name, false);
+            entry->sent = 1;
+            count(counts.mpc_sends);
+        }
+    }
+    if (fresh) {
+        for (MpcEntry& e : mpcs)
+            if (e.used && !e.seen) e.used = false, --mpcs_active;
+        mpcs_step = m.steps;
+    }
+}
+
 // ---- Particle system BaseScale (whistle circle and scaled Cascade emitters) -----------------------------
 //
 // When a UParticleSystemComponent scales its particles through BaseScale (for example the expanding whistle
@@ -910,6 +1090,7 @@ void effects_present() {
     const PresentedMoment m = moment_slot.load();
     if (!m.active) return;
     materials_present(m);
+    mpcs_present(m);
     particle_scales_present(m);
     counters_present(m);
     if (!crowds_active || !(m.parts & kPartCrowds) || !t::bound(t::fn::mark_render_state)) return;
@@ -1018,6 +1199,18 @@ void effects_forget() {
     }
     for (unsigned i = 0; i < restoring; ++i)
         next_particle_dynamic(reinterpret_cast<void*>(restore_scales[i]));
+    for (MpcEntry& entry : mpcs) {
+        if (!entry.used) continue;
+        if (entry.sent < 1 && t::bound(t::fn::mpc_update_contents) && entry.count && entry.weak &&
+            game::from_weak_value(entry.weak) == entry.instance &&
+            game::read_or<uint64_t>(entry.instance + t::mpc_instance::resource) == entry.resource) {
+            const MpcVecArray native{reinterpret_cast<uint64_t>(entry.b), int32_t(entry.count), int32_t(entry.count)};
+            t::fn::mpc_update_contents(reinterpret_cast<void*>(entry.resource), entry.guid, &native, entry.owner_name, false);
+        }
+        entry.used = false, entry.seen = false, entry.sent = 1, entry.any_pair = false;
+    }
+    mpcs_active = 0;
+    mpcs_step = 0;
     for (uint64_t& packed : families) __atomic_store_n(&packed, uint64_t(0), __ATOMIC_RELEASE);
 }
 
@@ -1028,6 +1221,7 @@ EffectCounts effect_counts(bool clear) {
         uint64_t m = material_used[w];
         while (m) m &= m - 1, ++out.material_values;
     }
+    out.mpcs = mpcs_active;
     out.particle_scales = 0;
     {
         Held held(scales_lock);

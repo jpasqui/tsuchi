@@ -1108,7 +1108,7 @@ structs:
   actor_play:
     fields: {state: 0x78}
   world:
-    fields: {levels: 0x50, persistent_level: 0x40, level_name: 0x8, seconds: 0x90, real_seconds: 0x94, delta_seconds: 0x98}
+    fields: {levels: 0x50, persistent_level: 0x40, level_name: 0x8, parameter_collections: 0xA0, seconds: 0x90, real_seconds: 0x94, delta_seconds: 0x98}
   world_settings:
     fields: {fix_delta: 0x20, min_delta: 0x40, max_delta: 0x44, placement_lists: 0x48}
   engine:
@@ -1288,6 +1288,10 @@ structs:
     fields: {decal_size: 0x88, proxy: 0x98}
   particle_component:
     fields: {base_scale: 0x88}
+  mpc_instance:
+    fields: {collection: 0x20, resource: 0x60}
+  mpc_asset:
+    fields: {state_id: 0x10, scalar_count: 0x20, vector_count: 0x24}
   object_vtable:
     fields: {process_event: {at: 0x10, args: [pointer, pointer, pointer]}}
   struct_vtable:
@@ -1944,6 +1948,8 @@ functions:
   mark_pose_dirty: {address: 0x4540, args: [pointer]}
   mark_render_state: {address: 0x4580, args: [pointer]}
   widget_scale: {address: 0x45C0, returns: f32, args: [pointer]}
+  mpc_get_data: {address: 0x45D0, args: [pointer, pointer]}
+  mpc_update_contents: {address: 0x45E0, args: [pointer, const_pointer, const_pointer, const_pointer, bool]}
 
   # net
   socket_socket: {address: 0x4b00, returns: i32, args: [i32, i32, i32]}

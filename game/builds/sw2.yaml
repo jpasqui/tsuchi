@@ -1216,6 +1216,7 @@ structs:
       levels: 312
       persistent_level: 48
       level_name: 24
+      parameter_collections: 392
       seconds: 1440
       real_seconds: 1448
       delta_seconds: 1456
@@ -1708,6 +1709,15 @@ structs:
   particle_component:
     fields:
       base_scale: 1736
+  mpc_instance:
+    fields:
+      collection: 48
+      resource: 224
+  mpc_asset:
+    fields:
+      state_id: 40
+      scalar_count: 64
+      vector_count: 80
   object_vtable:
     fields:
       process_event: 560
@@ -2386,6 +2396,8 @@ functions:
   mark_pose_dirty: 874544
   mark_render_state: 6280240
   widget_scale: 3426640
+  mpc_get_data: 2746064
+  mpc_update_contents: 2738864
   socket_socket: 96128816
   socket_set_sock_opt: 96128752
   socket_close: 96128896
