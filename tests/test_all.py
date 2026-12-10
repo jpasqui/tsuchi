@@ -424,7 +424,7 @@ class SchemaRules(unittest.TestCase):
         combat = next(s for s in schema.services if s.name == 'combat')
         self.assertEqual([combat.since(fn) for fn in combat.functions], [2, 2, 2, 3, 2, 2, 2])
         self.assertIn('    const TSUCHI_CombatService *combat; /* Added in version 2. */', c_header.generate(schema)['include/tsuchi/tsuchi.h'])
-        self.assertIn('A Pikmin is either alive or dead.\n\nAdded in version 2.\n\n## Tutorials',
+        self.assertIn("as the game's own hazards do.\n\nAdded in version 2.\n\n## Tutorials",
                       docs_page.generate(schema)['docs/reference/combat.mdx'])
 
     def test_what_is_deprecated_names_what_to_use(self):
@@ -636,7 +636,7 @@ class SchemaRules(unittest.TestCase):
         self.assertIn('if (!id_valid(kind)) return TSUCHI_INVALID;', glue['framework/combat_service.cpp'])
         self.assertNotIn('valid_AttackKind', glue['framework/combat_service.cpp'])
         self.assertIn('constexpr IdName AttackKind_own[] = {{"normal", 0}, {"direct_hit", 1},', glue['framework/combat_service.cpp'])
-        self.assertIn('Vocabulary AttackKind_vocabulary{"combat.AttackKind", AttackKind_own, 12, 255};', glue['framework/combat_service.cpp'])
+        self.assertIn('Vocabulary AttackKind_vocabulary{"combat.AttackKind", AttackKind_own, 36, 255};', glue['framework/combat_service.cpp'])
         self.assertIn('extern Vocabulary AttackKind_vocabulary;', glue['framework/combat_service.h'])
         script = lua_binding.generate(schema)['lua/combat_lua.cpp']
         self.assertIn('const char* kind = luaL_optstring(L, 3, "normal");', script)

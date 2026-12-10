@@ -299,7 +299,7 @@ class MultiBuild(unittest.TestCase):
             return game_table.absent_families({**table, 'absent': list(entries)}, families, 'test')
         # Each of these is used under an alias a file binds more than once.
         self.assertIn('story', lost('structs.travel_request.captain'))
-        self.assertIn('combat', lost('structs.damage_message.riding_applies'))
+        self.assertIn('combat', lost('structs.damage_message.origin'))
         self.assertEqual(set(lost('functions.kill_actor')), {'actor'})
         self.assertIn('presenter', lost('native_routes.particle_sprite'))
         self.assertIn('pikmin', lost('structs.pikmin_birth.onion'))

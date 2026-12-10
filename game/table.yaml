@@ -1552,7 +1552,6 @@ structs:
   damage_message:
     size: 0xC8
     fields: {amount: 0x40, attack: 0x49,
-             riding_applies: 0xAA,    # a captain riding Oatchi loses life only with this set
              origin: 0xB8}            # where the hit came from: a victim is pushed away from here
   pikmin_hit:                       # a damage message's fields for a thrown Pikmin's direct hit (attack 1), as the throw's
                                     # contact handler (0x1735D50) fills them at 0x1736608; ComputeDamage reads them at 0x1AE407C
