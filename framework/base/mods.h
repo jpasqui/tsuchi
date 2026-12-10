@@ -95,6 +95,9 @@ TSUCHI_Result manifest_part(const char* key, TSUCHI_Mod* mod, const Json& part, 
 // True while a section of a mod's manifest is being begun from the manifest itself, as the mod starts or starts
 // again, and not from what its code declares.
 bool declaring_from_manifest();
+// The enclosing JSON object during a content.add() declaration, or null outside it.
+const Json* active_declaration_tree();
+void set_active_declaration_tree(const Json* tree);
 // What is done for a mod that has its context, before its code runs.
 void set_before_start(void (*prepare)(ModRecord& record));
 void set_setting_override_changed(void (*changed)(ModRecord&, const Setting&));

@@ -63,6 +63,7 @@ void instance(Material& row,const std::u16string& name) {
 namespace tsuchi {
 const TSUCHI_Host host{};
 bool add_manifest_section(const ManifestSection&) {std::abort();}
+void register_manifest_backend(ManifestDomain, ManifestBackend) { std::abort(); }
 bool each_frame(void (*)()) {std::abort();}
 bool on_actor_entered(void (*)(uint64_t,uint64_t)) {std::abort();}
 bool mod_file_path(Texts&,const TSUCHI_Mod*,const char*) {std::abort();}

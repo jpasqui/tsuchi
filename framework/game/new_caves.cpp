@@ -16,6 +16,7 @@
 #include "ids.h"
 #include "json.h"
 #include "map_tools.h"
+#include "manifest_backends.h"
 #include "mods.h"
 #include "new_maps.h"
 #include "objects.h"
@@ -406,7 +407,7 @@ void step() {
 
 void new_caves_start(TSUCHI_Mod* owner) {
     framework = owner;
-    add_manifest_section({"new_caves", well_formed, begin});
+    register_manifest_backend(ManifestDomain::new_caves, {well_formed, begin});
     each_frame(step);
 }
 

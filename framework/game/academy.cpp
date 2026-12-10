@@ -21,6 +21,7 @@
 #include "academy_internal.h"
 #include "game.h"
 #include "json.h"
+#include "manifest_backends.h"
 #include "mods.h"
 #include "objects.h"
 #include "registry.h"
@@ -489,7 +490,7 @@ TSUCHI_Result begin(TSUCHI_Mod* mod, const Json& part, Text& problem) {
 
 void academy_start() {
     academy_backend_start();
-    add_manifest_section({"academy_schedule", well_formed, begin});
+    register_manifest_backend(ManifestDomain::academy, {well_formed, begin});
     each_engine_frame(each_frame);
     add_row_copies(course_copy);
 }

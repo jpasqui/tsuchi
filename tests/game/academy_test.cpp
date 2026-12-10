@@ -21,6 +21,7 @@ TSUCHI_Result academy_block_uploads() { return TSUCHI_OK; }
 bool academy_uploads_blocked() { return true; }
 void academy_unblock_uploads() {}
 bool add_manifest_section(const ManifestSection&) { return true; }
+void register_manifest_backend(ManifestDomain, ManifestBackend) {}
 bool each_engine_frame(void (*)()) { return true; }
 bool mod_file_path(Texts&, const TSUCHI_Mod*, const char*) { return false; }
 void mod_note(const char*, const char*) {}

@@ -41,8 +41,8 @@ bool retained(const void* memory) {
 }
 uint64_t thread = 1;
 uint64_t thread_probe() { return thread; }
-const char* keys[] = {"content", "new_maps", "maps", "tables", "text"};
-bool registered[5] = {true, true, true, true, true};
+const char* keys[] = {"add", "change"};
+bool registered[2] = {true, true};
 std::vector<std::string> validations, mutations;
 const char* stop_during = nullptr;
 const char* fail_during = nullptr;
@@ -101,7 +101,7 @@ void ready(void* user, const TSUCHI_ContentReady* event) {
     ++ready_events;
     if (add_on_ready) {
         TSUCHI_Mod* mod = add_on_ready; add_on_ready = nullptr;
-        CHECK(tsuchi::content::table.add(mod, "{\"text\":{}}", &callback_declaration) == TSUCHI_OK);
+        CHECK(tsuchi::content::table.add(mod, "{\"change\":{}}", &callback_declaration) == TSUCHI_OK);
         // Nested stepping does not apply the queued callback batch.
         content_step();
         TSUCHI_DeclarationState state = 99;
@@ -128,7 +128,7 @@ void failed(void* user, const TSUCHI_ContentFailed* event) {
     else CHECK(false);
     if (add_on_failed) {
         TSUCHI_Mod* mod = add_on_failed; add_on_failed = nullptr;
-        CHECK(tsuchi::content::table.add(mod, "{\"maps\":{}}", &callback_declaration) == TSUCHI_OK);
+        CHECK(tsuchi::content::table.add(mod, "{\"add\":{}}", &callback_declaration) == TSUCHI_OK);
         content_step();
         TSUCHI_DeclarationState queued = 99;
         CHECK(tsuchi::content::table.state(mod, callback_declaration, &queued) == TSUCHI_OK && queued == TSUCHI_DECLARATION_STATE_QUEUED);
@@ -166,16 +166,17 @@ TSUCHI_Result apply_now(TSUCHI_Mod* mod, const char* definition) {
 }
 namespace tsuchi {
 void content_identity_accept(TSUCHI_Mod* mod, uint64_t first, uint64_t last) { CHECK(mod_usable(mod) && first <= last); }
+void set_active_declaration_tree(const Json*) {}
 bool each_frame(void (*step)()) { content_step = step; return true; }
 TSUCHI_Result manifest_part(const char* key, TSUCHI_Mod* mod, const Json& part, Text& problem, bool apply) {
     int index = -1;
-    for (int i = 0; i < 5; ++i) if (!strcmp(key, keys[i])) index = i;
+    for (int i = 0; i < 2; ++i) if (!strcmp(key, keys[i])) index = i;
     CHECK(index >= 0 && mod_usable(mod));
     if (!registered[index]) return TSUCHI_NOT_READY;
     if (!apply) {
         validations.push_back(key);
         if (part.kind != Json::Kind::object) { problem.set("expected a manifest object"); return TSUCHI_INVALID; }
-        if (!strcmp(key, "content") && !content_placements_valid(part, problem)) return TSUCHI_INVALID;
+        if (!strcmp(key, "add") && !content_placements_valid(part, problem)) return TSUCHI_INVALID;
         return TSUCHI_OK;
     }
     // No apply runs until all sections have passed their registered validators.
@@ -187,7 +188,7 @@ TSUCHI_Result manifest_part(const char* key, TSUCHI_Mod* mod, const Json& part, 
         overlap_value = 99;
         return TSUCHI_OK;
     }
-    if (!strcmp(key, "content")) {
+    if (!strcmp(key, "add")) {
         const auto result = content_placements_begin(mod, part, problem);
         if (result != TSUCHI_OK) return result;
         if (add_during_apply == mod) {
@@ -196,10 +197,10 @@ TSUCHI_Result manifest_part(const char* key, TSUCHI_Mod* mod, const Json& part, 
             const size_t blocks_before = blocks.size();
             const uint32_t owned_before = owned_count(mod);
             const uint64_t mark_before = ownership_mark(mod);
-            CHECK(content::table.add(mod, "{\"maps\":{}}", &nested_same) == TSUCHI_BUSY);
+            CHECK(content::table.add(mod, "{\"add\":{}}", &nested_same) == TSUCHI_BUSY);
             CHECK(nested_same.id == 9876543 && allocate_calls == allocations_before && blocks.size() == blocks_before);
             CHECK(owned_count(mod) == owned_before && ownership_mark(mod) == mark_before);
-            CHECK(foreign_during_apply && content::table.add(foreign_during_apply, "{\"maps\":{}}", &nested_foreign) == TSUCHI_OK);
+            CHECK(foreign_during_apply && content::table.add(foreign_during_apply, "{\"add\":{}}", &nested_foreign) == TSUCHI_OK);
             content_step();
             TSUCHI_DeclarationState queued = 99;
             CHECK(content::table.state(foreign_during_apply, nested_foreign, &queued) == TSUCHI_OK && queued == TSUCHI_DECLARATION_STATE_QUEUED);
@@ -286,30 +287,31 @@ int main() {
     CHECK(service.on_failed(observer, foreign_failed, nullptr, &failed_subscription) == TSUCHI_OK);
     watch(mod);
     const char* invalid[] = {"", "{", "[]", "null", "{}", "{\"version\":1}",
-                             "{\"text\":{},\"text\":{}}", "{\"text\":{},}"};
+                             "{\"content\":{}}", "{\"maps\":{}}", "{\"tables\":{}}", "{\"text\":{}}",
+                             "{\"change\":{},\"change\":{}}", "{\"change\":{},}"};
     for (const char* text : invalid) { reset_route(); CHECK(apply_now(mod, text) == TSUCHI_INVALID); CHECK(mutations.empty()); }
     reset_route(); const size_t before = blocks.size();
-    CHECK(apply_now(mod, "{\"content\":{},\"maps\":false}") == TSUCHI_INVALID);
+    CHECK(apply_now(mod, "{\"add\":{},\"change\":false}") == TSUCHI_INVALID);
     CHECK(validations.size() == 2 && mutations.empty() && blocks.size() == before);
-    registered[2] = false; reset_route();
-    CHECK(apply_now(mod, "{\"content\":{},\"maps\":{}}") == TSUCHI_NOT_READY && mutations.empty());
-    registered[2] = true;
+    registered[1] = false; reset_route();
+    CHECK(apply_now(mod, "{\"add\":{},\"change\":{}}") == TSUCHI_NOT_READY && mutations.empty());
+    registered[1] = true;
     deny_memory = true;
-    CHECK(apply_now(mod, "{\"content\":{}}") == TSUCHI_NO_MEMORY);
+    CHECK(apply_now(mod, "{\"add\":{}}") == TSUCHI_NO_MEMORY);
     deny_memory = false;
     reset_route();
-    const char envelope[] = "{\"content\":{},\"new_maps\":{},\"maps\":{},\"tables\":{},\"text\":{}}";
-    CHECK(apply_now(mod, envelope) == TSUCHI_OK && validations.size() == 5 && mutations.size() == 5);
-    for (size_t i = 0; i < 5; ++i) CHECK(validations[i] == keys[i] && mutations[i] == keys[i]);
+    const char envelope[] = "{\"add\":{},\"change\":{}}";
+    CHECK(apply_now(mod, envelope) == TSUCHI_OK && validations.size() == 2 && mutations.size() == 2);
+    for (size_t i = 0; i < 2; ++i) CHECK(validations[i] == keys[i] && mutations[i] == keys[i]);
     for (const auto& entry : borrowed) CHECK(entry.active && retained(entry.part));
     reset_route();
-    CHECK(apply_now(mod, "{\"maps\":{}}") == TSUCHI_OK);
-    CHECK(borrowed.size() == 6 && borrowed.back().part != borrowed.front().part);
+    CHECK(apply_now(mod, "{\"change\":{}}") == TSUCHI_OK);
+    CHECK(borrowed.size() == 3 && borrowed.back().part != borrowed.front().part);
 
     // Metadata is production code. Numbers beyond script floating-point precision
     // stay exact integers, and text retains UTF-8 rather than byte truncation.
     reset_route();
-    const char metadata[] = R"({"content":{"treasures":{"ruby":{"placement_values":{
+    const char metadata[] = R"({"add":{"treasures":{"ruby":{"placement_values":{
         "enabled":{"kind":"toggle","default":true},
         "serial":{"kind":"integer","default":9007199254740993},
         "speed":{"kind":"number","default":1.25},
@@ -346,7 +348,7 @@ int main() {
         R"({"kind":"number","default":1e100})", R"({"kind":"text","default":"a\u0000b"})",
         R"({"kind":"text","default":"ok","extra":1})", R"({"kind":"unknown","default":0})"};
     for (const char* value : bad_defaults) {
-        std::string definition = "{\"content\":{\"creatures\":{\"other\":{\"placement_values\":{\"value\":";
+        std::string definition = "{\"add\":{\"creatures\":{\"other\":{\"placement_values\":{\"value\":";
         definition += value; definition += "}}}}}";
         reset_route(); CHECK(apply_now(mod, definition.c_str()) == TSUCHI_INVALID && mutations.empty());
     }
@@ -381,8 +383,8 @@ int main() {
     CHECK(service.placement_text(mod, "decl.check:ruby", "label", text, sizeof text, &bytes) == TSUCHI_INVALID);
     thread = 1;
     tsuchi::mod_stop(mod);
-    CHECK(restores.size() == 7);
-    for (size_t i = 0; i < restores.size(); ++i) CHECK(restores[i] == 7 - i);
+    CHECK(restores.size() == 4);
+    for (size_t i = 0; i < restores.size(); ++i) CHECK(restores[i] == 4 - i);
     CHECK(apply_now(mod, envelope) == TSUCHI_INVALID);
     CHECK(service.placement_values(mod, "decl.check:ruby", text, sizeof text, &bytes) == TSUCHI_INVALID);
     CHECK(service.load_bank(mod, "decl.check:bank", data, 4, &bank) == TSUCHI_INVALID);
@@ -403,8 +405,8 @@ int main() {
     // resources, while the failed batch stays available until retracted.
     TSUCHI_Mod* partial = tsuchi::mod_create("decl.partial"); CHECK(partial);
     watch(partial);
-    reset_route(); fail_during = "text";
-    CHECK(apply_now(partial, "{\"maps\":{},\"text\":{}}") == TSUCHI_UNSUPPORTED);
+    reset_route(); fail_during = "change";
+    CHECK(apply_now(partial, "{\"add\":{},\"change\":{}}") == TSUCHI_UNSUPPORTED);
     CHECK(!borrowed.back().active && retained(borrowed.back().part));
     tsuchi::mod_stop(partial); CHECK(!borrowed.back().active);
 
@@ -412,8 +414,8 @@ int main() {
     // the declaration tree until the callback returns to content.add.
     TSUCHI_Mod* stopping = tsuchi::mod_create("decl.stop"); CHECK(stopping);
     watch(stopping);
-    reset_route(); stop_during = "text";
-    CHECK(apply_now(stopping, "{\"maps\":{},\"text\":{}}") == TSUCHI_NOT_READY);
+    reset_route(); stop_during = "change";
+    CHECK(apply_now(stopping, "{\"add\":{},\"change\":{}}") == TSUCHI_NOT_READY);
     CHECK(borrowed_after_stop && stopped_borrow && !retained(stopped_borrow));
     CHECK(!borrowed.back().active);
     TSUCHI_DeclarationState declaration_state = 99;
@@ -426,9 +428,9 @@ int main() {
     CHECK(tsuchi::own(queue_mod, external_kind, 100, end_external, nullptr) == TSUCHI_OK);
     reset_route();
     TSUCHI_ContentDeclaration first{}, second{}, third{};
-    CHECK(service.add(queue_mod, "{\"maps\":{}}", &first) == TSUCHI_OK);
-    CHECK(service.add(queue_mod, "{\"maps\":{}}", &second) == TSUCHI_OK);
-    CHECK(service.add(queue_mod, "{\"maps\":{}}", &third) == TSUCHI_OK && mutations.empty());
+    CHECK(service.add(queue_mod, "{\"add\":{}}", &first) == TSUCHI_OK);
+    CHECK(service.add(queue_mod, "{\"add\":{}}", &second) == TSUCHI_OK);
+    CHECK(service.add(queue_mod, "{\"add\":{}}", &third) == TSUCHI_OK && mutations.empty());
     CHECK(service.state(queue_mod, second, &declaration_state) == TSUCHI_OK && declaration_state == TSUCHI_DECLARATION_STATE_QUEUED);
     CHECK(service.state(observer, second, &declaration_state) == TSUCHI_DENIED);
     CHECK(service.retract(observer, first) == TSUCHI_DENIED);
@@ -454,11 +456,11 @@ int main() {
     // of this same mod. Failure rollback leaves the older record in force.
     TSUCHI_Mod* overlap_mod = tsuchi::mod_create("decl.overlap"); CHECK(overlap_mod);
     watch(overlap_mod);
-    reset_route(); CHECK(apply_now(overlap_mod, "{\"maps\":{}}") == TSUCHI_OK);
+    reset_route(); CHECK(apply_now(overlap_mod, "{\"add\":{}}") == TSUCHI_OK);
     const TSUCHI_ContentDeclaration earlier = last_declaration;
     const uint64_t earlier_key = borrowed.back().key;
     char overlap_definition[96];
-    snprintf(overlap_definition, sizeof overlap_definition, "{\"maps\":{\"reuse\":%llu}}", static_cast<unsigned long long>(earlier_key));
+    snprintf(overlap_definition, sizeof overlap_definition, "{\"add\":{\"reuse\":%llu}}", static_cast<unsigned long long>(earlier_key));
     reset_route(); CHECK(apply_now(overlap_mod, overlap_definition) == TSUCHI_BUSY);
     CHECK(overlap_value == 5 && borrowed.back().active);
     CHECK(service.retract(overlap_mod, last_declaration) == TSUCHI_OK && overlap_value == 5 && borrowed.back().active);
@@ -475,14 +477,14 @@ int main() {
     TSUCHI_Mod* ready_mod = tsuchi::mod_create("decl.ready-stop"); CHECK(ready_mod);
     watch(ready_mod);
     reset_route(); stop_on_ready = ready_mod;
-    CHECK(apply_now(ready_mod, "{\"maps\":{}}") == TSUCHI_NOT_READY);
+    CHECK(apply_now(ready_mod, "{\"add\":{}}") == TSUCHI_NOT_READY);
     CHECK(!borrowed.back().active && !retained(borrowed.back().part));
 
     // Stop from a native restore during retraction. The active declaration
     // tree survives that callback, then ends once retract returns.
     TSUCHI_Mod* restore_mod = tsuchi::mod_create("decl.restore-stop"); CHECK(restore_mod);
     watch(restore_mod);
-    reset_route(); CHECK(apply_now(restore_mod, "{\"maps\":{}}") == TSUCHI_OK);
+    reset_route(); CHECK(apply_now(restore_mod, "{\"add\":{}}") == TSUCHI_OK);
     const Json* restored_part = borrowed.back().part;
     stop_on_restore = restore_mod;
     CHECK(service.retract(restore_mod, last_declaration) == TSUCHI_OK);
@@ -493,7 +495,7 @@ int main() {
     TSUCHI_Mod* callback_mod = tsuchi::mod_create("decl.callback"); CHECK(callback_mod);
     watch(callback_mod);
     reset_route(); add_on_ready = callback_mod;
-    CHECK(service.add(callback_mod, "{\"maps\":{}}", &first) == TSUCHI_OK);
+    CHECK(service.add(callback_mod, "{\"add\":{}}", &first) == TSUCHI_OK);
     content_step();
     CHECK(mutations.size() == 1 && callback_declaration.id);
     CHECK(service.retract(callback_mod, first) == TSUCHI_OK);
@@ -506,8 +508,8 @@ int main() {
     // isolation ends. The new batch survives retraction of the failed one.
     TSUCHI_Mod* failed_callback_mod = tsuchi::mod_create("decl.failed-callback"); CHECK(failed_callback_mod);
     watch(failed_callback_mod);
-    reset_route(); fail_during = "text"; add_on_failed = failed_callback_mod;
-    CHECK(apply_now(failed_callback_mod, "{\"text\":{}}") == TSUCHI_UNSUPPORTED);
+    reset_route(); fail_during = "change"; add_on_failed = failed_callback_mod;
+    CHECK(apply_now(failed_callback_mod, "{\"change\":{}}") == TSUCHI_UNSUPPORTED);
     const TSUCHI_ContentDeclaration failed_parent = last_declaration;
     CHECK(mutations.size() == 1 && callback_declaration.id && callback_declaration.id != failed_parent.id);
     CHECK(service.retract(failed_callback_mod, failed_parent) == TSUCHI_OK);
@@ -521,9 +523,9 @@ int main() {
     TSUCHI_Mod* nested_owner = tsuchi::mod_create("decl.nested-owner"); CHECK(nested_owner);
     TSUCHI_Mod* nested_other = tsuchi::mod_create("decl.nested-other"); CHECK(nested_other);
     watch(nested_owner); watch(nested_other);
-    reset_route(); fail_during = "text"; add_during_apply = nested_owner; foreign_during_apply = nested_other;
+    reset_route(); fail_during = "change"; add_during_apply = nested_owner; foreign_during_apply = nested_other;
     const unsigned nested_ready_before = ready_events, nested_failed_before = failed_events;
-    CHECK(apply_now(nested_owner, "{\"content\":{},\"text\":{}}") == TSUCHI_UNSUPPORTED);
+    CHECK(apply_now(nested_owner, "{\"add\":{},\"change\":{}}") == TSUCHI_UNSUPPORTED);
     const TSUCHI_ContentDeclaration nested_parent = last_declaration;
     CHECK(add_during_apply == nullptr && nested_same.id == 9876543 && nested_foreign.id);
     CHECK(mutations.size() == 2 && ready_events == nested_ready_before && failed_events == nested_failed_before + 1);
@@ -532,7 +534,7 @@ int main() {
     CHECK(service.retract(nested_owner, nested_parent) == TSUCHI_OK);
     CHECK(service.state(nested_other, nested_foreign, &declaration_state) == TSUCHI_OK && declaration_state == TSUCHI_DECLARATION_STATE_QUEUED);
     content_step();
-    CHECK(mutations.size() == 3 && mutations.back() == "maps" && ready_events == nested_ready_before + 1);
+    CHECK(mutations.size() == 3 && mutations.back() == "add" && ready_events == nested_ready_before + 1);
     CHECK(service.state(nested_other, nested_foreign, &declaration_state) == TSUCHI_OK && declaration_state == TSUCHI_DECLARATION_STATE_READY);
     CHECK(ready_deliveries.back().owner == nested_other && ready_deliveries.back().declaration.id == nested_foreign.id);
     CHECK(foreign_ready_events == 0 && foreign_failed_events == 0);
@@ -543,24 +545,24 @@ int main() {
     // afterward, and the active tree remains readable until rollback returns.
     TSUCHI_Mod* rollback_mod = tsuchi::mod_create("decl.rollback-stop"); CHECK(rollback_mod);
     watch(rollback_mod);
-    reset_route(); fail_during = "text"; stop_on_restore = rollback_mod;
+    reset_route(); fail_during = "change"; stop_on_restore = rollback_mod;
     const unsigned rollback_failed_before = failed_events;
-    CHECK(apply_now(rollback_mod, "{\"maps\":{},\"text\":{}}") == TSUCHI_NOT_READY);
+    CHECK(apply_now(rollback_mod, "{\"add\":{},\"change\":{}}") == TSUCHI_NOT_READY);
     CHECK(!retained(borrowed.back().part) && failed_events == rollback_failed_before);
 
     // Failed-event stop also defers the declaration tree's destruction until
     // the handler returns, after reversible native resources have ended.
     TSUCHI_Mod* failed_mod = tsuchi::mod_create("decl.failed-stop"); CHECK(failed_mod);
     watch(failed_mod);
-    reset_route(); fail_during = "text"; stop_on_failed = failed_mod;
-    CHECK(apply_now(failed_mod, "{\"maps\":{},\"text\":{}}") == TSUCHI_NOT_READY);
+    reset_route(); fail_during = "change"; stop_on_failed = failed_mod;
+    CHECK(apply_now(failed_mod, "{\"add\":{},\"change\":{}}") == TSUCHI_NOT_READY);
     CHECK(!borrowed.back().active && !retained(borrowed.back().part));
 
     // A queued batch canceled by stop has no native mutations and no event.
     TSUCHI_Mod* canceled = tsuchi::mod_create("decl.canceled"); CHECK(canceled);
     watch(canceled);
     reset_route();
-    CHECK(service.add(canceled, "{\"maps\":{}}", &first) == TSUCHI_OK);
+    CHECK(service.add(canceled, "{\"add\":{}}", &first) == TSUCHI_OK);
     ready_before = ready_events; const unsigned failed_before = failed_events;
     tsuchi::mod_stop(canceled); content_step();
     CHECK(mutations.empty() && ready_events == ready_before && failed_events == failed_before);
@@ -571,12 +573,12 @@ int main() {
     TSUCHI_Mod* ordered_ready = tsuchi::mod_create("decl.ordered-ready"); CHECK(ordered_ready);
     TSUCHI_Mod* ordered_failed = tsuchi::mod_create("decl.ordered-failed"); CHECK(ordered_failed);
     watch(ordered_ready); watch(ordered_failed);
-    reset_route(); fail_during = "text";
+    reset_route(); fail_during = "change";
     const size_t ready_offset = ready_deliveries.size(), failed_offset = failed_deliveries.size();
-    CHECK(service.add(ordered_ready, "{\"maps\":{}}", &first) == TSUCHI_OK);
-    CHECK(service.add(ordered_failed, "{\"text\":{}}", &second) == TSUCHI_OK);
+    CHECK(service.add(ordered_ready, "{\"add\":{}}", &first) == TSUCHI_OK);
+    CHECK(service.add(ordered_failed, "{\"change\":{}}", &second) == TSUCHI_OK);
     content_step();
-    CHECK(mutations.size() == 2 && mutations[0] == "maps" && mutations[1] == "text");
+    CHECK(mutations.size() == 2 && mutations[0] == "add" && mutations[1] == "change");
     CHECK(ready_deliveries.size() == ready_offset + 1 && failed_deliveries.size() == failed_offset + 1);
     CHECK(ready_deliveries.back().owner == ordered_ready && ready_deliveries.back().declaration.id == first.id);
     CHECK(failed_deliveries.back().owner == ordered_failed && failed_deliveries.back().declaration.id == second.id);

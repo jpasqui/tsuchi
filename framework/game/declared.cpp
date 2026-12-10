@@ -9,6 +9,7 @@
 #include "ids.h"
 #include "json.h"
 #include "list.h"
+#include "manifest_backends.h"
 #include "mods.h"
 #include "new_maps.h"
 #include "objects.h"
@@ -199,8 +200,10 @@ MapNumber map_number(TSUCHI_Mod* mod, const char* text, TSUCHI_Value& value, con
     const char* name = nullptr;
     if (!text || id_form(text) != IdForm::added || !id_split(text, owner, &name)) return MapNumber::none;
     const ModRecord* theirs = find_mod(owner);
-    const Json* declared = theirs && theirs->manifest ? theirs->manifest->find("new_maps") : nullptr;
-    if (!declared || declared->kind != Json::Kind::object || !declared->find(name)) return MapNumber::none; // a row's name, say
+    const Json* adds = theirs && theirs->manifest ? theirs->manifest->find("add") : nullptr;
+    const Json* entry = adds && adds->kind == Json::Kind::object ? adds->find(name) : nullptr;
+    const Json* kind = entry && entry->kind == Json::Kind::object ? entry->find("kind") : nullptr;
+    if (!kind || kind->kind != Json::Kind::text || strcmp(kind->text, "map")) return MapNumber::none; // a row's name, say
     bool asked = !strcmp(owner, mod_id(mod));
     const ModRecord* mine = find_mod(mod_id(mod));
     const char* const kinds[] = {"requires", "optional"};
@@ -331,8 +334,8 @@ TSUCHI_Result text_begin(TSUCHI_Mod* mod, const Json& section, Text& problem) {
 } // namespace
 
 void declared_start() {
-    add_manifest_section({"tables", tables_well_formed, tables_begin});
-    add_manifest_section({"text", text_well_formed, text_begin});
+    register_manifest_backend(ManifestDomain::tables, {tables_well_formed, tables_begin});
+    register_manifest_backend(ManifestDomain::text, {text_well_formed, text_begin});
 }
 
 } // namespace tsuchi

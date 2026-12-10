@@ -138,18 +138,17 @@
     const unsigned maps = tsuchi::table_maps(), given = tsuchi::quest_rows();
 
     // A new quest copies the stock one and waits for its own entries; one that is off is not given to the manager.
-    const std::string quests_one = R"(, "tables": {"/G/Quests.Quests": {)"
-                                   R"("quests.one:unlock5": {"from": "UnlockArea002", "EndEventNames": {"entries": {"UnlockArea": 5, "Extra": 7}}},)"
-                                   R"("quests.one:off": {"from": "UnlockArea002", "bEnable": 0},)"
-                                   R"("UnlockArea002": {"EndEventNames": {"entries": {"UnlockArea": 3}}}}})";
+    const std::string quests_one = R"(, "add": {)"
+                                   R"("quests.one:unlock5": {"kind": "table_row", "to": {"table": "/G/Quests.Quests"}, "from": "UnlockArea002", "set": {"EndEventNames": {"entries": {"UnlockArea": 5, "Extra": 7}}}},)"
+                                   R"("quests.one:off": {"kind": "table_row", "to": {"table": "/G/Quests.Quests"}, "from": "UnlockArea002", "set": {"bEnable": 0}}},)"
+                                   R"("change": [{"target": {"table": "/G/Quests.Quests", "row": "UnlockArea002"}, "set": {"EndEventNames": {"entries": {"UnlockArea": 3}}}}])";
     plain("quests.one", "1.0.0", quests_one);
     // Started later: its entries for the stock quest are the ones the game reads.
-    plain("quests.two", "1.0.0", R"(, "requires": {"quests.one": "*"}, "tables": {"/G/Quests.Quests": {)"
-                                 R"("UnlockArea002": {"EndEventNames": {"entries": {"UnlockArea": 9}}}}})");
-    plain("quests.empty", "1.0.0", R"(, "tables": {"/G/Quests.Quests": {"UnlockArea002": {"EndEventNames": {"entries": {}}}}})");
-    plain("quests.list", "1.0.0", R"(, "tables": {"/G/Quests.Quests": {"UnlockArea002": {"EndEventNames": {"entries": {"UnlockArea": [5]}}}}})");
-    plain("quests.nomap", "1.0.0", R"(, "tables": {"/G/Quests.Quests": {"UnlockArea002": {"bEnable": {"entries": {"UnlockArea": 5}}}}})");
-    plain("quests.badkey", "1.0.0", R"(, "tables": {"/G/Quests.Quests": {"UnlockArea002": {"EndEventNames": {"entries": {"UnlockArea": "Five"}}}}})");
+    plain("quests.two", "1.0.0", R"(, "requires": {"quests.one": "*"}, "change": [{"target": {"table": "/G/Quests.Quests", "row": "UnlockArea002"}, "set": {"EndEventNames": {"entries": {"UnlockArea": 9}}}}])");
+    plain("quests.empty", "1.0.0", R"(, "change": [{"target": {"table": "/G/Quests.Quests", "row": "UnlockArea002"}, "set": {"EndEventNames": {"entries": {}}}}])");
+    plain("quests.list", "1.0.0", R"(, "change": [{"target": {"table": "/G/Quests.Quests", "row": "UnlockArea002"}, "set": {"EndEventNames": {"entries": {"UnlockArea": [5]}}}}])");
+    plain("quests.nomap", "1.0.0", R"(, "change": [{"target": {"table": "/G/Quests.Quests", "row": "UnlockArea002"}, "set": {"bEnable": {"entries": {"UnlockArea": 5}}}}])");
+    plain("quests.badkey", "1.0.0", R"(, "change": [{"target": {"table": "/G/Quests.Quests", "row": "UnlockArea002"}, "set": {"EndEventNames": {"entries": {"UnlockArea": "Five"}}}}])");
     const char* const quest_mods[] = {"quests.one", "quests.two", "quests.empty", "quests.list", "quests.nomap", "quests.badkey"};
     CHECK(tsuchi::find_mods() == TSUCHI_OK);
     const std::string malformed = "mod.json: \"tables\": a map's entries are {\"entries\": {\"<key>\": value}}, with at least one entry, each value a number, true or false, or text";

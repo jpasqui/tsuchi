@@ -47,7 +47,8 @@
   "memory",
   "character",
   "howlout",
-  "academy"
+  "academy",
+  "changes"
  ],
  "tables": {
   "actor": [
@@ -688,6 +689,11 @@
    "on_period_unlocked",
    "on_exam_finished",
    "on_exam_started"
+  ],
+  "changes": [
+   "apply",
+   "withdraw",
+   "summary"
   ]
  }
 }

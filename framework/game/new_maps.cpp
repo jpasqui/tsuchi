@@ -32,6 +32,7 @@
 #include "json.h"
 #include "list.h"
 #include "map_tools.h"
+#include "manifest_backends.h"
 #include "mods.h"
 #include "names.h"
 #include "objects.h"
@@ -429,8 +430,10 @@ bool will_run(const char *id) {
     if (!id_split(id, owner, &name)) return false;
     const ModRecord *record = find_mod(owner);
     if (!record || !record->manifest || (record->state != ModState::ready && record->state != ModState::running)) return false;
-    const Json *declared = record->manifest->find("new_maps");
-    return declared && declared->kind == Json::Kind::object && declared->find(name);
+    const Json *adds = record->manifest->find("add");
+    const Json *entry = adds && adds->kind == Json::Kind::object ? adds->find(name) : nullptr;
+    const Json *kind = entry && entry->kind == Json::Kind::object ? entry->find("kind") : nullptr;
+    return kind && kind->kind == Json::Kind::text && !strcmp(kind->text, "map");
 }
 
 // The number a map's files are built for.
@@ -2294,7 +2297,7 @@ void step() {
 
 } // namespace
 
-void new_maps_section() { add_manifest_section({"new_maps", well_formed, begin}); }
+void new_maps_section() { register_manifest_backend(ManifestDomain::new_maps, {well_formed, begin}); }
 
 void new_maps_start(TSUCHI_Mod *own_context) {
     self = own_context;

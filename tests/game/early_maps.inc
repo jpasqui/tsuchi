@@ -133,13 +133,21 @@ void early_maps() {
     tsuchi::set_log_sink(log_sink);
     disk.files.clear();
     const std::string folder = std::string(tsuchi::kModsFolder) + "/";
-    const auto declare = [&](const std::string& id, const std::string& changes, const std::string& mode = "story") {
-        disk.files[folder + id + "/mod.json"] = R"({"id":")" + id + R"(","name":"Early maps","version":"1.0.0","maps":[{"map":"/G/Early_P","changes":"changes.json","mode":")" + mode + R"("}]})";
-        disk.files[folder + id + "/changes.json"] = changes;
+    const auto declare = [&](const std::string& id, const std::string& changes_array) {
+        disk.files[folder + id + "/mod.json"] = R"({"id":")" + id + R"(","name":"Early maps","version":"1.0.0","change":)" + changes_array + "}";
     };
-    declare("map.early.a", R"({"levels":{"Early_P":{"remove":["Remove"],"move":{"Move":{"location":[100,0,0],"rotation":[0,0,0]}},"set":{"Gate":{"Health":40,"Mesh":"/G/Mesh.Mesh","Mode":"Resistant","Shape":{"X":9,"Y":6},"bCollision":true,"Part.Mesh":"/G/Mesh.Mesh","Part.bCollision":true}}},"Stream":{"set":{"Gate":{"Health":40}}},"Nested":{"set":{"Gate":{"Health":40}}}}})");
-    declare("map.early.b", R"({"levels":{"Early_P":{"set":{"Gate":{"health":75,"Shape.X":15,"Mesh":{"asset":"/G/Mesh.Mesh"}}}},"Stream":{"set":{"Gate":{"Health":75}}},"Nested":{"set":{"Gate":{"Health":75}}}}})");
-    declare("map.early.bad", R"({"levels":{"Early_P":{"set":{"Gate":{"Health":[1]}}}}})");
+    declare("map.early.a",
+        R"([{"target":{"map":"/G/Early_P","mode":"story","level":"Early_P","actor":"Remove"},"remove":true},)"
+        R"({"target":{"map":"/G/Early_P","mode":"story","level":"Early_P","actor":"Move"},"set":{"RootComponent.RelativeLocation":[100,0,0],"RootComponent.RelativeRotation":[0,0,0]}},)"
+        R"({"target":{"map":"/G/Early_P","mode":"story","level":"Early_P","actor":"Gate"},"set":{"Health":40,"Mesh":"/G/Mesh.Mesh","Mode":"Resistant","Shape":{"X":9,"Y":6},"bCollision":true,"Part.Mesh":"/G/Mesh.Mesh","Part.bCollision":true}},)"
+        R"({"target":{"map":"/G/Early_P","mode":"story","level":"Stream","actor":"Gate"},"set":{"Health":40}},)"
+        R"({"target":{"map":"/G/Early_P","mode":"story","level":"Nested","actor":"Gate"},"set":{"Health":40}}])");
+    declare("map.early.b",
+        R"([{"target":{"map":"/G/Early_P","mode":"story","level":"Early_P","actor":"Gate"},"set":{"health":75,"Shape.X":15,"Mesh":{"asset":"/G/Mesh.Mesh"}}},)"
+        R"({"target":{"map":"/G/Early_P","mode":"story","level":"Stream","actor":"Gate"},"set":{"Health":75}},)"
+        R"({"target":{"map":"/G/Early_P","mode":"story","level":"Nested","actor":"Gate"},"set":{"Health":75}}])");
+    declare("map.early.bad",
+        R"([{"target":{"map":"/G/Early_P","mode":"story","level":"Early_P","actor":"Gate"},"set":{"Health":[1]}}])");
     const auto& site = t::code_sites[t::code_site::level_prepare.number];
     fake::put<uint32_t>(main + site.address, 0x14000000u | uint32_t((site.entry - site.address) >> 2));
     const uint64_t package = fake::object(u"/G/Early_P", w.root), world = fake::object(u"Early_P", world_type);
@@ -244,7 +252,9 @@ void early_maps() {
     fake::put(main + t::data::game_context, context), fake::put<uint8_t>(context + t::game_context::rule, t::constant::rule_story);
     t::fn::story_flags = [](void*) -> uint64_t { return early_flags; };
     disk.files.clear();
-    declare("map.early.late", R"({"levels":{"Early_P":{"set":{"Gate":{"Health":31}}},"Later":{"set":{"Gate":{"Health":31}}}}})");
+    declare("map.early.late",
+        R"([{"target":{"map":"/G/Early_P","mode":"story","level":"Early_P","actor":"Gate"},"set":{"Health":31}},)"
+        R"({"target":{"map":"/G/Early_P","mode":"story","level":"Later","actor":"Gate"},"set":{"Health":31}}])");
     CHECK(tsuchi::find_mods() == TSUCHI_OK); tsuchi::start_mods();
     logged.lines.clear();
     for (int i = 0; i < 60; ++i) tsuchi::frame(0.03f);
@@ -272,7 +282,8 @@ void early_maps() {
         fake::put<uint8_t>(root + 0x80, 0), fake::put<float>(moved_actor + early_x, 0);
         early_mobility_calls = 0;
         disk.files.clear();
-        declare("map.early.mobility", R"({"levels":{"Early_P":{"move":{"Move":{"location":[200,0,0],"rotation":[0,0,0]}}}}})");
+        declare("map.early.mobility",
+            R"([{"target":{"map":"/G/Early_P","mode":"story","level":"Early_P","actor":"Move"},"set":{"RootComponent.RelativeLocation":[200,0,0],"RootComponent.RelativeRotation":[0,0,0]}}])");
         CHECK(tsuchi::find_mods() == TSUCHI_OK); tsuchi::start_mods();
         logged.lines.clear();
         for (int i = 0; i < 60; ++i) tsuchi::frame(0.03f);
@@ -290,7 +301,9 @@ void early_maps() {
     // facing a whole turn round, is left. Each early move is looked at once.
     {
         disk.files.clear();
-        declare("map.early.back", R"({"levels":{"Back":{"move":{"Undone":{"location":[300,0,0],"rotation":[0,0,0]},"Kept":{"location":[250,0,0],"rotation":[0,0,0]}}}}})");
+        declare("map.early.back",
+            R"([{"target":{"map":"/G/Early_P","mode":"story","level":"Back","actor":"Undone"},"set":{"RootComponent.RelativeLocation":[300,0,0],"RootComponent.RelativeRotation":[0,0,0]}},)"
+            R"({"target":{"map":"/G/Early_P","mode":"story","level":"Back","actor":"Kept"},"set":{"RootComponent.RelativeLocation":[250,0,0],"RootComponent.RelativeRotation":[0,0,0]}}])");
         CHECK(tsuchi::find_mods() == TSUCHI_OK); tsuchi::start_mods();
         const uint64_t level = make_level(u"Back"), undone = actor(level, u"Undone"), kept = actor(level, u"Kept");
         actors_in(level, {undone, kept});
@@ -314,8 +327,10 @@ void early_maps() {
     // whether its level put the actor back or not.
     for (bool put_back : {false, true}) {
         disk.files.clear();
-        declare("map.early.rank.a", R"({"levels":{"Ranked":{"move":{"Both":{"location":[300,0,0],"rotation":[0,0,0]}}}}})");
-        declare("map.early.rank.b", R"({"levels":{"Ranked":{"move":{"Both":{"location":[400,0,0],"rotation":[0,0,0]}}}}})");
+        declare("map.early.rank.a",
+            R"([{"target":{"map":"/G/Early_P","mode":"story","level":"Ranked","actor":"Both"},"set":{"RootComponent.RelativeLocation":[300,0,0],"RootComponent.RelativeRotation":[0,0,0]}}])");
+        declare("map.early.rank.b",
+            R"([{"target":{"map":"/G/Early_P","mode":"story","level":"Ranked","actor":"Both"},"set":{"RootComponent.RelativeLocation":[400,0,0],"RootComponent.RelativeRotation":[0,0,0]}}])");
         CHECK(tsuchi::find_mods() == TSUCHI_OK); tsuchi::start_mods();
         const uint64_t level = make_level(u"Ranked"), both = actor(level, u"Both");
         actors_in(level, {both});
@@ -335,7 +350,9 @@ void early_maps() {
         early_flags = olimar ? t::constant::story_of_olimar : 0;
         fake::put<uint8_t>(story + t::story_save::night, olimar ? 0 : 1);
         fake::put<uint8_t>(w.framework + t::game_framework::world_begun, 0);
-        declare("map.early.mode", R"({"levels":{"Mode":{"set":{"Gate":{"Health":52,"Mode":"EarlyMode::Resistant","Shape":{"Missing":4}}}}}})", olimar ? "olimar" : "night");
+        declare("map.early.mode",
+            std::string(R"([{"target":{"map":"/G/Early_P","mode":")") + (olimar ? "olimar" : "night") +
+            R"(","level":"Mode","actor":"Gate"},"set":{"Health":52,"Mode":"EarlyMode::Resistant","Shape":{"Missing":4}}}])");
         CHECK(tsuchi::find_mods() == TSUCHI_OK); tsuchi::start_mods();
         const uint64_t level = make_level(u"Mode"), target = actor(level, u"Gate");
         actors_in(level, {target});
@@ -346,9 +363,9 @@ void early_maps() {
     }
     // Unknown mode must not select shared ground when a mode-specific variant exists.
     disk.files.clear();
-    const std::string unknown_changes = R"({"levels":{"Unknown":{"set":{"Gate":{"Health":99}}}}})";
-    declare("map.early.unknown", unknown_changes);
-    disk.files[folder + "map.early.unknown/mod.json"] = R"({"id":"map.early.unknown","name":"Mode variants","version":"1.0.0","maps":[{"map":"/G/Early_P","changes":"changes.json"},{"map":"/G/Early_P","mode":"night","changes":"changes.json"}]})";
+    declare("map.early.unknown",
+        R"([{"target":{"map":"/G/Early_P","level":"Unknown","actor":"Gate"},"set":{"Health":99}},)"
+        R"({"target":{"map":"/G/Early_P","mode":"night","level":"Unknown","actor":"Gate"},"set":{"Health":99}}])");
     fake::put<uint8_t>(rule + 0x80, 111);
     CHECK(tsuchi::find_mods() == TSUCHI_OK); tsuchi::start_mods();
     const uint64_t unknown = make_level(u"Unknown"), untouched = actor(unknown, u"Gate");

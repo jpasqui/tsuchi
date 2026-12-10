@@ -83,8 +83,8 @@ functions:
       Begins an upload under a new generated SD spool directory. The framework
       never writes a path chosen by the caller. The upload belongs to your mod
       and ends on release or mod stop. A mod can own 8 unmounted uploads, and one process
-      can retain 32 mounted bundles and 1 GiB of uploaded files. A process can
-      issue 1024 upload handles, which also bounds generated spool directories.
+      can retain 256 mounted bundles and 1 GiB of uploaded files. A process can
+      issue 4096 upload handles, which also bounds generated spool directories.
     owns: true
     params:
       - {name: name, type: text, doc: "The container's stem, 1 to 64 ASCII letters, digits, underscores, or hyphens, without a file extension."}

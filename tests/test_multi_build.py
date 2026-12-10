@@ -345,9 +345,16 @@ class MultiBuild(unittest.TestCase):
 
     def test_a_manifest_key_of_a_family_gone_is_told_as_that(self):
         text = (ROOT / 'framework/target/module.cpp').read_text(encoding='utf-8')
-        for key in ('maps', 'content', 'new_maps', 'shaders'):
-            self.assertIn(f'add_manifest_key_off("{key}", t::families[t::family::{key}])', text)
-        self.assertIn('add_manifest_key_off("academy_schedule", t::families[t::family::academy])', text)
+        for domain, family in (
+            ('maps', 'maps'),
+            ('content', 'content'),
+            ('new_maps', 'new_maps'),
+            ('new_stages', 'new_maps'),
+            ('new_caves', 'new_maps'),
+            ('shaders', 'shaders'),
+            ('academy', 'academy'),
+        ):
+            self.assertIn(f'disable_manifest_domain(ManifestDomain::{domain}, t::families[t::family::{family}])', text)
 
     def test_only_the_switch_2_edition_has_the_academy(self):
         builds = game_table.load_builds(TABLE)

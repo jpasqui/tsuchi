@@ -64,6 +64,7 @@ const TSUCHI_AssetService assets = [] {
 namespace tsuchi {
 const TSUCHI_Host host = [] { TSUCHI_Host value{}; value.asset = &fixture::assets; return value; }();
 bool add_manifest_section(const ManifestSection&) { std::abort(); }
+void register_manifest_backend(ManifestDomain, ManifestBackend) { std::abort(); }
 bool each_frame(void (*)()) { std::abort(); }
 bool on_actor_entered(void (*)(uint64_t, uint64_t)) { std::abort(); }
 bool mod_file_path(Texts& path, const TSUCHI_Mod*, const char* file) { return path.add("romfs:/mod/", file); }

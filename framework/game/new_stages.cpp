@@ -10,6 +10,7 @@
 #include "json.h"
 #include "local_battle_stages.h"
 #include "map_tools.h"
+#include "manifest_backends.h"
 #include "mods.h"
 #include "new_maps.h"
 #include "night_presets.h"
@@ -314,7 +315,7 @@ TSUCHI_Result begin(TSUCHI_Mod* mod, const Json& section, Text& problem) {
 
 void new_stages_start(TSUCHI_Mod* owner) {
     framework = owner;
-    add_manifest_section({"new_stages", well_formed, begin});
+    register_manifest_backend(ManifestDomain::new_stages, {well_formed, begin});
 }
 
 } // namespace tsuchi

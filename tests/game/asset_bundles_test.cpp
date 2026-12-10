@@ -334,13 +334,13 @@ int main(int argc, char** argv) {
         const size_t mounted_files = files.size();
         CHECK(tsuchi::asset::table.release_bundle(mod, b) == TSUCHI_OK && files.size() == mounted_files);
     } else if (mode == "retained_limit") {
-        for (unsigned i = 0; i < 32; ++i) {
+        for (unsigned i = 0; i < 256; ++i) {
             const auto b = begin(mod); trio(mod, b);
             CHECK(tsuchi::mount_asset_bundle(mod, b, "") == TSUCHI_OK);
             CHECK(tsuchi::release_asset_bundle(mod, b) == TSUCHI_OK);
         }
         TSUCHI_AssetBundle b{};
-        CHECK(tsuchi::begin_asset_bundle(mod, "full", "/Game", &b) == TSUCHI_CAPACITY && files.size() == 96);
+        CHECK(tsuchi::begin_asset_bundle(mod, "full", "/Game", &b) == TSUCHI_CAPACITY && files.size() == 256 * 3);
     } else if (mode == "disk_limit") {
         const auto b = begin(mod);
         tsuchi::disk_bytes = (1ull << 30) - 1;

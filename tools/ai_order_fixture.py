@@ -33,7 +33,8 @@ def files(table):
     body += bytes((22,)) + struct.pack('<II', 4, 0)
     ai_file = struct.pack('<4sIII', b'P4AI', 1, 16 + len(body), 1) + body
     manifest = {'id': VALUES, 'name': 'AI values for the ordering check', 'version': '1.0.0',
-                'requires': {OBSERVER: '*'}, 'maps': [{'map': map_path, 'ai': 'maps/cave.ai'}]}
+                'requires': {OBSERVER: '*'},
+                'add': {'cave_ai': {'kind': 'ai', 'to': {'map': map_path}, 'file': 'maps/cave.ai'}}}
     class_name = table['assets']['ai_order_class'].rsplit('.', 1)[-1]
     return {OBSERVER: {'targets.txt': targets, 'class.txt': class_name.encode('utf-8')},
             VALUES: {'mod.json': (json.dumps(manifest, indent=2) + '\n').encode('utf-8'),

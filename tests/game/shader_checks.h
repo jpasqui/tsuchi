@@ -238,7 +238,7 @@ void shading() {
         disk.files[mods_at + id + "/mod.json"] = "{\"id\": \"" + id + "\", \"name\": \"The " + id + " mod\", \"version\": \"1.0.0\"" + more + "}";
     };
     const auto set_file = [&](const std::string& id, const std::vector<uint8_t>& bytes) {
-        plain(id, R"(, "shaders": "shaders.bin")");
+        plain(id, R"(, "add": {"shaders": {"kind": "shaders", "file": "shaders.bin"}})");
         disk.files[mods_at + id + "/shaders.bin"] = std::string(bytes.begin(), bytes.end());
     };
     const auto problem = [](const char* id) {
@@ -384,9 +384,9 @@ void shading() {
     set_file("shade.one", shader_set({lava_material(), ice_material()}));
     set_file("shade.two", shader_set({moss}));
     set_file("shade.three", shader_set({reed, rush}));
-    plain("shade.list", R"(, "shaders": ["shaders.bin"])");
-    plain("shade.out", R"(, "shaders": "../shade.one/shaders.bin")");
-    plain("shade.nofile", R"(, "shaders": "sets/mine.bin")");
+    plain("shade.list", R"(, "add": {"shaders": {"kind": "shaders", "file": ["shaders.bin"]}})");
+    plain("shade.out", R"(, "add": {"shaders": {"kind": "shaders", "file": "../shade.one/shaders.bin"}})");
+    plain("shade.nofile", R"(, "add": {"shaders": {"kind": "shaders", "file": "sets/mine.bin"}})");
     set_file("shade.old", shader_set({lava_material()}, '2'));
     std::vector<uint8_t> damaged = shader_set({lava_material()});
     damaged.resize(damaged.size() - 9);

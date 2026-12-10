@@ -336,3 +336,6 @@ families:
   academy:
     services: [academy]
     files: [game/academy.cpp, game/academy_backend.cpp, game/academy_boards.cpp, game/academy_events.cpp, game/academy_local.cpp, game/academy_online.cpp, game/academy_delivery.cpp, game/academy_unlock.cpp]
+  changes:
+    services: [changes]
+    files: [game/change_values.cpp, game/changes.cpp, game/changes_manifest.cpp]

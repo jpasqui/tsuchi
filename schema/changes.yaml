@@ -1,0 +1,76 @@
+service: changes
+layer: game
+acts_on: game
+lifetime: process
+brief: "Applies and withdraws declarative change entries for live editing and mods."
+description: |
+  Applies batches of declarative change entries targeting actors, components,
+  classes, placement rows, data table rows, and localized text. Each batch is
+  owned by the calling mod and stays active across map reloads until withdrawn
+  or until the mod stops.
+
+  Entries use the unified change JSON format with top-level `add` (keyed by
+  entry name) and `change` (a list of target changes). Values convert by the
+  target property's reflected type, including scalars, text, enums by name,
+  nested structs, asset references, `null`, and arrays.
+
+  With `live` enabled, removing a level actor hides it and disables its
+  collision and tick so withdrawing the batch restores it. Class rules apply to
+  existing matching actors and to actors arriving or leaving a pool, and undo
+  when those actors return to the pool or when the batch is withdrawn.
+
+structs:
+  ChangeSummary:
+    doc: "Counts and the last failure message recorded when a change batch was applied."
+    fields:
+      - {name: applied, type: u32, doc: "Entries applied to live targets."}
+      - {name: deferred, type: u32, doc: "Entries waiting for a matching map, sublevel, or actor."}
+      - {name: skipped, type: u32, doc: "Properties skipped because the game class lacks them (such as editor-only properties)."}
+      - {name: failed, type: u32, doc: "Entries or properties that could not be applied."}
+      - {name: last_error, type: text, doc: "The most recent error message, or empty when none occurred."}
+
+functions:
+  - name: apply
+    doc: |
+      Parses, validates, and applies a JSON document of declarative `add` and
+      `change` entries. Entries that target an object created by an `add` run
+      after that `add`. Active live batches automatically re-apply when their
+      target map reloads.
+    owns: true
+    params:
+      - {name: definition, type: text, doc: "A JSON object containing `add`, `change`, or both."}
+      - {name: live, type: bool, default: true, doc: "Use reversible live-editing semantics (hide on actor remove, per-entry refusal)."}
+    returns: {type: handle<change_set>, doc: "The active batch, to inspect or withdraw."}
+    fails:
+      invalid: "The JSON is malformed, uses unknown keys, has a cyclic or missing added target, or has invalid values."
+      not_ready: "The engine or required reflection layer is not ready."
+      capacity: "The maximum number of active change batches was reached."
+      unsupported: "An entry targets a kind not supported on this build."
+      no_memory: "The game is out of memory."
+    users: [kadan]
+
+  - name: withdraw
+    doc: |
+      Withdraws an active change batch. Restores replaced property values (or
+      hands control to the next mod's stacked value), destroys added actors and
+      components, unhides live-removed actors, stops class rules, and stops
+      re-applying on map reload.
+    owns: true
+    params:
+      - {name: batch, type: handle<change_set>, doc: "The batch returned by `apply`."}
+    fails:
+      not_found: "The batch no longer exists."
+      denied: "Another mod owns the batch."
+      busy: "The batch is inside an active apply or withdraw operation."
+    users: [kadan]
+
+  - name: summary
+    doc: "Returns the apply counts and last error recorded for an active change batch."
+    owns: true
+    params:
+      - {name: batch, type: handle<change_set>, doc: "The batch returned by `apply`."}
+    returns: {type: struct<ChangeSummary>, doc: "The batch's counts and last error."}
+    fails:
+      not_found: "The batch no longer exists."
+      denied: "Another mod owns the batch."
+    users: [kadan]

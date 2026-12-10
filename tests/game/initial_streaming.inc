@@ -169,7 +169,19 @@ uint64_t make_world(const std::u16string& path = u"/G/Initial_P") {
 }
 void declare(const char* id, const char* levels = R"(["/G/Mods/Root"])" ) {
     const std::string folder = std::string(tsuchi::kModsFolder) + "/" + id + "/mod.json";
-    disk.files[folder] = std::string(R"({"id":")") + id + R"(","name":"Initial maps","version":"1.0.0","maps":[{"map":"/G/Initial_P","levels":)" + levels + "}]}";
+    std::string add = "{";
+    size_t idx = 0;
+    const std::string raw(levels);
+    size_t pos = 0;
+    while ((pos = raw.find('"', pos)) != std::string::npos) {
+        const size_t end = raw.find('"', pos + 1);
+        if (end == std::string::npos) break;
+        if (idx) add += ',';
+        add += "\"lvl_" + std::to_string(idx++) + R"(":{"kind":"level","to":{"map":"/G/Initial_P"},"package":")" + raw.substr(pos + 1, end - pos - 1) + R"("})";
+        pos = end + 1;
+    }
+    add += "}";
+    disk.files[folder] = std::string(R"({"id":")") + id + R"(","name":"Initial maps","version":"1.0.0","add":)" + add + "}";
 }
 TSUCHI_Mod* prepare(const char* id = "map.initial", const char* levels = R"(["/G/Mods/Root"])" ) {
     disk.files.clear(), logged.lines.clear();
@@ -691,7 +703,7 @@ void initial_streaming() {
     fake::flag(fake::field(dynamic_load, u"LevelName", u"StrProperty", 8, 0x10), in);
     fake::flag(fake::bit_field(dynamic_load, u"bOutSuccess", 0x18, 0, 0xFF), in | t::constant::property_out);
     fake::flag(fake::field(dynamic_load, u"ReturnValue", u"ObjectProperty", 0x20, 8, s.stream_type), result);
-    const char* runtime_definition = R"({"maps":[{"map":"/G/Initial_P","levels":["/G/Mods/Runtime"]}]})";
+    const char* runtime_definition = R"({"add":{"runtime_level":{"kind":"level","to":{"map":"/G/Initial_P"},"package":"/G/Mods/Runtime"}}})";
     const auto no_map_mod = [&](const char* id, bool script) {
         reset(s); disk.files.clear(), logged.lines.clear();
         const std::string folder = std::string(tsuchi::kModsFolder) + "/" + id + "/";

@@ -47,6 +47,7 @@ extern "C" unsigned long long tsuchi_libc_ticks(); // script_library.cpp
 #include "hidden.h"
 #include "life_events.h"
 #include "materials.h"
+#include "manifest_backends.h"
 #include "mods.h"
 #include "mod_choices_game.h"
 #include "ui_screens.h"
@@ -284,21 +285,23 @@ extern "C" void tsuchi_initialize() {
     if (serves(t::family::packages)) { packages_set_clock(https_platform::unix_seconds); packages_start(); }
     if (serves(t::family::mod_choices)) mod_choices_start();
     ui_start();
+    if (serves(t::family::changes)) changes_start();
     if (serves(t::family::new_maps)) new_maps_section(); // before "tables", whose values can be a map's number
     declared_start();
     if (serves(t::family::maps)) maps_start();
-    else add_manifest_key_off("maps", t::families[t::family::maps]);
+    else disable_manifest_domain(ManifestDomain::maps, t::families[t::family::maps]);
     if (serves(t::family::content)) content_start();
-    else add_manifest_key_off("content", t::families[t::family::content]);
+    else disable_manifest_domain(ManifestDomain::content, t::families[t::family::content]);
     if (!serves(t::family::new_maps)) {
-        add_manifest_key_off("new_maps", t::families[t::family::new_maps]);
-        add_manifest_key_off("new_stages", t::families[t::family::new_maps]);
+        disable_manifest_domain(ManifestDomain::new_maps, t::families[t::family::new_maps]);
+        disable_manifest_domain(ManifestDomain::new_stages, t::families[t::family::new_maps]);
+        disable_manifest_domain(ManifestDomain::new_caves, t::families[t::family::new_maps]);
     }
     content_service_start();
     if (serves(t::family::shaders)) shaders_start();
-    else add_manifest_key_off("shaders", t::families[t::family::shaders]);
+    else disable_manifest_domain(ManifestDomain::shaders, t::families[t::family::shaders]);
     if (serves(t::family::academy)) academy_start();
-    else add_manifest_key_off("academy_schedule", t::families[t::family::academy]);
+    else disable_manifest_domain(ManifestDomain::academy, t::families[t::family::academy]);
     tsuchi_lua::register_script_mods();
     tsuchi_js::register_script_mods();
     tsuchi_libc_ticks(); // scripts' clocks count from here

@@ -51,6 +51,7 @@
 #include "map_placements.h"
 #include "map_tools.h"
 #include "map_values.h"
+#include "manifest_backends.h"
 #include "mods.h"
 #include "names.h"
 #include "objects.h"
@@ -250,6 +251,8 @@ bool three_numbers(const Json* value) {
     return true;
 }
 
+bool changes_well_formed(const Json& file, Text& wrong);
+
 bool maps_well_formed(const Json& section, Text& wrong) {
     if (section.kind != Json::Kind::list) return wrong.set("\"maps\" is a list, one entry for each of the game's maps the mod changes"), false;
     for (const Json* entry = section.first; entry; entry = entry->next) {
@@ -269,7 +272,7 @@ bool maps_well_formed(const Json& section, Text& wrong) {
         for (const Json* level = levels ? levels->first : nullptr; level; level = level->next)
             if (!whole_text(*level)) return wrong.set("\"maps\": \"levels\" is a list of the mod's levels, each by its path"), false;
             else if (const char* why = content_path::wrong(level->text, level->bytes, content_path::Names::package)) return join(wrong, "\"maps\": ", level->text, why), false;
-        if (changes && !whole_text(*changes)) return wrong.set("\"maps\": \"changes\" is the path of a file in the mod's folder"), false;
+        if (changes && (changes->kind != Json::Kind::object || !changes_well_formed(*changes, wrong))) return false;
         if (navigation && !whole_text(*navigation)) return wrong.set("\"maps\": \"navigation\" is the path of a file in the mod's folder"), false;
         if (!placement_mode_well_formed(*entry, wrong) || !placements_well_formed(*entry, wrong) || !placement_changes_well_formed(*entry, wrong) ||
             !ai_well_formed(*entry, wrong))
@@ -382,29 +385,16 @@ TSUCHI_Result maps_begin(TSUCHI_Mod* mod, const Json& section, Text& problem) {
                                    : refuse(problem, TSUCHI_INVALID, "\"maps\": ", named->text, " is no navigation file, or is damaged");
             }
         }
-        if (const Json* named = entry->find("changes")) {
-            Texts where;
-            char* text = nullptr;
-            uint64_t bytes = 0;
-            const TSUCHI_Result read = mod_file_path(where, mod, named->text) ? game::read_whole_file(where.data, text, bytes) : TSUCHI_NO_MEMORY;
-            where.clear();
-            if (read != TSUCHI_OK) forget(part);
-            if (read != TSUCHI_OK)
-                return refuse(problem, read, "\"maps\": ", named->text, read == TSUCHI_NOT_FOUND ? ": the mod has no such file" : read == TSUCHI_NO_MEMORY ? ": there is no memory to read it" : ": it could not be read");
-            JsonError error{};
-            part.changes = read_json(text, size_t(bytes), &error);
-            release(text);
-            if (!part.changes) forget(part);
-            if (!part.changes) return refuse(problem, error.what ? TSUCHI_INVALID : TSUCHI_NO_MEMORY, "\"maps\": ", named->text, ": ", error.what ? error.what : "there is no memory to read it");
+        if (const Json* inline_changes = entry->find("changes")) {
             Text wrong;
-            if (!changes_well_formed(*part.changes, wrong)) {
+            if (!changes_well_formed(*inline_changes, wrong)) {
                 const bool said = wrong.get()[0] != 0;
-                refuse(problem, TSUCHI_INVALID, "\"maps\": ", named->text, ": ", said ? wrong.get() : "there is no memory to read it");
+                refuse(problem, TSUCHI_INVALID, "\"change\": ", said ? wrong.get() : "there is no memory to read it");
                 wrong.clear();
                 forget(part);
                 return said ? TSUCHI_INVALID : TSUCHI_NO_MEMORY;
             }
-            for (const Json* level = part.changes->find("levels")->first; level; level = level->next) {
+            for (const Json* level = inline_changes->find("levels")->first; level; level = level->next) {
                 if (part.sublevels.add(Sublevel{level, {}, {}})) continue;
                 forget(part);
                 return TSUCHI_NO_MEMORY;
@@ -715,7 +705,7 @@ bool on_map(const Part& part) {
 
 bool remember_playing(Part& part) {
     const uint64_t world = game::loaded_world();
-    if (!world || !part.changes) return true;
+    if (!world || !part.sublevels.count) return true;
     use_world(world);
     if (!on_map(part)) return true;
     struct Snapshot { Part* part; uint64_t world; bool memory; } snapshot{&part, world, true};
@@ -727,11 +717,14 @@ bool remember_playing(Part& part) {
         game::Place owner;
         if (!game::is_a(level, level_class) || game::find_place(game::type_of(level), level, "OwningWorld", owner) != TSUCHI_OK ||
             game::read_or<uint64_t>(owner.address) != at.world) return true;
-        const game::Name name = game::name_of(game::outer_of(level));
+        const uint64_t level_owner = game::outer_of(level);
+        const game::Name name = game::name_of(level_owner);
         const uint64_t life = game::to_handle(level);
         for (uint32_t i = 0; i < at.part->sublevels.count; ++i) {
             Sublevel& sublevel = at.part->sublevels[i];
-            if (!game::name_is(name, sublevel.entry->name)) continue;
+            const bool matched = (!strcmp(sublevel.entry->name, "PersistentLevel") && level_owner == at.world) ||
+                                 game::name_is(name, sublevel.entry->name);
+            if (!matched) continue;
             bool seen = false;
             for (uint32_t j = 0; j < sublevel.late_in.count; ++j) seen = seen || sublevel.late_in[j] == life;
             if (!seen && !sublevel.late_in.add(life)) { at.memory = false; return false; }
@@ -766,7 +759,10 @@ bool look_at_level(void* context, uint64_t object) {
         Part& part = *next;
         if (!content_path::same(part.map->find("map")->text, world_path.get())) continue;
         for (uint32_t s = 0; s < part.sublevels.count; ++s) {
-            if (!game::name_is(name, part.sublevels[s].entry->name)) continue;
+            const char* wanted_level = part.sublevels[s].entry->name;
+            const bool matched_level = (!strcmp(wanted_level, "PersistentLevel") && owner == game::from_handle(world_now)) ||
+                                       game::name_is(name, wanted_level);
+            if (!matched_level) continue;
             part.present = true;
             bool done = false;
             for (uint32_t i = 0; i < part.sublevels[s].done_in.count; ++i) done = done || part.sublevels[s].done_in[i] == handle;
@@ -1662,7 +1658,7 @@ bool map_part_ready(uint64_t id) {
 }
 
 void maps_start() {
-    add_manifest_section({"maps", maps_well_formed, maps_begin, true});
+    register_manifest_backend(ManifestDomain::maps, {maps_well_formed, maps_begin});
     each_frame(step);
 }
 

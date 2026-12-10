@@ -265,7 +265,7 @@ void mapping() {
     };
     std::vector<std::string> made; // the mods of these checks
     const auto declare = [&](const std::string& id, const std::string& maps) {
-        disk.files[mods_at + id + "/mod.json"] = "{\"id\": \"" + id + "\", \"name\": \"N\", \"version\": \"1.0.0\", \"new_maps\": " + maps + "}";
+        disk.files[mods_at + id + "/mod.json"] = "{\"id\": \"" + id + "\", \"name\": \"N\", \"version\": \"1.0.0\", \"add\": " + test_new_maps_to_add(maps) + "}";
         if (std::find(made.begin(), made.end(), id) == made.end()) made.push_back(id);
     };
     const auto absent = [&](const std::string& id) { disk.files.erase(mods_at + id + "/mod.json"); };
@@ -447,9 +447,9 @@ void mapping() {
                  "pikmin": ["red", "ice", "example.gems:ruby"], "totals": {"treasures": 3, "castaways": 0, "flarlic": 10000}}})");
         tsuchi::forget_records();
     CHECK(tsuchi::find_mods() == TSUCHI_OK);
-        CHECK(problem("nm.list") == "mod.json: \"new_maps\" is an object: each of the mod's maps by a short name");
+        CHECK(problem("nm.list") == "mod.json: \"add\" is an object mapping entry names to declarations");
         CHECK(problem("nm.name") == "mod.json: \"new_maps\": a map's name is spelled as a mod's ID is: Bad Name");
-        CHECK(problem("nm.plain") == "mod.json: \"new_maps\": one is an object with \"name\", \"world\" and \"scene\"");
+        CHECK(problem("nm.plain") == "mod.json: \"add\": each entry is a named object with \"kind\"");
         CHECK(problem("nm.key") == "mod.json: \"new_maps\": one has a key the framework does not know: slot");
         CHECK(problem("nm.unnamed") == "mod.json: \"new_maps\": one: \"name\" is the area's name, as text of up to 160 characters" && problem("nm.long") == problem("nm.unnamed"));
         CHECK(problem("nm.nobuild") == "mod.json: \"new_maps\": one: a map is built once now: give its \"world\" and \"scene\" in place of \"builds\"");
