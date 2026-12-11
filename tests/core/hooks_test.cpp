@@ -312,6 +312,8 @@ void active_capacity_and_reuse() {
     CHECK(fake::get<uint64_t>(entry) == address_of(stock) && !tsuchi::hook_count(entry));
     fake::patch_mark();
     fake::patch_site(update_site);
+    // new_entry replaced the fake game image. Refresh the cached original destinations too.
+    CHECK(tsuchi::find_patch() == tsuchi::Patch::right);
     CHECK(tsuchi::hook_code_site(mod, update_site, pointer_to(hook_swallow), &id, &original) == TSUCHI_CAPACITY);
     game_reaches_site(update_site);
     CHECK(trace == "game0 ");
