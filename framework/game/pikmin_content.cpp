@@ -68,20 +68,20 @@ void empty() {
     for (auto& entry : given) { entry.others.clear(); entry = Given{}; }
     given_count = 0;
 }
-bool take(const Json& root, const char* source) {
+TSUCHI_Result take(const Json& root, const char* source) {
     const Json* all = root.find("types");
-    if (!all) return true;
-    if (all->kind != Json::Kind::object || all->count > t::constant::pikmin_type_capacity) return false;
+    if (!all) return TSUCHI_OK;
+    if (all->kind != Json::Kind::object || all->count > t::constant::pikmin_type_capacity) return TSUCHI_INVALID;
     const char* types_text = nullptr;
     for (Members members(root, source); members.next();) if (!strcmp(members.value->name, "types")) types_text = members.value_text;
-    if (!types_text) return false;
+    if (!types_text) return TSUCHI_INVALID;
     for (Members members(*all, types_text); members.next();) {
         const Json& value = *members.value;
         const Json* color = value.find("color"), *donor = value.find("from");
         if (id_form(value.name) != IdForm::added || value.kind != Json::Kind::object || !color || !donor ||
             color->kind != Json::Kind::number || !color->whole || donor->kind != Json::Kind::number || !donor->whole || donor->integer < 0 || donor->integer > 7 ||
             (color->integer != int64_t(t::constant::pikmin_color_first) && color->integer != int64_t(t::constant::pikmin_color_second)) ||
-            color_entry(uint8_t(color->integer))) return false;
+            color_entry(uint8_t(color->integer))) return TSUCHI_INVALID;
         Given& entry = given[given_count++];
         memcpy(entry.id, value.name, strlen(value.name) + 1);
         entry.color = uint8_t(color->integer), entry.donor = uint8_t(donor->integer);
@@ -89,9 +89,9 @@ bool take(const Json& root, const char* source) {
             if (!strcmp(unknown.value->name, "color") || !strcmp(unknown.value->name, "from")) continue;
             entry.others.add(", ").add(unknown.text, unknown.bytes);
         }
-        if (!entry.others.whole) return false;
+        if (!entry.others.whole) return TSUCHI_NO_MEMORY;
     }
-    return true;
+    return TSUCHI_OK;
 }
 void put(Written& out) {
     out.add(", \"types\": {");

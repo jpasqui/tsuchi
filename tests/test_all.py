@@ -368,6 +368,19 @@ class SchemaRules(unittest.TestCase):
         short['released'] = True
         self.assertEqual(lock.grown(load(ROOT / 'schema'), short)['tables']['combat'], short['tables']['combat'] + ['set_life'])
 
+    def test_unreleased_lock_and_first_release_preserve_every_slot(self):
+        recorded = lock.read(ROOT / 'schema')
+        schema = load(ROOT / 'schema', use_lock=False)
+        for release in (False, True):
+            updated = lock.grown(schema, recorded)
+            updated['released'] = release
+            lock.apply(schema, updated)
+            self.assertEqual(updated['services'], recorded['services'])
+            self.assertEqual(updated['tables'], recorded['tables'])
+        short = copy.deepcopy(recorded)
+        short['tables']['combat'].remove('set_life')
+        self.assertEqual(lock.grown(schema, short)['tables']['combat'], short['tables']['combat'] + ['set_life'])
+
     # A function, an enum's value, a struct and its field, and an event of combat, each with something said of it.
     KNOCKBACK = '  - name: knockback\n'
     SET_LIFE = '  - name: set_life\n'

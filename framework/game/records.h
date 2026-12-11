@@ -61,9 +61,9 @@ struct Record {
     const char* old_place;    // a file an earlier version of the framework kept it in, by its whole path; or null
     const char* const* known; // the members its service reads and writes
     uint32_t known_count;
-    // Fills the service's memory from a copy: the object that was read, and where it is written. False for a copy
-    // in which something the service knows is not as it should be.
-    bool (*take)(const Json& root, const char* text);
+    // Fills the service's memory from a copy: the object that was read, and where it is written. Only TSUCHI_INVALID
+    // permits fallback. A transient error must leave the newer copy intact for a retry.
+    TSUCHI_Result (*take)(const Json& root, const char* text);
     // Adds each member the service knows to a copy that is being written, with `, ` before each.
     void (*put)(Written& out);
     // Empties the service's memory of it.

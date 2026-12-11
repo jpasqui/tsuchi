@@ -2,11 +2,15 @@
 namespace {
 uint32_t record_number=0;
 void clear_test_record() { record_number=0; }
-bool take_test_record(const tsuchi::Json& root,const char*) {
+TSUCHI_Result take_test_record(const tsuchi::Json& root,const char*) {
     const tsuchi::Json* value=root.find("number");
-    if(!value || value->kind!=tsuchi::Json::Kind::number || !value->whole || value->integer<=0 || value->integer>1000) return false;
+    if(!value || value->kind!=tsuchi::Json::Kind::number || !value->whole || value->integer<=0 || value->integer>1000) return TSUCHI_INVALID;
     record_number=uint32_t(value->integer);
-    return true;
+    tsuchi::Written scratch;
+    scratch.add("decoder allocation");
+    if (!scratch.whole) return TSUCHI_NO_MEMORY;
+    scratch.clear();
+    return TSUCHI_OK;
 }
 void put_test_record(tsuchi::Written& out) { out.add(", \"number\": ").number(record_number); }
 const char* const test_record_keys[]={"number"};
@@ -17,6 +21,23 @@ void records_checks() {
     using tsuchi::write_record;
     const auto before=disk.files;
     const std::string at="save:/tsuchi/tsuchi.content/checks.json",second="save:/tsuchi/tsuchi.content/checks.2.json";
+    tsuchi::forget_records();
+    // Fail every allocation in turn, including JSON parsing and the service's own decoder.
+    disk.files[at]=R"({"counter": 1, "number": 5})";
+    disk.files[second]=R"({"counter": 2, "number": 7})";
+    const auto intact = disk.files;
+    int allocation = 0;
+    for (;; ++allocation) {
+        watched_fail_after = allocation;
+        const auto result = read_record(test_record);
+        watched_fail_after = -1;
+        if (result == TSUCHI_OK) break;
+        CHECK(result == TSUCHI_NO_MEMORY && !record_number);
+        CHECK(write_record(test_record) == TSUCHI_NOT_READY && disk.files == intact);
+        CHECK(read_record(test_record) == TSUCHI_OK && record_number == 7 && test_record.counter == 2);
+        tsuchi::forget_records();
+    }
+    CHECK(allocation > 0 && record_number == 7 && test_record.counter == 2);
     tsuchi::forget_records();
     disk.files[at]=R"({"counter": 1, "number": 5, "future": {"escaped": "a\"b", "list": [true, null, 42]}})";
     disk.files[second]=R"({"counter": 2, "number":)";

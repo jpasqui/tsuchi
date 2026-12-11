@@ -1,7 +1,7 @@
 """Brings schema/abi.lock up to date with the schema.
 
     python tools/lock.py            writes the lock
-    python tools/lock.py --release  marks it released: from then on it only grows
+    python tools/lock.py --release  marks it released and freezes version history
 
 The lock records where each service is in the table a compiled mod is handed, and where each
 function and event is in its service's table. See tools/gen/lock.py.
@@ -22,18 +22,11 @@ def main():
     args = parser.parse_args()
     folder = ROOT / 'schema'
     before = lock.read(folder)
-    # Read the schema without the lock's say: it is the lock that is being made.
-    if (folder / lock.NAME).exists():
-        (folder / lock.NAME).unlink()
-    try:
-        described = schema.load(folder)
-        after = lock.grown(described, before)
-        if args.release:
-            after['released'] = True
-    except Exception:
-        if before is not None:
-            lock.write(folder, before)
-        raise
+    described = schema.load(folder, use_lock=False)
+    after = lock.grown(described, before)
+    if args.release:
+        after['released'] = True
+    lock.apply(described, after)
     lock.write(folder, after)
     members = sum(len(members) for members in after['tables'].values())
     print(f"schema/{lock.NAME}: {len(after['services'])} services, {members} members, "
