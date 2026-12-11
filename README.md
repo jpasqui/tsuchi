@@ -56,15 +56,35 @@ boolean; for example:
 `vsync: true` waits for the screen's refresh, so a 120 limit still shows 60 frames
 a second on a 60 Hz screen. `false` drops that wait, and the frame limit still
 applies. Without `vsync`, the game's own setting is kept, and removing `vsync` gives
-back the game's latest setting. Eden's own VSync and engine-speed limit are separate
-and can cap the result. Turn both off in Eden when testing rates above 60. The
+back the game's latest setting. Lichii's own VSync and engine-speed limit are separate
+and can cap the result. Turn both off in Lichii when testing rates above 60. The
 requested frame limit is a ceiling; the scene and machine determine the measured rate.
-Restart the game after changing the file. Tsuchi reads it again once a second,
-but Eden does not let the file be replaced while the game runs, so changes during play
-have only been tested on the host. Deleting the file goes back to 30 and the game's
+Restart the game after editing the file. Tsuchi checks the presentation settings once
+a second, but an emulator may keep the original RomFS file open during play.
+Deleting the file goes back to 30 and the game's
 VSync setting. With logging on, the log gives the requested limit, the requested and
 actual VSync, and the measured frames and renderer calls a second. Those counts are
 not the screen's own refreshes.
+
+### Performance settings
+
+These four switches in `settings.json` default to `true`. To diagnose a slowdown
+or a visual glitch, change one at a time and compare the same scene.
+
+| Setting | What `false` does |
+| --- | --- |
+| `fast_boot` | Lets the game preload shaders during startup. Deferring them can shift work to their first use. |
+| `fast_loading` | Leaves the game's streaming, cleanup and effect pool defaults alone. |
+| `gpu_optimizations` | Uses the game's buffer update and creation paths. These optimizations apply only to supported Switch 1 builds. |
+| `frame_pacing` | Skips the extra wait that spaces intermediate pictures at 60 and 120 FPS. The cap, VSync and interpolation still apply. |
+
+Restart the game after changing the first three switches. The presenter checks
+`frame_pacing` again during play if it can read the updated file. For example,
+to isolate frame pacing while keeping a 120 FPS limit, use this configuration.
+
+```json
+{"frame_limit": 120, "vsync": false, "frame_pacing": false, "presenter_log": true}
+```
 
 The separate optional `pose_presentation` setting is `selective` by default.
 `smooth` also interpolates qualified small skeletal poses and native updates up

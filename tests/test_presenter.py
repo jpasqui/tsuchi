@@ -22,7 +22,7 @@ class Presenter(unittest.TestCase):
             for include in ['framework/base', 'framework/core', 'framework/game', 'build/gen/framework', 'build/gen/include']:
                 command += ['-I', str(ROOT / include)]
             command += [str(ROOT / 'tests/game/presenter_test.cpp'), str(ROOT / 'framework/game/presenter.cpp'),
-                        str(ROOT / 'framework/game/presenter_scene.cpp'), str(ROOT / 'framework/game/presenter_effects.cpp'),
+                        str(ROOT / 'tests/game/presenter_loans.cpp'), str(ROOT / 'framework/game/presenter_effects.cpp'),
                         str(ROOT / 'framework/game/presenter_markers.cpp'),
                         str(ROOT / 'framework/core/native_routes.cpp'),
                         str(ROOT / 'framework/core/json.cpp'), '-o', str(exe)]

@@ -139,5 +139,43 @@ int main() {
     assert(api->hold(precise,"r.small.value",0.001f)==TSUCHI_NOT_READY);
     assert(variables[small].value==0&&!owned_count(precise));
     clamp_small=false;mod_stop(precise);
+    // console_variables_apply_defaults: respects read-only, higher-priority overrides, holds, and readiness.
+    const uint64_t def_low=make(0,0x01000000);
+    const uint64_t def_profile=make(0,0x05000000);
+    const uint64_t def_ini=make(7,0x06000000);
+    const uint64_t def_console=make(9,0x09000000);
+    const uint64_t def_held=make(2,0x01000000);
+    names["s.asyncloadingtimelimit"]=def_low;
+    names["r.hzbocclusion"]=def_profile;
+    names["r.user.ini"]=def_ini;
+    names["r.user.console"]=def_console;
+    names["r.mod.held"]=def_held;
+    assert(api->hold(b,"r.mod.held",42)==TSUCHI_OK&&variables[def_held].value==42);
+    const ConsoleDefault defaults[]={
+        {"s.AsyncLoadingTimeLimit",500},
+        {"r.HZBOcclusion",1},
+        {"r.readonly",0},
+        {"r.user.ini",123},
+        {"r.user.console",456},
+        {"r.mod.held",99},
+        {"r.missing.var",1},
+    };
+    // Not ready while console manager global is null.
+    fake::put<uint64_t>(fake::main_image()+t::data::console_manager,0);
+    assert(!console_variables_apply_defaults(defaults,uint32_t(sizeof defaults/sizeof defaults[0])));
+    assert(variables[def_low].value==0&&variables[def_profile].value==0);
+    // Ready: applies only low/device-profile defaults, preserves priority bits, skips read-only, high-priority, and held.
+    fake::put<uint64_t>(fake::main_image()+t::data::console_manager,manager);
+    const unsigned writes_before=writes;
+    assert(console_variables_apply_defaults(defaults,uint32_t(sizeof defaults/sizeof defaults[0])));
+    assert(variables[def_low].value==500&&variables[def_low].flags==0x01000000);
+    assert(variables[def_profile].value==1&&variables[def_profile].flags==0x05000000);
+    assert(variables[names["r.readonly"]].value==1);
+    assert(variables[def_ini].value==7&&variables[def_console].value==9);
+    assert(variables[def_held].value==42);
+    assert(writes==writes_before+2);
+    // Re-applying emits no redundant writes.
+    assert(console_variables_apply_defaults(defaults,uint32_t(sizeof defaults/sizeof defaults[0])));
+    assert(writes==writes_before+2);
     mod_stop(b);
 }

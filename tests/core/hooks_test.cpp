@@ -312,6 +312,8 @@ void active_capacity_and_reuse() {
     CHECK(fake::get<uint64_t>(entry) == address_of(stock) && !tsuchi::hook_count(entry));
     fake::patch_mark();
     fake::patch_site(update_site);
+    // new_entry replaced the fake game image. Refresh the cached original destinations too.
+    CHECK(tsuchi::find_patch() == tsuchi::Patch::right);
     CHECK(tsuchi::hook_code_site(mod, update_site, pointer_to(hook_swallow), &id, &original) == TSUCHI_CAPACITY);
     game_reaches_site(update_site);
     CHECK(trace == "game0 ");
@@ -708,6 +710,59 @@ void frames_end_out_of_order_and_calls_are_sampled() {
     tsuchi::set_thread_probe(nullptr);
 }
 
+void fast_hooks_and_fallback() {
+    new_entry(stock);
+    TSUCHI_Mod* a = tsuchi::mod_create("hooks.fast-a");
+    TSUCHI_Mod* b = tsuchi::mod_create("hooks.fast-b");
+    uint64_t id_a = 0, id_b = 0;
+    CHECK(tsuchi::hook_wrap(a, entry, address_of(stock), pointer_to(hook_a), tsuchi::kHookFast, &id_a, &original_a) == TSUCHI_OK);
+    const uint32_t entry_thunk = uint32_t((fake::get<uint64_t>(entry) - kThunks) / 8);
+    const uint32_t orig_thunk = uint32_t((reinterpret_cast<uint64_t>(original_a) - kThunks) / 8);
+    CHECK(tsuchi::tsuchi_fast_thunk[entry_thunk] == address_of(hook_a));
+    CHECK(tsuchi::tsuchi_fast_thunk[orig_thunk] == address_of(stock));
+    const auto fast_enter = tsuchi_hook_enter(entry_thunk, 1000, 0x1111);
+    CHECK(!fast_enter.tracked && fast_enter.target == address_of(hook_a));
+    // A second hook on the same entry clears the fast slots and falls back to the full tracked chain.
+    CHECK(tsuchi::hook_wrap(b, entry, address_of(stock), pointer_to(hook_b), 0, &id_b, &original_b) == TSUCHI_OK);
+    CHECK(tsuchi::tsuchi_fast_thunk[entry_thunk] == 0);
+    CHECK(tsuchi::tsuchi_fast_thunk[orig_thunk] == 0);
+    game_calls_entry();
+    CHECK(trace == "b a stock ");
+    // Removing the second hook restores the fast slots for the sole kHookFast hook.
+    CHECK(tsuchi::hook_remove(b, id_b) == TSUCHI_OK);
+    CHECK(tsuchi::tsuchi_fast_thunk[entry_thunk] == address_of(hook_a));
+    CHECK(tsuchi::tsuchi_fast_thunk[orig_thunk] == address_of(stock));
+    game_calls_entry();
+    CHECK(trace == "a stock ");
+    // Stopping the sole hook clears the entry's fast slot.
+    tsuchi::mod_stop(a);
+    CHECK(tsuchi::tsuchi_fast_thunk[entry_thunk] == 0);
+    tsuchi::mod_stop(b);
+
+    // Code site fast path: 0-hook bypass -> single kHookFast -> 2-hook fallback -> 0-hook bypass.
+    TSUCHI_Mod* ca = tsuchi::mod_create("hooks.fast-site-a");
+    TSUCHI_Mod* cb = tsuchi::mod_create("hooks.fast-site-b");
+    uint64_t cid_a = 0, cid_b = 0;
+    const uint32_t site = update_site;
+    fake::patch_mark();
+    fake::patch_site(site);
+    CHECK(tsuchi::find_patch() == tsuchi::Patch::right);
+    const uint64_t zero_bypass = tsuchi::tsuchi_fast_site[site];
+    CHECK(zero_bypass != 0);
+    CHECK(tsuchi::hook_code_site(ca, site, pointer_to(hook_a), &cid_a, &original_a, tsuchi::kHookFast) == TSUCHI_OK);
+    CHECK(tsuchi::tsuchi_fast_site[site] == address_of(hook_a));
+    const uint32_t site_orig_thunk = uint32_t((reinterpret_cast<uint64_t>(original_a) - kThunks) / 8);
+    CHECK(tsuchi::tsuchi_fast_thunk[site_orig_thunk] == zero_bypass);
+    CHECK(tsuchi::hook_code_site(cb, site, pointer_to(hook_b), &cid_b, &original_b) == TSUCHI_OK);
+    CHECK(tsuchi::tsuchi_fast_site[site] == 0);
+    CHECK(tsuchi::tsuchi_fast_thunk[site_orig_thunk] == 0);
+    CHECK(tsuchi::hook_remove(cb, cid_b) == TSUCHI_OK);
+    CHECK(tsuchi::tsuchi_fast_site[site] == address_of(hook_a));
+    tsuchi::mod_stop(ca);
+    tsuchi::mod_stop(cb);
+    CHECK(tsuchi::tsuchi_fast_site[site] == zero_bypass);
+}
+
 } // namespace
 
 namespace tsuchi {
@@ -731,6 +786,7 @@ int main() {
     invocation_provenance();
     bounded_dispatch_frames();
     frames_end_out_of_order_and_calls_are_sampled();
+    fast_hooks_and_fallback();
     active_capacity_and_reuse();
     if (failures) std::printf("%d failed\n", failures);
     return failures;

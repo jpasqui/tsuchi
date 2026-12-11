@@ -1592,6 +1592,15 @@ structs:
     fields: {throw_height: 724}
   squad_game_config:
     fields: {throw_length_max: 1100}
+  nvn_uniform_buffer:
+    fields: {layout: 0x18, resource_table: 0x28, resource_count: 0x30, current_buffer: 0x40,
+             pending_buffer: 0x50, pending_offset: 0x58, usage: 0x70}
+  rhi_uniform_buffer_layout:
+    fields: {constant_buffer_size: 0x0, resources: 0x10, resource_count: 0x18}
+  nvn_buffer:
+    fields: {mapped_memory: 0x28}
+  rhi_resource_holder:
+    fields: {resource: 0x10}
 
   # carry: stand-in fields for the attachment-list backend.
 functions:
@@ -2252,6 +2261,10 @@ slots:
     stock: 20520
     returns: u64
     args: [pointer, u64]
+  shader_archive_preload_map: {table: 0x4300, offset: 0x50, stock: 0x4500, returns: bool, args: [pointer, i32, pointer]}
+  rhi_update_uniform_buffer: {table: 0x4300, offset: 0x58, stock: 0x4510, args: [pointer, pointer, const_pointer]}
+  rhi_create_structured_buffer: {table: 0x4300, offset: 0x60, stock: 0x4520}
+  rhi_create_structured_buffer_rt: {table: 0x4300, offset: 0x68, stock: 0x4530}
 # What a native route's handler finds where, by route: register numbers, and offsets from the stack pointer
 # where the route's stack is read. Another compiler can put these elsewhere, so each is per build.
 route_frame_offsets: [cursor_written.saved_widget, cursor_written.saved_component, cursor_written.saved_return, cursor_written.projected, cursor_written.frame_end]

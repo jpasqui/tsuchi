@@ -2116,6 +2116,26 @@ structs:
   squad_game_config:
     fields:
       throw_length_max: 1104
+  nvn_uniform_buffer:
+    fields:
+      layout: absent
+      resource_table: absent
+      resource_count: absent
+      current_buffer: absent
+      pending_buffer: absent
+      pending_offset: absent
+      usage: absent
+  rhi_uniform_buffer_layout:
+    fields:
+      constant_buffer_size: absent
+      resources: absent
+      resource_count: absent
+  nvn_buffer:
+    fields:
+      mapped_memory: absent
+  rhi_resource_holder:
+    fields:
+      resource: absent
 functions:
   find_loaded_object: absent
   io_chunk_exists: absent
@@ -2588,6 +2608,13 @@ slots:
     table: 123629280
     offset: 144
     stock: 1497312
+  shader_archive_preload_map:
+    table: 128204952
+    offset: 80
+    stock: 2041264
+  rhi_update_uniform_buffer: absent
+  rhi_create_structured_buffer: absent
+  rhi_create_structured_buffer_rt: absent
 tables:
   ui_hint_text_words: [0xD503237F] # native rich-text SetText entry
   actor_tables:

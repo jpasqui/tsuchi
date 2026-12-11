@@ -17,6 +17,7 @@
 #include "native_routes.h"
 #include "objects.h"
 #include "presenter.h"
+#include "performance_settings.h"
 #include "presenter_effects.h"
 #include "presenter_logic.h"
 #include "presenter_markers.h"
@@ -152,6 +153,9 @@ TSUCHI_Result tsuchi::hook_wrap(TSUCHI_Mod*, uint64_t entry, uint64_t, void* fun
     *original = found->second;
     *id = entry;
     return TSUCHI_OK;
+}
+TSUCHI_Result tsuchi::hook_code_site(TSUCHI_Mod* mod, uint32_t site, void* function, uint64_t* id, void** original, uint32_t) {
+    return hook_code_site(mod, site, function, id, original);
 }
 TSUCHI_Result tsuchi::hook_code_site(TSUCHI_Mod*, uint32_t site, void* function, uint64_t* id, void** original) {
     const auto found = originals.find(site_key(site));
@@ -2738,7 +2742,29 @@ static void parts_left_out() {
     put<uint64_t>(part + t::primitive::proxy, 0);
 }
 
+static void performance_switches() {
+    settings_file.clear();
+    StartupPerformance defaults;
+    CHECK(defaults.read() && defaults.fast_boot && defaults.fast_loading && defaults.gpu_optimizations);
+    for (unsigned i = 0; i < 8; ++i) {
+        const auto flag = [i](unsigned mask) { return (i & mask) ? "true" : "false"; };
+        settings_file = std::string("{\"fast_boot\":") + flag(1) + ",\"fast_loading\":" + flag(2) +
+                        ",\"gpu_optimizations\":" + flag(4) + "}";
+        StartupPerformance opts;
+        settings_read_allowed = false;
+        CHECK(!opts.read());
+        settings_read_allowed = true;
+        CHECK(opts.read() && opts.fast_boot == bool(i & 1) && opts.fast_loading == bool(i & 2) &&
+              opts.gpu_optimizations == bool(i & 4));
+    }
+    settings_file = R"({"fast_boot":"false","fast_loading":false})";
+    StartupPerformance mixed;
+    CHECK(mixed.read() && mixed.fast_boot && !mixed.fast_loading && mixed.gpu_optimizations);
+    settings_file.clear();
+}
+
 static void pictures_held_evenly() {
+    performance_switches();
     // The engine starts a frame every sixtieth of a second, and the world's update takes `cost` of each frame that
     // steps. The times between the pictures of twelve frames, and the presenter's waits in them.
     const auto run = [](const char* settings, uint64_t cost) {
@@ -2760,6 +2786,12 @@ static void pictures_held_evenly() {
     bool uneven = true;
     for (int64_t gap : run("{\"frame_limit\": 60, \"test_even_pictures\": false}", 7000)) uneven = uneven && std::llabs(gap - 16667) > 6000;
     CHECK(uneven && waits.empty());
+    run(R"({"frame_limit":60,"frame_pacing":false,"test_even_pictures":true})", 7000);
+    CHECK(waits.empty() && presenter_limit() == 60);
+    run(R"({"frame_limit":60,"frame_pacing":true,"test_even_pictures":false})", 7000);
+    CHECK(waits.size() == 6 && presenter_limit() == 60);
+    run(R"({"frame_limit":60})", 7000);
+    CHECK(waits.size() == 6);
     // With it, a picture between steps waits for a sixtieth after the one before, so they come evenly.
     bool even = true;
     const std::vector<int64_t> gaps = run("{\"frame_limit\": 60, \"test_even_pictures\": true}", 7000);
@@ -2929,7 +2961,10 @@ static void back_to_thirty() {
     CHECK(presenter_limit_wanted() == 30 && notes.size() == told + 1);
 }
 
+void check_pose_loans();
+
 int main(int argc, char** argv) {
+    check_pose_loans();
     if (argc > 1 && !std::strcmp(argv[1], "counter-unhooked")) {
         build();
         originals.erase(site_key(t::code_site::pikmin_counter_update));

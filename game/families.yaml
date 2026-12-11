@@ -126,6 +126,14 @@ optional:
   - structs.game_framework.carry_numbers
   - structs.ui_actor_access.captain          # content_squad.cpp asks t::present: without them squad.hold_hud_leader is
   - structs.ui_manager.actor_access          # unsupported
+  - slots.shader_archive_preload_map         # module.cpp asks t::present: without it boot keeps eager shader preloads
+  - slots.rhi_update_uniform_buffer          # rhi_optimizations.cpp asks t::present: NVN1 RHI optimizations are skipped on NVN2
+  - slots.rhi_create_structured_buffer
+  - slots.rhi_create_structured_buffer_rt
+  - structs.nvn_uniform_buffer
+  - structs.rhi_uniform_buffer_layout
+  - structs.nvn_buffer
+  - structs.rhi_resource_holder
 
 # `mod_start` lists entries the mods' start waits on through a helper in a family's file, which the scan of core files
 # does not see. With one absent no mod ever starts, whatever the families say, so a build cannot mark one absent.
@@ -324,6 +332,8 @@ families:
     calls: [time.presentation, time.hold_presentation, time.release_presentation, time.pose_presentation,
             time.hold_pose_presentation, time.release_pose_presentation]
     files: [game/presentation_backend.cpp, game/presenter.cpp, game/presenter_effects.cpp, game/presenter_markers.cpp, game/presenter_scene.cpp]
+  rhi_optimizations:
+    files: [game/rhi_optimizations.cpp]
   sd_card:
     files: [game/log_file.cpp, game/sd_card.cpp]
   packages:

@@ -33,6 +33,8 @@
 #include "pikmin_content.h"
 #include "platform.h"
 #include "presenter.h"
+#include "rhi_optimizations.h"
+#include "performance_settings.h"
 #include "reflect.h"
 #include "reflection.h"
 #include "registry.h"
@@ -207,6 +209,34 @@ extern "C" void tsuchi_dialog_setup_entries(); // dialog_entry.cpp
 // Whether this build of the game has what a family needs. A family that is gone does not start.
 static bool serves(unsigned family) { return !family_absent(family); }
 
+// DT_INIT precedes the game's RomFS mount. The first shader request on the main
+// thread can read the file before the first engine frame. Workers only consume
+// the published decision and otherwise use the original preload.
+static StartupPerformance performance;
+static bool performance_ready = false;
+static bool performance_reading = false;
+static uint64_t startup_thread = 0;
+static decltype(t::slot::shader_archive_preload_map)::Function next_preload = nullptr;
+
+static bool read_performance() {
+    if (__atomic_load_n(&performance_ready, __ATOMIC_ACQUIRE)) return true;
+    if (__atomic_exchange_n(&performance_reading, true, __ATOMIC_ACQUIRE)) return false;
+    if (!performance.read()) {
+        __atomic_store_n(&performance_reading, false, __ATOMIC_RELEASE);
+        return false;
+    }
+    rhi_optimizations_enable(performance.gpu_optimizations);
+    __atomic_store_n(&performance_ready, true, __ATOMIC_RELEASE);
+    return true;
+}
+
+static bool preload_shader_map(void* archive, int32_t index, void* events) {
+    if ((__atomic_load_n(&performance_ready, __ATOMIC_ACQUIRE) ||
+         (current_thread_token() == startup_thread && read_performance())) && performance.fast_boot)
+        return false;
+    return next_preload(archive, index, events);
+}
+
 // Says in the log what this build of the game has none of. Their calls return TSUCHI_UNSUPPORTED.
 static void tell_absent_families() {
     for (unsigned family = 0; family < t::family_count; ++family)
@@ -356,6 +386,12 @@ extern "C" void tsuchi_initialize() {
     }
     tsuchi_previous_tick = reinterpret_cast<uint64_t>(original);
     status.tick_was_stock = hook_entry_was_stock(tick_entry);
+    if (t::present(t::slot::shader_archive_preload_map.table)) {
+        startup_thread = current_thread_token();
+        uint64_t preload_id = 0;
+        hook_slot(self, t::slot::shader_archive_preload_map, &preload_shader_map, &next_preload, kHookNeedsStock | kHookFast, &preload_id);
+    }
+    if (serves(t::family::rhi_optimizations)) rhi_optimizations_start(self);
     if (serves(t::family::presenter)) presenter_start(self, [] { return uint64_t(tsuchi_libc_ticks()); }, [](uint32_t us) {
         register uint64_t nanoseconds __asm__("x0") = uint64_t(us) * 1000;
         asm volatile("svc 0x0B" : "+r"(nanoseconds) : : "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "cc", "memory");
@@ -434,12 +470,50 @@ static void tell_off_thread_calls() {
     target::debug_output(line, strlen(line));
 }
 
+// Console-safe fast-load streaming, parallel GC and texture streaming defaults.
+static constexpr ConsoleDefault kFastLoadDefaults[] = {
+    {"s.AsyncLoadingUseFullTimeLimit", 1.0f},
+    {"s.AsyncLoadingTimeLimit", 500.0f},
+    {"s.PriorityAsyncLoadingExtraTime", 500.0f},
+    {"s.LevelStreamingActorsUpdateTimeLimit", 500.0f},
+    {"s.PriorityLevelStreamingActorsUpdateExtraTime", 500.0f},
+    {"s.LevelStreamingComponentsRegistrationGranularity", 500.0f},
+    {"s.LevelStreamingComponentsUnregistrationGranularity", 500.0f},
+    {"s.UnregisterComponentsTimeLimit", 500.0f},
+    {"gc.AllowParallelGC", 1.0f},
+    {"gc.MultithreadedDestructionEnabled", 1.0f},
+    {"gc.C4.AsyncDestruction", 1.0f},
+    {"r.CreateShadersOnLoad", 0.0f},
+    {"r.Streaming.AmortizeCPUToGPUCopy", 0.0f},
+    {"r.Streaming.FramesForFullUpdate", 1.0f},
+    {"r.Streaming.MaxNumTexturesToStreamPerFrame", 200.0f},
+    {"r.Streaming.NumStaticComponentsProcessedPerFrame", 500.0f},
+    {"C4.DistributedCreationEftPoolNum", 64.0f},
+};
+
+static void apply_console_defaults() {
+    if (!performance.fast_loading || !serves(t::family::console_variables)) return;
+    static bool load_applied = false;
+    if (!load_applied)
+        load_applied = console_variables_apply_defaults(kFastLoadDefaults, uint32_t(sizeof kFastLoadDefaults / sizeof kFastLoadDefaults[0]));
+}
+
 extern "C" void tsuchi_target_frame(float seconds) {
     target::new_frame();
     ++status.frames;
     status.last_seconds = seconds;
     // The presenter says whether the world steps in this frame; a picture is told as the engine draws it.
     const bool step = presenter_frame(seconds);
+    if (read_performance()) {
+        static bool reported = false;
+        if (!reported) {
+            reported = true;
+            log_line("tsuchi", performance.fast_boot ? "fast_boot on" : "fast_boot off");
+            log_line("tsuchi", performance.fast_loading ? "fast_loading on" : "fast_loading off");
+            log_line("tsuchi", performance.gpu_optimizations ? "gpu_optimizations requested" : "gpu_optimizations off");
+        }
+        apply_console_defaults();
+    }
     frame_begin();
     if (step) frame_step();
     if (!presenter_draws()) frame_picture(1.0f, seconds);

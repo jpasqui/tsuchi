@@ -142,12 +142,24 @@ constexpr float kFarthest = 150; // farther than this between steps is another i
 
 // The instances of one of the drawer's meshes at the last two steps, matched by their place in its list.
 struct CrowdPart {
-    uint64_t part, weak, step;
-    uint32_t count, room;
-    bool used, pair;
+    uint64_t part, weak, step, trs_step;
+    uint32_t count, room, trs_room;
+    bool used, pair, any_blended;
     float *before, *now; // count matrices each, two halves of one block
+    Trs *from_trs, *to_trs_buf; // cached TRS transforms for the current step's intermediate frames
+    uint8_t* kind; // 0: unchanged, 1: held/jumped, 2: blend
 };
 CrowdPart crowds[kCrowdParts] = {};
+
+unsigned first_bit(uint64_t mask) {
+#if defined(__GNUC__) || defined(__clang__)
+    return unsigned(__builtin_ctzll(mask));
+#else
+    unsigned bit = 0;
+    while (!(mask & 1)) mask >>= 1, ++bit;
+    return bit;
+#endif
+}
 
 uint64_t drawer() {
     const uint64_t framework = game::global<uint64_t>(t::data::game_framework);
@@ -163,7 +175,8 @@ CrowdPart* crowd_of(uint64_t part, bool add) {
         if (!entry.used && !empty) empty = &entry;
     }
     if (!add || !empty) return nullptr;
-    empty->used = true, empty->part = part, empty->weak = game::to_weak_value(part), empty->step = 0, empty->count = 0, empty->pair = false;
+    empty->used = true, empty->part = part, empty->weak = game::to_weak_value(part), empty->step = empty->trs_step = 0;
+    empty->count = 0, empty->pair = empty->any_blended = false;
     return empty;
 }
 
@@ -173,7 +186,18 @@ bool make_room(CrowdPart& entry, uint32_t count) {
     auto* grown = static_cast<float*>(allocate(sizeof(float) * 16 * 2 * count));
     if (!grown) return false;
     release(low);
-    entry.before = grown, entry.now = grown + 16 * count, entry.room = count, entry.pair = false;
+    entry.before = grown, entry.now = grown + 16 * count, entry.room = count, entry.pair = false, entry.trs_step = 0;
+    return true;
+}
+
+bool make_trs_room(CrowdPart& entry, uint32_t count) {
+    if (count <= entry.trs_room) return true;
+    auto* trs = static_cast<Trs*>(allocate(sizeof(Trs) * 2 * count));
+    auto* kind = static_cast<uint8_t*>(allocate(count));
+    if (!trs || !kind) return release(trs), release(kind), false;
+    release(entry.from_trs);
+    release(entry.kind);
+    entry.from_trs = trs, entry.to_trs_buf = trs + count, entry.kind = kind, entry.trs_room = count;
     return true;
 }
 
@@ -206,13 +230,14 @@ void drawer_update(void* at) {
         }
         entry->pair = next || (entry->pair && moment.steps == entry->step && uint32_t(many) == entry->count);
         memcpy(entry->now, reinterpret_cast<const void*>(data), 64 * uint64_t(many));
-        entry->count = uint32_t(many), entry->step = moment.steps;
+        entry->count = uint32_t(many), entry->step = moment.steps, entry->trs_step = 0;
     }
 }
 
 // ---- Material values -----------------------------------------------------------------------------------
 
 constexpr unsigned kMaterialValues = 1024;
+constexpr unsigned kMaterialBuckets = 2048;
 constexpr uint64_t kMaterialGap = 4;     // steps apart that two values are still shown between
 constexpr float kMaterialJump = 1500;    // a value that changed this much in a step jumped (15 m, for a point)
 constexpr uint64_t kMaterialForget = 300; // steps a value stays kept without changing
@@ -222,30 +247,71 @@ struct MaterialValue {
     uint8_t info[16];
     float a[4], b[4], sent;
     float rate[4]; // the change a step across the last two steps
+    uint16_t bucket;
     bool used, pair, scalar;
 };
 MaterialValue materials[kMaterialValues] = {};
+uint64_t material_used[kMaterialValues / 64] = {};
+uint16_t material_head[kMaterialBuckets] = {};
+uint16_t material_next[kMaterialValues] = {};
 bool giving = false; // the presenter's own calls are not kept
 
 using MaterialPush = decltype(t::code_site::material_vector_push)::Function;
 MaterialPush next_vector = nullptr, next_scalar = nullptr;
 
+uint16_t material_bucket(uint64_t material, const uint8_t info[16], bool scalar) {
+    uint64_t a, b;
+    memcpy(&a, info, 8);
+    memcpy(&b, info + 8, 8);
+    uint64_t h = ((material >> 4) * 0x9E3779B97F4A7C15ull) ^ (a * 0xBF58476D1CE4E5B9ull) ^ (b * 0x94D049BB133111EBull) ^ uint64_t(scalar);
+    h ^= h >> 30;
+    return uint16_t(h & (kMaterialBuckets - 1));
+}
+
+void material_unlink(unsigned slot) {
+    MaterialValue& entry = materials[slot];
+    if (!entry.used) return;
+    const uint16_t target = uint16_t(slot + 1);
+    uint16_t* link = &material_head[entry.bucket];
+    while (*link && *link != target) link = &material_next[*link - 1];
+    if (*link == target) *link = material_next[slot];
+    material_next[slot] = 0;
+    material_used[slot / 64] &= ~(uint64_t(1) << (slot & 63));
+    entry.used = false;
+}
+
 MaterialValue* material_of(uint64_t material, const uint8_t info[16], bool scalar, bool add) {
-    MaterialValue *empty = nullptr, *oldest = nullptr;
-    for (MaterialValue& entry : materials) {
-        if (entry.used && entry.material == material && entry.scalar == scalar && !memcmp(entry.info, info, 16)) return &entry;
-        if (!entry.used && !empty) empty = &entry;
-        if (entry.used && (!oldest || entry.to < oldest->to)) oldest = &entry;
+    const uint16_t b = material_bucket(material, info, scalar);
+    for (uint16_t cur = material_head[b]; cur; cur = material_next[cur - 1]) {
+        MaterialValue& entry = materials[cur - 1];
+        if (entry.material == material && entry.scalar == scalar && !memcmp(entry.info, info, 16)) return &entry;
     }
     if (!add) return nullptr;
-    // Full: the value unchanged the longest gives up its place.
-    MaterialValue* at = empty ? empty : oldest;
-    if (!at) return nullptr;
-    if (at == oldest && at->sent < 1) return nullptr; // its renderer copy would keep a value between
-    *at = {};
-    at->used = true, at->material = material, at->weak = game::to_weak_value(material), at->scalar = scalar, at->sent = 1;
-    memcpy(at->info, info, 16);
-    return at;
+    unsigned slot = kMaterialValues;
+    for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
+        const uint64_t free_bits = ~material_used[w];
+        if (free_bits) {
+            slot = w * 64 + first_bit(free_bits);
+            break;
+        }
+    }
+    if (slot >= kMaterialValues) {
+        // Full: the value unchanged the longest gives up its place.
+        unsigned oldest = kMaterialValues;
+        for (unsigned i = 0; i < kMaterialValues; ++i)
+            if (materials[i].used && (oldest >= kMaterialValues || materials[i].to < materials[oldest].to)) oldest = i;
+        if (oldest >= kMaterialValues || materials[oldest].sent < 1) return nullptr; // its renderer copy would keep a value between
+        material_unlink(oldest);
+        slot = oldest;
+    }
+    MaterialValue& at = materials[slot];
+    at = {};
+    at.used = true, at.material = material, at.weak = game::to_weak_value(material), at.scalar = scalar, at.sent = 1, at.bucket = b;
+    memcpy(at.info, info, 16);
+    material_used[slot / 64] |= uint64_t(1) << (slot & 63);
+    material_next[slot] = material_head[b];
+    material_head[b] = uint16_t(slot + 1);
+    return &at;
 }
 
 void keep_material(void* material, const void* parameter, bool scalar) {
@@ -286,7 +352,7 @@ void keep_material(void* material, const void* parameter, bool scalar) {
             if (rate[i] * entry->rate[i] < 0 && now > kSnapTimes * before) snap = true;
         }
         if (snap) count(counts.material_snaps);
-        entry->pair = step - entry->to <= kMaterialGap && most < kMaterialJump && !snap;
+        entry->pair = most > 0 && step - entry->to <= kMaterialGap && most < kMaterialJump && !snap;
         memcpy(entry->rate, rate, sizeof rate);
         memcpy(entry->a, entry->b, sizeof value), memcpy(entry->b, value, sizeof value);
         entry->from = entry->to, entry->to = step;
@@ -304,10 +370,15 @@ uint64_t value_named(uint64_t material, uint64_t name, bool scalar) {
     if (!game::read(values + t::array::data, data) || !game::read(values + t::array::count, count) || !data || count <= 0 ||
         uint32_t(count) > t::constant::max_objects)
         return 0;
+    if (!game::readable(data, uint64_t(count) * size)) return 0;
     for (int32_t i = 0; i < count; ++i) {
         const uint64_t at = data + uint64_t(i) * size;
-        if (game::read_or<uint64_t>(at + t::material_parameter::info, 0) == name && game::read_or<int32_t>(at + t::material_parameter::index, 0) == -1)
-            return at;
+        uint64_t entry_name = 0;
+        memcpy(&entry_name, reinterpret_cast<const void*>(at + t::material_parameter::info), sizeof entry_name);
+        if (entry_name != name) continue;
+        int32_t entry_index = 0;
+        memcpy(&entry_index, reinterpret_cast<const void*>(at + t::material_parameter::index), sizeof entry_index);
+        if (entry_index == -1) return at;
     }
     return 0;
 }
@@ -319,20 +390,23 @@ ScalarSetIndex next_scalar_set_index = nullptr;
 VectorSet next_vector_set = nullptr;
 void scalar_set(void* material, uint64_t name, float value) {
     next_scalar_set(material, name, value);
+    if (giving || !moment.active || !(moment.parts & kPartMaterials) || !material || !on_game_thread()) return;
     if (const uint64_t kept = value_named(reinterpret_cast<uint64_t>(material), name, true))
         keep_material(material, reinterpret_cast<const void*>(kept), true);
 }
 bool scalar_set_index(void* material, int32_t index, float value) {
     const bool set = next_scalar_set_index(material, index, value);
+    if (!set || giving || !moment.active || !(moment.parts & kPartMaterials) || !material || index < 0 || !on_game_thread()) return set;
     const uint64_t values = reinterpret_cast<uint64_t>(material) + t::material_instance_values::scalars;
     int32_t count = 0;
     uint64_t data = 0;
-    if (set && index >= 0 && game::read(values + t::array::count, count) && index < count && game::read(values + t::array::data, data) && data)
+    if (game::read(values + t::array::count, count) && index < count && game::read(values + t::array::data, data) && data)
         keep_material(material, reinterpret_cast<const void*>(data + uint64_t(index) * t::material_scalar_value::size), true);
     return set;
 }
 void vector_set(void* material, uint64_t name, float r, float g, float b, float a) {
     next_vector_set(material, name, r, g, b, a);
+    if (giving || !moment.active || !(moment.parts & kPartMaterials) || !material || !on_game_thread()) return;
     if (const uint64_t kept = value_named(reinterpret_cast<uint64_t>(material), name, false))
         keep_material(material, reinterpret_cast<const void*>(kept), false);
 }
@@ -358,26 +432,31 @@ void give(MaterialValue& entry, const float value[4]) {
 void materials_present() {
     if (!next_vector || !next_scalar) return;
     const double place = at();
-    for (MaterialValue& entry : materials) {
-        if (!entry.used) continue;
-        if (!entry.weak || game::from_weak_value(entry.weak) != entry.material) {
-            entry.used = false;
-            continue;
-        }
-        const bool between = (moment.parts & kPartMaterials) && entry.pair && entry.to == moment.steps;
-        const float f = between ? place_between(entry.from, entry.to, place) : 1;
-        if (f < 1) {
-            float value[4];
-            for (unsigned i = 0; i < 4; ++i) value[i] = entry.a[i] + (entry.b[i] - entry.a[i]) * f;
-            give(entry, value);
-            entry.sent = f;
-            count(counts.material_blends);
-        } else if (entry.sent < 1) {
-            give(entry, entry.b); // it stopped changing: its renderer copy gets the game's value back
-            entry.sent = 1;
-            count(counts.material_restores);
-        } else if (entry.to + kMaterialForget < moment.steps) {
-            entry.used = false;
+    for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
+        uint64_t m = material_used[w];
+        while (m) {
+            const unsigned idx = w * 64 + first_bit(m);
+            m &= m - 1;
+            MaterialValue& entry = materials[idx];
+            if (!entry.weak || game::from_weak_value(entry.weak) != entry.material) {
+                material_unlink(idx);
+                continue;
+            }
+            const bool between = (moment.parts & kPartMaterials) && entry.pair && entry.to == moment.steps;
+            const float f = between ? place_between(entry.from, entry.to, place) : 1;
+            if (f < 1) {
+                float value[4];
+                for (unsigned i = 0; i < 4; ++i) value[i] = entry.a[i] + (entry.b[i] - entry.a[i]) * f;
+                give(entry, value);
+                entry.sent = f;
+                count(counts.material_blends);
+            } else if (entry.sent < 1) {
+                give(entry, entry.b); // it stopped changing: its renderer copy gets the game's value back
+                entry.sent = 1;
+                count(counts.material_restores);
+            } else if (entry.to + kMaterialForget < moment.steps) {
+                material_unlink(idx);
+            }
         }
     }
 }
@@ -397,7 +476,7 @@ void set_drawing(float f) {
     __atomic_store_n(&drawing_bits, bits, __ATOMIC_RELEASE);
 }
 float drawing() {
-    const uint32_t bits = __atomic_load_n(&drawing_bits, __ATOMIC_ACQUIRE);
+    const uint32_t bits = __atomic_load_n(&drawing_bits, __ATOMIC_RELAXED);
     float f;
     memcpy(&f, &bits, sizeof f);
     return f;
@@ -481,11 +560,10 @@ void on_sprite(NativeFrame& frame) {
     namespace r = t::route_frame::particle_sprite;
     float location[3] = {lane(frame, r::location, 0), lane(frame, r::location, 1), either(frame, r::z)};
     float old[3] = {lane(frame, r::old, 0), lane(frame, r::old, 1), lane(frame, r::old_z, 0)};
-    float shown[3], before[3];
-    for (unsigned i = 0; i < 3; ++i) {
-        const float d = location[i] - old[i];
-        shown[i] = old[i] + d * f, before[i] = shown[i] - d;
-    }
+    const float dx = location[0] - old[0], dy = location[1] - old[1], dz = location[2] - old[2];
+    if (dx == 0 && dy == 0 && dz == 0) return;
+    const float shown[3] = {old[0] + dx * f, old[1] + dy * f, old[2] + dz * f};
+    const float before[3] = {shown[0] - dx, shown[1] - dy, shown[2] - dz};
     if (!finite3(shown) || !finite3(before)) return;
     set_lane(frame, r::location, 0, shown[0]), set_lane(frame, r::location, 1, shown[1]);
     set_either(frame, r::z, shown[2]);
@@ -554,15 +632,15 @@ void on_lone_z(NativeFrame& frame) { mesh_z(frame, lone_h::particle, lone_h::z);
 bool effects_start(TSUCHI_Mod* self, uint64_t (*clock_microseconds)()) {
     microseconds = clock_microseconds;
     uint64_t id = 0;
-    bool all = hook_site(self, t::code_site::instance_drawer_update, &drawer_update, &next_drawer, &id) == TSUCHI_OK;
-    all = hook_site(self, t::code_site::scene_render, &scene_render, &next_render, &id) == TSUCHI_OK && all;
-    all = hook_site(self, t::code_site::material_vector_push, &vector_push, &next_vector, &id) == TSUCHI_OK && all;
-    all = hook_site(self, t::code_site::material_scalar_push, &scalar_push, &next_scalar, &id) == TSUCHI_OK && all;
+    bool all = hook_site(self, t::code_site::instance_drawer_update, &drawer_update, &next_drawer, &id, kHookFast) == TSUCHI_OK;
+    all = hook_site(self, t::code_site::scene_render, &scene_render, &next_render, &id, kHookFast) == TSUCHI_OK && all;
+    all = hook_site(self, t::code_site::material_vector_push, &vector_push, &next_vector, &id, kHookFast) == TSUCHI_OK && all;
+    all = hook_site(self, t::code_site::material_scalar_push, &scalar_push, &next_scalar, &id, kHookFast) == TSUCHI_OK && all;
     // A build whose setters make the push inline names them (same_as on a build where they call the pushes).
     if (t::present(t::code_sites[t::code_site::material_scalar_set.number].address)) {
-        all = hook_site(self, t::code_site::material_scalar_set, &scalar_set, &next_scalar_set, &id) == TSUCHI_OK && all;
-        all = hook_site(self, t::code_site::material_scalar_set_index, &scalar_set_index, &next_scalar_set_index, &id) == TSUCHI_OK && all;
-        all = hook_site(self, t::code_site::material_vector_set, &vector_set, &next_vector_set, &id) == TSUCHI_OK && all;
+        all = hook_site(self, t::code_site::material_scalar_set, &scalar_set, &next_scalar_set, &id, kHookFast) == TSUCHI_OK && all;
+        all = hook_site(self, t::code_site::material_scalar_set_index, &scalar_set_index, &next_scalar_set_index, &id, kHookFast) == TSUCHI_OK && all;
+        all = hook_site(self, t::code_site::material_vector_set, &vector_set, &next_vector_set, &id, kHookFast) == TSUCHI_OK && all;
     }
     // Without the drawing's fraction the particles' routes would have none to go by.
     if (next_render) {
@@ -608,18 +686,54 @@ void effects_present() {
         if (!data || game::read_or<int32_t>(entry.part + t::instanced_mesh::count) != int32_t(entry.count) ||
             !game::readable(data, uint64_t(entry.count) * 64))
             continue;
-        for (uint32_t i = 0; i < entry.count; ++i) {
-            const float* a = entry.before + 16 * i;
-            const float* b = entry.now + 16 * i;
-            Trs from, to, shown;
-            float matrix[16], move = 0;
-            if (!to_trs(a, from) || !to_trs(b, to) || (from.s[0] < 0) != (to.s[0] < 0) || jumped(from.t, to.t, kFarthest / 4, move)) {
-                memcpy(matrix, b, sizeof matrix);
-                count(counts.crowd_held);
-            } else {
-                blend(from, to, f, shown);
-                to_matrix(shown, matrix);
+        if (entry.trs_step != entry.step) {
+            if (!make_trs_room(entry, entry.count)) continue;
+            bool any = false;
+            for (uint32_t i = 0; i < entry.count; ++i) {
+                const float* a = entry.before + 16 * i;
+                const float* b = entry.now + 16 * i;
+                bool same = !memcmp(a, b, 64);
+                if (!same) {
+                    same = true;
+                    for (unsigned k = 0; k < 16; ++k) {
+                        const float d = a[k] > b[k] ? a[k] - b[k] : b[k] - a[k];
+                        const float tol = k >= 12 ? 1e-3f : 1e-5f;
+                        if (!(d <= tol)) {
+                            same = false;
+                            break;
+                        }
+                    }
+                }
+                if (same) {
+                    entry.kind[i] = 0;
+                    continue;
+                }
+                float move = 0;
+                if (!to_trs(a, entry.from_trs[i]) || !to_trs(b, entry.to_trs_buf[i]) ||
+                    (entry.from_trs[i].s[0] < 0) != (entry.to_trs_buf[i].s[0] < 0) ||
+                    jumped(entry.from_trs[i].t, entry.to_trs_buf[i].t, kFarthest / 4, move)) {
+                    entry.kind[i] = 1;
+                } else {
+                    entry.kind[i] = 2;
+                    any = true;
+                }
             }
+            entry.any_blended = any;
+            entry.trs_step = entry.step;
+        }
+        if (!entry.any_blended) continue;
+        for (uint32_t i = 0; i < entry.count; ++i) {
+            const uint8_t kind = entry.kind[i];
+            if (kind == 0) continue;
+            if (kind == 1) {
+                memcpy(reinterpret_cast<void*>(data + 64 * uint64_t(i)), entry.now + 16 * i, 64);
+                count(counts.crowd_held);
+                continue;
+            }
+            Trs shown;
+            float matrix[16];
+            blend(entry.from_trs[i], entry.to_trs_buf[i], f, shown);
+            to_matrix(shown, matrix);
             memcpy(reinterpret_cast<void*>(data + 64 * uint64_t(i)), matrix, sizeof matrix);
         }
         game::write<int32_t>(entry.part + t::instanced_mesh::edits, game::read_or<int32_t>(entry.part + t::instanced_mesh::edits) + 1);
@@ -630,13 +744,19 @@ void effects_present() {
 }
 
 void effects_forget() {
-    for (CrowdPart& entry : crowds) entry.used = false; // its block is kept for the next
+    for (CrowdPart& entry : crowds) entry.used = false, entry.trs_step = 0; // its block is kept for the next
     for (Counter& c : counters) c.used = false;
     counters_step = 0;
-    for (MaterialValue& entry : materials) {
-        if (entry.used && entry.sent < 1 && next_vector && next_scalar && game::from_weak_value(entry.weak) == entry.material)
-            give(entry, entry.b);
-        entry.used = false;
+    for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
+        uint64_t m = material_used[w];
+        while (m) {
+            const unsigned idx = w * 64 + first_bit(m);
+            m &= m - 1;
+            MaterialValue& entry = materials[idx];
+            if (entry.sent < 1 && next_vector && next_scalar && game::from_weak_value(entry.weak) == entry.material)
+                give(entry, entry.b);
+            material_unlink(idx);
+        }
     }
     for (uint64_t& packed : families) __atomic_store_n(&packed, uint64_t(0), __ATOMIC_RELEASE);
 }
@@ -644,7 +764,10 @@ void effects_forget() {
 EffectCounts effect_counts(bool clear) {
     EffectCounts out = counts;
     out.material_values = 0;
-    for (const MaterialValue& entry : materials) out.material_values += entry.used;
+    for (unsigned w = 0; w < kMaterialValues / 64; ++w) {
+        uint64_t m = material_used[w];
+        while (m) m &= m - 1, ++out.material_values;
+    }
     if (clear) counts = {};
     return out;
 }

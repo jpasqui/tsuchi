@@ -99,7 +99,7 @@ VSync is a separate optional boolean in the same file:
 
 With `"vsync": true`, each frame waits for the screen to refresh, so a limit of 120 still
 shows 60 frames a second on a 60 Hz screen. With `"vsync": false`, frames don't wait, and
-the frame limit still applies. Without `vsync`, the game's own setting is used. Eden has a
+the frame limit still applies. Without `vsync`, the game's own setting is used. Lichii has a
 VSync setting of its own, which can add another wait. Deleting `settings.json` goes back
 to 30 frames a second and the game's own VSync setting.
 
@@ -115,6 +115,26 @@ the SD card in a folder on the computer. If Tsuchi can't write to the SD card, t
 in the game's save folder at `tsuchi/tsuchi.log` instead. The log shows the frame limit and
 VSync choice apart from the frames actually drawn each second. Those counts aren't the
 screen's own refreshes.
+
+### Performance settings
+
+These four switches in `settings.json` default to `true`. To diagnose a slowdown
+or a visual glitch, change one at a time and compare the same scene.
+
+| Setting | What `false` does |
+| --- | --- |
+| `fast_boot` | Lets the game preload shaders during startup. Deferring them can shift work to their first use. |
+| `fast_loading` | Leaves the game's streaming, cleanup and effect pool defaults alone. |
+| `gpu_optimizations` | Uses the game's buffer update and creation paths. These optimizations apply only to supported Switch 1 builds. |
+| `frame_pacing` | Skips the extra wait that spaces intermediate pictures at 60 and 120 FPS. The cap, VSync and interpolation still apply. |
+
+Restart the game after changing the first three switches. The presenter checks
+`frame_pacing` again during play if it can read the updated file. For example,
+to isolate frame pacing while keeping a 120 FPS limit, use this configuration.
+
+```json
+{"frame_limit": 120, "vsync": false, "frame_pacing": false, "presenter_log": true}
+```
 
 ## Update
 

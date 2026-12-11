@@ -51,6 +51,8 @@ void names() {
     CHECK(text_of(astral) == "A\xF0\x9F\x8C\xB1");
     CHECK(name_is(plain, "Bulborb") && !name_is(plain, "Bulbor") && !name_is(plain, "Bulborbs") && !name_is(plain, nullptr));
     CHECK(name_is(numbered, "Onion_3") && !name_is(numbered, "Onion"));
+    CHECK(name_is(wide, "Pikmin\xC3\xA9\xE6\x97\xA5") && !name_is(wide, "Pikmin"));
+    CHECK(name_is(astral, "A\xF0\x9F\x8C\xB1") && !name_is(astral, "A"));
 
     // A buffer that is too small is refused, with the size it takes. Nothing is cut short.
     char small[4] = "zzz";
@@ -194,6 +196,16 @@ void classes() {
     fake::set_super(loop_a, loop_b);
     fake::set_super(loop_b, loop_a);
     CHECK(!is_a(fake::object(u"looper", loop_a), treasures));
+
+    // is_a resolves through the object's class chain without scanning unrelated objects.
+    ClassRef cold_missing{"NotLoadedYet"}, cold_actor{"Actor"};
+    fake::measured_read_address = nugget + fake::t::object::name;
+    fake::measured_reads = 0;
+    CHECK(!is_a(red, cold_missing) && cold_missing.found == 0);
+    CHECK(is_a(red, cold_actor) && cold_actor.found == actor);
+    CHECK(fake::measured_reads == 0);
+    CHECK(find_class(cold_missing) == 0 && fake::measured_reads > 0);
+    fake::measured_read_address = 0;
 }
 
 float doubled(float value) { return value * 2; }

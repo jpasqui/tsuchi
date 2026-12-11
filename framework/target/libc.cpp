@@ -1,39 +1,141 @@
-// The C library routines declared in include/string.h. The loops go through
-// volatile pointers so the compiler does not turn them back into calls to
-// themselves.
+// The C library routines declared in include/string.h. Marked no_builtin so
+// clang never lowers the word/byte loops back into recursive calls to themselves.
+#include <stdint.h>
 #include <string.h>
+
+#if defined(__clang__)
+#define TSUCHI_NO_BUILTIN __attribute__((no_builtin("memcpy", "memmove", "memset", "memcmp")))
+#else
+#define TSUCHI_NO_BUILTIN
+#endif
+
+namespace {
+
+// Unaligned load/store helpers that compile to single AArch64 ldr/str instructions
+// without violating strict aliasing.
+struct __attribute__((packed, may_alias)) U64 { uint64_t v; };
+struct __attribute__((packed, may_alias)) U32 { uint32_t v; };
+
+inline uint64_t load64(const unsigned char* p) { return reinterpret_cast<const U64*>(p)->v; }
+inline void store64(unsigned char* p, uint64_t v) { reinterpret_cast<U64*>(p)->v = v; }
+inline uint32_t load32(const unsigned char* p) { return reinterpret_cast<const U32*>(p)->v; }
+inline void store32(unsigned char* p, uint32_t v) { reinterpret_cast<U32*>(p)->v = v; }
+
+} // namespace
 
 extern "C" {
 
-void* memcpy(void* to, const void* from, size_t bytes) {
-    auto* out = static_cast<volatile unsigned char*>(to);
-    auto* in = static_cast<const volatile unsigned char*>(from);
-    for (size_t i = 0; i < bytes; ++i) out[i] = in[i];
+TSUCHI_NO_BUILTIN void* memcpy(void* to, const void* from, size_t bytes) {
+    auto* out = static_cast<unsigned char*>(to);
+    auto* in = static_cast<const unsigned char*>(from);
+    while (bytes >= 32) {
+        const uint64_t a = load64(in);
+        const uint64_t b = load64(in + 8);
+        const uint64_t c = load64(in + 16);
+        const uint64_t d = load64(in + 24);
+        store64(out, a);
+        store64(out + 8, b);
+        store64(out + 16, c);
+        store64(out + 24, d);
+        in += 32;
+        out += 32;
+        bytes -= 32;
+    }
+    while (bytes >= 8) {
+        store64(out, load64(in));
+        in += 8;
+        out += 8;
+        bytes -= 8;
+    }
+    if (bytes >= 4) {
+        store32(out, load32(in));
+        in += 4;
+        out += 4;
+        bytes -= 4;
+    }
+    while (bytes--) *out++ = *in++;
     return to;
 }
 
-void* memmove(void* to, const void* from, size_t bytes) {
-    auto* out = static_cast<volatile unsigned char*>(to);
-    auto* in = static_cast<const volatile unsigned char*>(from);
-    if (out < in) {
-        for (size_t i = 0; i < bytes; ++i) out[i] = in[i];
+TSUCHI_NO_BUILTIN void* memmove(void* to, const void* from, size_t bytes) {
+    auto* out = static_cast<unsigned char*>(to);
+    auto* in = static_cast<const unsigned char*>(from);
+    if (out == in || !bytes) return to;
+    if (out < in || out >= in + bytes) {
+        while (bytes >= 32) {
+            const uint64_t a = load64(in);
+            const uint64_t b = load64(in + 8);
+            const uint64_t c = load64(in + 16);
+            const uint64_t d = load64(in + 24);
+            store64(out, a);
+            store64(out + 8, b);
+            store64(out + 16, c);
+            store64(out + 24, d);
+            in += 32;
+            out += 32;
+            bytes -= 32;
+        }
+        while (bytes >= 8) {
+            store64(out, load64(in));
+            in += 8;
+            out += 8;
+            bytes -= 8;
+        }
+        while (bytes--) *out++ = *in++;
     } else {
-        for (size_t i = bytes; i-- > 0;) out[i] = in[i];
+        out += bytes;
+        in += bytes;
+        while (bytes >= 8) {
+            out -= 8;
+            in -= 8;
+            store64(out, load64(in));
+            bytes -= 8;
+        }
+        while (bytes--) *--out = *--in;
     }
     return to;
 }
 
-void* memset(void* to, int value, size_t bytes) {
-    auto* out = static_cast<volatile unsigned char*>(to);
-    for (size_t i = 0; i < bytes; ++i) out[i] = static_cast<unsigned char>(value);
+TSUCHI_NO_BUILTIN void* memset(void* to, int value, size_t bytes) {
+    auto* out = static_cast<unsigned char*>(to);
+    const unsigned char b = static_cast<unsigned char>(value);
+    const uint64_t w = uint64_t(b) * 0x0101010101010101ull;
+    while (bytes >= 32) {
+        store64(out, w);
+        store64(out + 8, w);
+        store64(out + 16, w);
+        store64(out + 24, w);
+        out += 32;
+        bytes -= 32;
+    }
+    while (bytes >= 8) {
+        store64(out, w);
+        out += 8;
+        bytes -= 8;
+    }
+    while (bytes--) *out++ = b;
     return to;
 }
 
-int memcmp(const void* a, const void* b, size_t bytes) {
-    auto* x = static_cast<const volatile unsigned char*>(a);
-    auto* y = static_cast<const volatile unsigned char*>(b);
-    for (size_t i = 0; i < bytes; ++i) {
-        const int difference = int(x[i]) - int(y[i]);
+TSUCHI_NO_BUILTIN int memcmp(const void* a, const void* b, size_t bytes) {
+    auto* x = static_cast<const unsigned char*>(a);
+    auto* y = static_cast<const unsigned char*>(b);
+    while (bytes >= 32) {
+        if ((load64(x) ^ load64(y)) | (load64(x + 8) ^ load64(y + 8)) |
+            (load64(x + 16) ^ load64(y + 16)) | (load64(x + 24) ^ load64(y + 24)))
+            break;
+        x += 32;
+        y += 32;
+        bytes -= 32;
+    }
+    while (bytes >= 8) {
+        if (load64(x) != load64(y)) break;
+        x += 8;
+        y += 8;
+        bytes -= 8;
+    }
+    while (bytes--) {
+        const int difference = int(*x++) - int(*y++);
         if (difference) return difference;
     }
     return 0;

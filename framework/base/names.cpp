@@ -113,6 +113,28 @@ TSUCHI_Result name_into(Name name, char* buffer, uint64_t capacity, uint64_t* ne
 
 bool name_is(Name name, const char* text) {
     if (!text) return false;
+    Stored stored;
+    if (!find(name, stored)) return false;
+    if (!name.number) {
+        size_t length = 0;
+        bool ascii = true;
+        for (; text[length]; ++length) {
+            if (uint8_t(text[length]) >= 0x80) ascii = false;
+        }
+        if (ascii) {
+            if (length != stored.length) return false;
+            if (!stored.wide) {
+                return !memcmp(reinterpret_cast<const void*>(stored.text), text, length);
+            }
+            const auto* bytes = reinterpret_cast<const uint8_t*>(stored.text);
+            for (size_t i = 0; i < length; ++i) {
+                uint16_t unit = 0;
+                memcpy(&unit, bytes + 2 * i, sizeof unit);
+                if (unit != uint8_t(text[i])) return false;
+            }
+            return true;
+        }
+    }
     char buffer[kNameBytes];
     return name_text(name, buffer, sizeof buffer) && !strcmp(buffer, text);
 }
