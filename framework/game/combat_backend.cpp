@@ -3,6 +3,7 @@
 #include "combat_service.h"
 #include "life.h"
 #include "objects.h"
+#include "parts.h"
 #include "pikmin.h"
 #include "services.h"
 #include "suspend.h"
@@ -32,8 +33,9 @@ TSUCHI_Result set_life(TSUCHI_Actor actor, float life, TSUCHI_LifeFlags flags) {
 }
 
 TSUCHI_Result damage(TSUCHI_Actor victim, float amount, TSUCHI_AttackKind kind, TSUCHI_Actor attacker) {
-    const uint64_t target = actor_of(victim), by = attacker.id ? actor_of(attacker) : 0;
+    const uint64_t target = game::from_handle(victim.id), by = attacker.id ? actor_of(attacker) : 0;
     if (!target || (attacker.id && !by)) return TSUCHI_NOT_FOUND;
+    if (!game::is_game_actor(target)) return game::is_engine_actor(target) ? TSUCHI_UNSUPPORTED : TSUCHI_NOT_FOUND;
     if (amount < 0) return TSUCHI_INVALID;
     return game::send_hit(target, by, amount, uint32_t(kind));
 }

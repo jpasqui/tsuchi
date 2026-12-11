@@ -3505,6 +3505,11 @@ void fighting() {
     // What cannot be: an actor that takes no hits, an attacker that is gone, less than nothing.
     const TSUCHI_Actor gone = handle(ghost);
     fake::destroy(ghost);
+    const uint64_t light = fake::engine_object(u"LevelLight", actor_base_class, 0x100);
+    const TSUCHI_Actor scenery = handle(light);
+    CHECK(fight.damage(mod, scenery, 1, TSUCHI_ATTACK_KIND_NORMAL, {}) == TSUCHI_UNSUPPORTED);
+    fake::destroy(light);
+    CHECK(fight.damage(mod, scenery, 1, TSUCHI_ATTACK_KIND_NORMAL, {}) == TSUCHI_NOT_FOUND);
     CHECK(fight.damage(mod, handle(w.rock), 1, TSUCHI_ATTACK_KIND_NORMAL, TSUCHI_Actor{}) == TSUCHI_UNSUPPORTED && fight.damage(mod, handle(ogre), 1, TSUCHI_ATTACK_KIND_NORMAL, gone) == TSUCHI_NOT_FOUND &&
           fight.damage(mod, gone, 1, TSUCHI_ATTACK_KIND_NORMAL, TSUCHI_Actor{}) == TSUCHI_NOT_FOUND && fight.damage(mod, handle(ogre), -1, TSUCHI_ATTACK_KIND_NORMAL, TSUCHI_Actor{}) == TSUCHI_INVALID);
     CHECK(posted.size() == 2);
