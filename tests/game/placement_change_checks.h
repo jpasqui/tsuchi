@@ -38,6 +38,12 @@
     array_of(level + t::engine_level::actors, {playing});
     keeper = keeper_of(0, true);
     enter(cave);
+    CHECK(tsuchi::placement_row_matches(cave, "/G/C/Objects", 0x7001));
+    CHECK(!tsuchi::placement_row_matches(cave, "/G/C/Teki", 0x7001));
+    const uint64_t duplicate = fake::get<uint64_t>(teki + kRowsAt) + g::placement;
+    fake::put<uint64_t>(duplicate, 0x7001);
+    CHECK(!tsuchi::placement_row_matches(cave, "/G/C/Objects", 0x7001));
+    fake::put<uint64_t>(duplicate, 0x7101);
     // The bytes of both lists as the asset holds them, to see that no read writes them.
     const auto bytes_of = [&](uint64_t asset) {
         const uint64_t data = fake::get<uint64_t>(asset + kRowsAt);

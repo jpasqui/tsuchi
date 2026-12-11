@@ -5,14 +5,15 @@ description: Declare a type and hold a creature in a captain's squad.
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-Declare the type under `content.squad` in your manifest. Give the type a short
+Declare the type inside a `squad` entry under `add` in your manifest. Give the type a short
 name and a display name. For example, a mod named `example.groinks` can declare
 `groink`, which you then name as `example.groinks:groink` in code.
 
 ```json
 {
-  "content": {
-    "squad": {
+  "add": {
+    "types": {
+      "kind": "squad",
       "groink": {
         "display_name": "Groinks",
         "icon": "/Game/Groink/UI/T_Groink.T_Groink"

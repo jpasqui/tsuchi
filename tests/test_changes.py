@@ -1,4 +1,6 @@
 """Host stand-in checks for the unified declarative change applier (`changes` service)."""
+import json
+import re
 import shutil
 import sys
 import unittest
@@ -42,7 +44,22 @@ class Changes(unittest.TestCase):
         ]
         command += ['-Xlinker', '/OPT:REF'] if sys.platform == 'win32' else ['-Wl,--gc-sections']
         run(command)
-        result = run([binary])
+        # Pass the public examples through discovery and the real add/change translators.
+        # The host fixture stubs the domain backends, so no game files are needed.
+        examples = []
+        legacy = {'maps', 'new_maps', 'new_stages', 'new_caves', 'content',
+                  'tables', 'text', 'shaders', 'academy_schedule'}
+        for page in sorted((ROOT / 'site/src/content/docs/develop').glob('*.md*')):
+            for block in re.findall(r'```json[^\n]*\n(.*?)```', page.read_text(encoding='utf-8'), re.S):
+                if not re.search(r'^\s*"(?:add|change|' + '|'.join(legacy) + r')"\s*:', block, re.M):
+                    continue
+                obj = json.loads(block if block.lstrip().startswith('{') else '{' + block + '}')
+                self.assertFalse(legacy.intersection(obj), page)
+                sections = {key: obj[key] for key in ('add', 'change') if key in obj}
+                if sections:
+                    examples.append(',' + json.dumps(sections, separators=(',', ':'))[1:-1])
+        self.assertGreaterEqual(len(examples), 18)
+        result = run([binary, *examples])
         self.assertIn('Unified manifest checks passed', result.stdout)
 
 

@@ -13,7 +13,7 @@ To follow along, you'll need a mod with a manifest. If you don't have one yet, s
 
 ## Manifest
 
-To replace text without writing any code, add a `text` key to your manifest with the
+To replace text without writing any code, add a `change` entry to your manifest with the
 namespace, the key, and your new text:
 
 ```json title="mod.json"
@@ -21,9 +21,15 @@ namespace, the key, and your new text:
   "id": "olimar.renames",
   "name": "Field Names",
   "version": "1.0.0",
-  "text": {
-    "GenseiName": {"KOCHAPPY": "Wee Bulborb"}
-  }
+  "change": [
+    {
+      "target": {
+        "text": "GenseiName",
+        "key": "KOCHAPPY"
+      },
+      "set": "Wee Bulborb"
+    }
+  ]
 }
 ```
 

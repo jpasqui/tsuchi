@@ -255,6 +255,19 @@ void put_move(uint64_t row, const Json& move) {
     }
 }
 
+bool generator_rows(uint64_t asset, Array& rows, game::Place& place, uint64_t& row_type) {
+    const uint64_t type = game::type_of(asset);
+    game::Place first{};
+    if (game::find_place(type, asset, "ActorGeneratorList", place) != TSUCHI_OK) return false;
+    rows = array_at(place.address);
+    uint64_t base = 0;
+    if (!readable_array(rows, g::size, kMostRows) ||
+        (rows.count && (game::find_place(type, asset, "ActorGeneratorList[0]", first) != TSUCHI_OK || game::struct_at(first, row_type, base) != TSUCHI_OK ||
+                        read_or<int32_t>(row_type + t::struct_type::bytes) != int32_t(g::size))))
+        return false;
+    return true;
+}
+
 // Sets out one list for the read: each part's changes to it, the later mod's where two change one row.
 void set_out(Read& read, uint64_t asset) {
     for (uint32_t i = 0; i < read.lists.count; ++i)
@@ -277,15 +290,10 @@ void set_out(Read& read, uint64_t asset) {
         }
         changers.clear();
     };
-    const uint64_t type = game::type_of(asset);
-    game::Place place{}, first{};
-    if (game::find_place(type, asset, "ActorGeneratorList", place) != TSUCHI_OK) return refuse_all("it is not laid out as the game's placement lists are");
-    const Array rows = array_at(place.address);
-    uint64_t row_type = 0, base = 0;
-    if (!readable_array(rows, g::size, kMostRows) ||
-        (rows.count && (game::find_place(type, asset, "ActorGeneratorList[0]", first) != TSUCHI_OK || game::struct_at(first, row_type, base) != TSUCHI_OK ||
-                        read_or<int32_t>(row_type + t::struct_type::bytes) != int32_t(g::size))))
-        return refuse_all("it is not laid out as the game's placement lists are");
+    Array rows{};
+    game::Place place{};
+    uint64_t row_type = 0;
+    if (!generator_rows(asset, rows, place, row_type)) return refuse_all("it is not laid out as the game's placement lists are");
     const auto row_at = [&](int32_t i) { return rows.data + uint64_t(i) * g::size; };
     const auto has = [&](uint64_t number) {
         for (int32_t i = 0; i < rows.count; ++i)
@@ -564,6 +572,40 @@ bool on_restore(void* keeper, void* world, uint32_t mode) {
 }
 
 } // namespace
+
+// Keeper slots carry only the number. Require an unambiguous origin in this world's loaded lists.
+bool placement_row_matches(uint64_t world, const char* package, uint64_t number) {
+    const uint64_t lists = world ? lists_of(world) : 0;
+    if (!lists || !package) return false;
+    const Array outer = array_at(lists);
+    if (!readable_array(outer, 8, kMostLists)) return false;
+    bool matched = false;
+    for (int32_t i = 0; i < outer.count; ++i) {
+        const uint64_t held = read_or<uint64_t>(outer.data + uint64_t(i) * 8);
+        game::Place place{};
+        if (!held || game::find_place(game::type_of(held), held, "AssetList", place) != TSUCHI_OK) return false;
+        const Array inner = array_at(place.address);
+        if (!readable_array(inner, 8, kMostLists)) return false;
+        for (int32_t j = 0; j < inner.count; ++j) {
+            const uint64_t asset = read_or<uint64_t>(inner.data + uint64_t(j) * 8);
+            Array rows{};
+            game::Place field{};
+            uint64_t row_type = 0;
+            if (!asset || !generator_rows(asset, rows, field, row_type)) return false;
+            for (int32_t r = 0; r < rows.count; ++r) {
+                uint64_t id = 0;
+                if (!game::read(rows.data + uint64_t(r) * g::size + g::placement, id)) return false;
+                if (id != number) continue;
+                char name[game::kNameBytes];
+                const uint64_t root = package_of(asset);
+                if (matched || !root || !game::name_text(game::name_of(root), name, sizeof name) ||
+                    !content_path::same(package, name)) return false;
+                matched = true;
+            }
+        }
+    }
+    return matched;
+}
 
 bool placement_changes_well_formed(const Json& entry, Text& wrong) {
     const Json* lists = entry.find("placement_changes");

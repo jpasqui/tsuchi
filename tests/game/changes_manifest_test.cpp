@@ -40,11 +40,18 @@ void install(const char* id, const char* body) {
 
 bool ok_form(const Json&, Text&) { return true; }
 
+bool grouped_fields = false;
 TSUCHI_Result rec_maps(TSUCHI_Mod*, const Json& tree, Text&) {
     log_events.push_back("early:maps");
     // Count how many map entries were synthesized and whether both levels and changes are merged.
     if (tree.kind == Json::Kind::list && tree.count == 1 && tree.first) {
         const Json& e = *tree.first;
+        const Json* fields = &e;
+        for (const char* key : {"changes", "levels", "PersistentLevel", "set", "Lamp"})
+            fields = fields ? fields->find(key) : nullptr;
+        grouped_fields = fields && fields->count == 2 && fields->find("Bulb.Intensity") &&
+            fields->find("Bulb.Intensity")->number == 3 && fields->find("Base.Scale") &&
+            fields->find("Base.Scale")->number == 2;
         last_maps_json = std::string("count=1") +
             (e.find("levels") ? "+levels" : "") +
             (e.find("changes") ? "+changes" : "") +
@@ -119,7 +126,7 @@ TSUCHI_Result read_file_part(const char*, uint64_t, void*, uint64_t, uint64_t&) 
 } // namespace game
 } // namespace tsuchi
 
-int main() {
+int main(int argc, char** argv) {
     set_allocator({std::malloc, std::free});
     mods_start();
     changes_manifest_start();
@@ -133,6 +140,18 @@ int main() {
     register_manifest_backend(ManifestDomain::tables, {ok_form, rec_tables});
     register_manifest_backend(ManifestDomain::text, {ok_form, rec_text});
     register_manifest_backend(ManifestDomain::academy, {ok_form, rec_academy});
+
+    for (int i = 1; i < argc; ++i) {
+        files.clear();
+        install("guide.mod", argv[i]);
+        CHECK(find_mods() == TSUCHI_OK);
+        const ModRecord* rec = find_mod("guide.mod");
+        if (!rec || rec->state != ModState::ready) {
+            std::printf("Rejected example %s\n", argv[i]);
+            ++failures;
+        }
+        forget_mods();
+    }
 
     // 1. ALL NINE legacy top-level keys must be strictly rejected (no compatibility layer).
     const char* const legacy[] = {
@@ -148,6 +167,27 @@ int main() {
         CHECK(rec && rec->state == ModState::blocked);
         const std::string expected = std::string("mod.json has a key the framework does not know: ") + key;
         CHECK(std::string(problem_of("leg.mod")) == expected);
+        forget_mods();
+    }
+
+    {
+        files.clear();
+        log_events.clear();
+        install("remove.mod", R"(,"change":[{"target":{"map":"/G/Area001_P","actor":"Lamp","component":"Bulb"},"remove":true}])");
+        CHECK(find_mods() == TSUCHI_OK);
+        CHECK(find_mod("remove.mod")->state == ModState::blocked);
+        prepare_mods();
+        CHECK(log_events.empty());
+        forget_mods();
+        files.clear();
+        install("fields.mod", R"(,"change":[)"
+            R"({"target":{"map":"/G/Area001_P","actor":"Lamp","component":"Bulb"},"set":{"Intensity":1}},)"
+            R"({"target":{"map":"/G/Area001_P","actor":"Lamp","component":"Base"},"set":{"Scale":2}},)"
+            R"({"target":{"map":"/G/Area001_P","actor":"Lamp"},"set":{"Bulb.Intensity":3}}])");
+        CHECK(find_mods() == TSUCHI_OK);
+        CHECK(find_mod("fields.mod")->state == ModState::ready);
+        prepare_mods();
+        CHECK(grouped_fields);
         forget_mods();
     }
 

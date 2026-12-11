@@ -20,6 +20,8 @@ struct PlacementChangeCounts {
     uint32_t worlds_unknown;       // times the game built a map from lists whose world could not be found
 };
 
+bool placement_row_matches(uint64_t world, const char* package, uint64_t number);
+
 // Whether the "placement_changes" of an entry is written as it should be. `wrong` says what is not.
 bool placement_changes_well_formed(const Json& entry, Text& wrong);
 // Wraps the game's two readers of a map's placement lists. False when the framework's patch does not have them.

@@ -20,11 +20,20 @@ Before you start, [create your mod](/develop/first-mod/).
 ## Manifest
 
 Put the schedule file in your mod's folder and give its relative path in
-`academy_schedule`. Set `game` to the Switch 2 Edition, as no other build has the Academy:
+a `change` entry for the Academy schedule. Set `game` to the Switch 2 Edition, as no other build has the Academy:
 
 ```json
-"game": ["sw2"],
-"academy_schedule": "schedule.json"
+"game": [
+  "sw2"
+],
+"change": [
+  {
+    "target": {
+      "schedule": "academy"
+    },
+    "file": "schedule.json"
+  }
+]
 ```
 
 Only one mod can supply the schedule at a time. A second one that tries won't start.
@@ -86,17 +95,21 @@ load.
 
 Each exam period has six courses. They are rows `Test_00` to `Test_11` of the Academy's
 course table, and the courses are the entries of `CourseData`. Change them with
-[`tables`](/develop/change-tables/), like any other table:
+[a table change](/develop/change-tables/), like any other table:
 
 ```json
-"tables": {
-  "/Game/Carrot4/UI/OutGame/Dandori/DataTable/DT_DDKTestCourseInfo.DT_DDKTestCourseInfo": {
-    "Test_00": {
+"change": [
+  {
+    "target": {
+      "table": "/Game/Carrot4/UI/OutGame/Dandori/DataTable/DT_DDKTestCourseInfo.DT_DDKTestCourseInfo",
+      "row": "Test_00"
+    },
+    "set": {
       "CourseData[0].LevelName": "DDKCave039_Mode0_F00",
       "CourseData[0].CollectRank.Copper": 50
     }
   }
-}
+]
 ```
 
 `Test_00` is Exam 1, and `CourseData[0]` to `CourseData[5]` are Elementary A, Advanced A,

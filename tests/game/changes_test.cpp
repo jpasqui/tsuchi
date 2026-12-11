@@ -49,6 +49,8 @@ std::vector<void (*)(uint64_t, uint64_t)> entered_cbs;
 std::vector<void (*)(uint64_t, uint64_t, tsuchi::ActorLeft)> left_cbs;
 
 uint64_t current_world = 0;
+void (*on_material_set)() = nullptr;
+const char* loaded_package = "/Game/Carrot4/Maps/AP_Cave000";
 uint64_t fake_framework = 0;
 uint32_t render_dirty_calls = 0;
 uint32_t presenter_cuts = 0;
@@ -170,6 +172,9 @@ void set_backend(const Backend*) {}
 }
 
 namespace tsuchi {
+bool placement_row_matches(uint64_t world, const char* package, uint64_t number) {
+    return world == current_world && number == 17179869268ull && !strcmp(package, loaded_package);
+}
 
 TSUCHI_Host make_host() {
     TSUCHI_Host h{};
@@ -235,6 +240,7 @@ uint64_t slot_override(uint64_t part, uint32_t slot) { return get_slot_mat(part,
 bool set_slot_material(uint64_t part, uint32_t slot, uint64_t mat) {
     ++set_material_calls;
     put_slot_mat(part, slot, mat);
+    if (on_material_set) on_material_set();
     return true;
 }
 bool material_overrides(uint64_t part, uint64_t& data, uint32_t& count) {
@@ -885,6 +891,11 @@ int main() {
     {
         generator_spawns = 0;
         destroy_actor_calls = 0;
+        const char* unrelated = R"({"change":[{"target":{"placements":"/Game/Unrelated/OtherMap","row":"17179869268"},"remove":true}]})";
+        TSUCHI_ChangeSet other{};
+        CHECK(svc->apply(mod_a, unrelated, true, &other) == TSUCHI_OK);
+        CHECK(svc->withdraw(mod_a, other) == TSUCHI_OK);
+        CHECK(!destroy_actor_calls && !generator_spawns);
         const char* def =
             "{\"change\": [{\"target\": {\"placements\": \"/Game/Carrot4/Maps/AP_Cave000\", \"row\": \"17179869268\"},"
             " \"set\": {\"RelativeLocation\": {\"X\": 555.0, \"Y\": -25.0, \"Z\": 10.0}}}]}";
@@ -900,6 +911,77 @@ int main() {
         CHECK(generator_spawns == 2);
         memcpy(loc, reinterpret_cast<void*>(w.gen_slot + g::transform + x::translation), sizeof loc);
         CHECK(loc[0] == 100.0f && loc[1] == 200.0f && loc[2] == 0.0f);
+
+        // A new world reuses the number in a different package. Neither replay nor
+        // withdrawal before the frame callback may touch that world's actors.
+        for (bool replay : {false, true}) {
+            CHECK(svc->apply(mod_a, def, true, &cs) == TSUCHI_OK);
+            CHECK(fake::get<float>(w.gen_slot + g::transform + x::translation) == 555.0f);
+            const auto spawned = generator_spawns, destroyed = destroy_actor_calls;
+            w.build_world();
+            loaded_package = "/Game/Unrelated/OtherMap";
+            if (replay) step_all_frames();
+            CHECK(svc->withdraw(mod_a, cs) == TSUCHI_OK);
+            CHECK(generator_spawns == spawned && destroy_actor_calls == destroyed);
+            CHECK(fake::get<float>(w.gen_slot + g::transform + x::translation) == 100.0f);
+            loaded_package = "/Game/Carrot4/Maps/AP_Cave000";
+        }
+    }
+
+    const char* hide = R"({"change":[{"target":{"map":"/Game/Carrot4/Maps/Cave000_F00_P","level":"Cave000_F00_GameArea","actor":"CMA_T02_CP_1x1_3"},"remove":true}]})";
+    for (bool reverse : {false, true}) {
+        TSUCHI_ChangeSet a{}, b{};
+        CHECK(svc->apply(mod_a, hide, true, &a) == TSUCHI_OK);
+        CHECK(svc->apply(mod_b, hide, true, &b) == TSUCHI_OK);
+        CHECK(svc->withdraw(reverse ? mod_b : mod_a, reverse ? b : a) == TSUCHI_OK);
+        CHECK(flags_of(w.actor1).hidden && !flags_of(w.actor1).collision && !flags_of(w.actor1).tick);
+        CHECK(svc->withdraw(reverse ? mod_a : mod_b, reverse ? a : b) == TSUCHI_OK);
+        CHECK(!flags_of(w.actor1).hidden && flags_of(w.actor1).collision && flags_of(w.actor1).tick);
+    }
+
+    // A setter starts another batch during restoration and forces the originals list to grow.
+    {
+        static TSUCHI_ChangeSet nested{};
+        TSUCHI_ChangeSet outer{};
+        const char* def = R"({"change":[{"target":{"map":"/Game/Carrot4/Maps/Cave000_F00_P","level":"Cave000_F00_GameArea","actor":"CMA_T02_CP_1x1_3","component":"StaticMeshComponent0"},"set":{"OverrideMaterials[0]":"/Game/Mods/test/M_Red.M_Red"}}]})";
+        CHECK(svc->apply(mod_a, def, true, &outer) == TSUCHI_OK);
+        on_material_set = [] {
+            on_material_set = nullptr;
+            std::string body = R"({"change":[{"target":{"map":"/Game/Carrot4/Maps/Cave000_F00_P","level":"Cave000_F00_GameArea","actor":"CMA_T02_CP_1x1_3","component":"StaticMeshComponent0"},"set":{)";
+            for (unsigned i = 1; i <= 64; ++i) {
+                if (i > 1) body += ",";
+                body += "\"OverrideMaterials[" + std::to_string(i) + "]\":\"/Game/Mods/test/M_Blue.M_Blue\"";
+            }
+            body += "}}]}";
+            CHECK(svc->apply(mod_b, body.c_str(), true, &nested) == TSUCHI_OK);
+        };
+        CHECK(svc->withdraw(mod_a, outer) == TSUCHI_OK);
+        CHECK(!on_material_set && !get_slot_mat(w.root1, 0) && get_slot_mat(w.root1, 64) == w.mat_b);
+        CHECK(svc->withdraw(mod_b, nested) == TSUCHI_OK);
+        for (unsigned i = 1; i <= 64; ++i) CHECK(!get_slot_mat(w.root1, i));
+    }
+
+    {
+        const char* seven = R"({"change":[{"target":{"map":"/Game/Carrot4/Maps/Cave000_F00_P","level":"Cave000_F00_GameArea","actor":"CMA_T02_CP_1x1_3"},"set":{"CustomTimeDilation":7}}]})";
+        const char* eight = R"({"change":[{"target":{"map":"/Game/Carrot4/Maps/Cave000_F00_P","level":"Cave000_F00_GameArea","actor":"CMA_T02_CP_1x1_3"},"set":{"CustomTimeDilation":8}}]})";
+        TSUCHI_ChangeSet a{}, b{}, c{};
+        CHECK(svc->apply(mod_a, seven, true, &b) == TSUCHI_OK);
+        w.build_world();
+        CHECK(svc->apply(mod_b, hide, true, &a) == TSUCHI_OK);
+        CHECK(fake::get<float>(w.actor1 + 0x20C) == 7.0f);
+        CHECK(svc->withdraw(mod_b, a) == TSUCHI_OK);
+        CHECK(svc->withdraw(mod_a, b) == TSUCHI_OK);
+
+        CHECK(svc->apply(mod_a, hide, true, &a) == TSUCHI_OK);
+        CHECK(svc->apply(mod_a, seven, true, &b) == TSUCHI_OK);
+        CHECK(svc->apply(mod_a, eight, true, &c) == TSUCHI_OK);
+        CHECK(svc->withdraw(mod_a, a) == TSUCHI_OK);
+        w.build_world();
+        step_all_frames();
+        CHECK(fake::get<float>(w.actor1 + 0x20C) == 8.0f);
+        CHECK(svc->withdraw(mod_a, c) == TSUCHI_OK);
+        CHECK(fake::get<float>(w.actor1 + 0x20C) == 7.0f);
+        CHECK(svc->withdraw(mod_a, b) == TSUCHI_OK);
     }
 
     // ---- 7. DataTable + Text targets + Map reload replay -------------------------------------------
@@ -919,13 +1001,14 @@ int main() {
         CHECK(text_store.size() == 1 && text_store[0].value == "Live Edited");
         CHECK(table_store.size() == 1 && table_store[0].num == 42.0);
 
+        const auto replays = tsuchi::changes_stats().reload_replays;
         // Simulate map reload: new world instance for same map path
         w.build_world();
         CHECK(fake::get<float>(w.actor1 + 0x20C) == 1.0f);
         step_all_frames();
         // Active batch automatically re-applied to the reloaded world!
         CHECK(fake::get<float>(w.actor1 + 0x20C) == 7.0f);
-        CHECK(tsuchi::changes_stats().reload_replays == 1);
+        CHECK(tsuchi::changes_stats().reload_replays == replays + 1);
 
         // Explicit withdraw restores actor, text, and table overrides immediately
         CHECK(svc->withdraw(mod_a, cs) == TSUCHI_OK);
@@ -936,7 +1019,13 @@ int main() {
         // Re-apply and verify mod_stop automatically withdraws active world batches
         CHECK(svc->apply(mod_a, "{\"change\": [{\"target\": {\"map\": \"/Game/Carrot4/Maps/Cave000_F00_P\", \"level\": \"Cave000_F00_GameArea\", \"actor\": \"CMA_T02_CP_1x1_3\"}, \"set\": {\"CustomTimeDilation\": 9.0}}]}", true, &cs) == TSUCHI_OK);
         CHECK(fake::get<float>(w.actor1 + 0x20C) == 9.0f);
+        TSUCHI_ChangeSet first{}, second{};
+        CHECK(svc->apply(mod_a, hide, true, &first) == TSUCHI_OK);
+        CHECK(svc->apply(mod_b, hide, true, &second) == TSUCHI_OK);
         tsuchi::mod_stop(mod_a);
+        CHECK(flags_of(w.actor1).hidden);
+        CHECK(svc->withdraw(mod_b, second) == TSUCHI_OK);
+        CHECK(!flags_of(w.actor1).hidden && flags_of(w.actor1).collision && flags_of(w.actor1).tick);
         CHECK(fake::get<float>(w.actor1 + 0x20C) == 1.0f);
         CHECK(tsuchi::changes_stats().active_batches == 0);
     }

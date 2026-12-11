@@ -23,14 +23,14 @@ entry are content declarations, and its mod's Settings page uses UI.
 
 ## Declare a batch
 
-Pass a JSON object with `content`, `new_maps`, `maps`, `tables`, or `text` sections.
+Pass a JSON object with `add`, `change`, or both, just as in your manifest.
 The call checks every section and admits the batch. It returns a declaration
 handle. The framework applies the batch on the next world step. Your mod
 receives its batch's `ready` or `failed` event.
 
 ```lua
 local declaration, result = content.add([[{
-  "text": {"MyMessages": {"welcome": "Welcome to the garden"}}
+  "change": [{"target": {"text": "MyMessages", "key": "welcome"}, "set": "Welcome to the garden"}]
 }]])
 if not declaration then
   mod.log(result)

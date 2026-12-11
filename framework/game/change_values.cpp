@@ -685,12 +685,6 @@ void forget_say(Say* s) {
     says.remove(s);
 }
 
-void forget_original(Original* o) {
-    o->path.clear();
-    clear_stored(o->before);
-    originals.remove(o);
-}
-
 MidSlot* find_mid_slot(uint64_t object, uint32_t slot) {
     for (uint32_t i = 0; i < mid_slots.count; ++i)
         if (mid_slots[i].object == object && mid_slots[i].slot == slot) return &mid_slots[i];
@@ -753,13 +747,14 @@ void maybe_release_mid_slot(uint64_t object, uint32_t slot) {
     }
     MidSlot* entry = find_mid_slot(object, slot);
     if (!entry) return;
+    const MidSlot saved = *entry;
+    mid_slots.remove(entry);
     if (const uint64_t comp = game::from_handle(object)) {
-        const uint64_t orig = entry->original_override ? game::from_handle(entry->original_override) : 0;
+        const uint64_t orig = saved.original_override ? game::from_handle(saved.original_override) : 0;
         game::set_slot_material(comp, slot, orig);
     }
-    if (entry->mid) release_game_object(entry->mid);
-    if (entry->original_override) release_game_object(entry->original_override);
-    mid_slots.remove(entry);
+    if (saved.mid) release_game_object(saved.mid);
+    if (saved.original_override) release_game_object(saved.original_override);
 }
 
 TSUCHI_Result read_mid_param(uint64_t mid_addr, MidParamKind kind, const char* param_name, StoredValue& out) {
@@ -901,6 +896,19 @@ TSUCHI_Result apply_value_to_object(uint64_t object, bool is_material_slot, uint
     return r;
 }
 
+// A setter can synchronously start or withdraw batches. Take ownership of the saved
+// value before calling it so a list growth or swap cannot invalidate the restoration.
+void restore_original(Original* entry, List<PendingTransform>& pending) {
+    Original saved = *entry;
+    originals.remove(entry);
+    if (saved.changed && game::from_handle(saved.object) &&
+        apply_value_to_object(saved.object, saved.is_material_slot, saved.slot, saved.path.get(),
+                              saved.before, false, pending) == TSUCHI_OK)
+        ++stats.put_back;
+    saved.path.clear();
+    clear_stored(saved.before);
+}
+
 TSUCHI_Result settle_one(uint64_t object, bool is_material_slot, uint32_t slot, const char* path,
                          List<PendingTransform>& pending_transforms) {
     for (;;) {
@@ -912,20 +920,18 @@ TSUCHI_Result settle_one(uint64_t object, bool is_material_slot, uint32_t slot, 
                 MidParamKind mid_kind = MidParamKind::none;
                 const char* mid_param = nullptr;
                 const bool is_mid = !orig->is_material_slot && parse_mid_param_path(orig->path.get(), mid_slot, mid_kind, mid_param);
-                if (orig->changed && game::from_handle(orig->object)) {
-                    if (apply_value_to_object(orig->object, orig->is_material_slot, orig->slot, orig->path.get(),
-                                              orig->before, false, pending_transforms) == TSUCHI_OK)
-                        ++stats.put_back;
-                }
-                forget_original(orig);
+                restore_original(orig, pending_transforms);
                 if (is_mid) maybe_release_mid_slot(object, mid_slot);
             }
             return TSUCHI_OK;
         }
+        uint64_t order = winner->order;
         TSUCHI_Result r = orig ? TSUCHI_OK : remember_original(object, is_material_slot, slot, path);
         if (r == TSUCHI_OK) {
             // Re-find in case `originals` grew.
             winner = in_force(object, is_material_slot, slot, path);
+            if (!winner) continue;
+            order = winner->order;
             r = apply_value_to_object(winner->object, winner->is_material_slot, winner->slot, winner->path.get(),
                                       winner->wanted, winner->early, pending_transforms);
         }
@@ -934,7 +940,8 @@ TSUCHI_Result settle_one(uint64_t object, bool is_material_slot, uint32_t slot, 
             ++stats.set;
             return TSUCHI_OK;
         }
-        forget_say(winner);
+        for (uint32_t i = 0; i < says.count; ++i)
+            if (says[i].order == order) { forget_say(&says[i]); break; }
         if (!in_force(object, is_material_slot, slot, path)) return r;
     }
 }
@@ -1438,19 +1445,12 @@ void change_values_end_source(uint64_t handle) {
 
 void change_values_reset_world() {
     List<PendingTransform> pending_transforms;
-    for (uint32_t i = originals.count; i-- > 0;) {
-        Original& o = originals[i];
-        if (o.changed && game::from_handle(o.object)) {
-            if (apply_value_to_object(o.object, o.is_material_slot, o.slot, o.path.get(), o.before, false, pending_transforms) == TSUCHI_OK)
-                ++stats.put_back;
-        }
-        forget_original(&o);
-    }
-    for (uint32_t i = says.count; i-- > 0;) forget_say(&says[i]);
+    while (says.count) forget_say(&says[says.count - 1]);
     says.clear();
+    while (originals.count) restore_original(&originals[originals.count - 1], pending_transforms);
     originals.clear();
-    for (uint32_t i = mid_slots.count; i-- > 0;) {
-        MidSlot& m = mid_slots[i];
+    while (mid_slots.count) {
+        const MidSlot m = mid_slots[--mid_slots.count];
         if (const uint64_t comp = game::from_handle(m.object)) {
             const uint64_t orig = m.original_override ? game::from_handle(m.original_override) : 0;
             game::set_slot_material(comp, m.slot, orig);

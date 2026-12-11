@@ -81,15 +81,15 @@ reads settings only at startup should explain that a game restart applies change
 | --- | --- |
 | `settings` | Settings your mod reads and changes by key. See [Settings](#settings). |
 | `settings_overrides` | Effective values for settings of required mods. See [Compose mods](/develop/compose-mods/). |
-| `tables` | Changes to the game's data tables. See [Change a table](/develop/change-tables/). |
-| `text` | Replacement text. See [Change text](/develop/change-text/). |
-| `maps` | Ground, scenery edits, navigation, placements, changes to the game's own placements, and AI for existing worlds. See [Change a map](/develop/change-a-map/) and [Add placements](/develop/add-placements/). |
-| `new_maps` | New areas and their files, pictures, radar, and totals. See [Add a map](/develop/add-a-map/). |
-| `new_stages` | New Dandori Battle and Dandori Challenge destinations. See [Add a Dandori stage](/develop/add-a-dandori-stage/). |
-| `new_caves` | New story caves and their floors. See [Add a cave](/develop/add-a-cave/). |
-| `content` | New treasure series, treasures, creatures, and Pikmin types. See [Add a treasure](/develop/add-a-treasure/) and [Add a creature](/develop/add-a-creature/). |
-| `shaders` | A binary set of compiled game shaders. See [Add shader sets](/develop/add-shaders/). |
-| `academy_schedule` | Switch 2 Edition: the Dandori Academy's exam schedule, as a JSON file. See [Set the Academy's exam schedule](/develop/exam-schedule/). |
+| `add` | An object keyed by short names. Each entry has a `kind` and the details for that kind. |
+| `change` | A list of edits. Each entry has a `target` and specifies what to set, remove or replace. |
+
+Use `add` for [areas](/develop/add-a-map/), [stages](/develop/add-a-dandori-stage/),
+[caves](/develop/add-a-cave/), [treasures](/develop/add-a-treasure/),
+[creatures](/develop/add-a-creature/), [shaders](/develop/add-shaders/) and
+[placement lists](/develop/add-placements/). Use `change` for existing
+[scenery and placement rows](/develop/change-a-map/), [text](/develop/change-text/),
+[table rows](/develop/change-tables/) and the [Academy schedule](/develop/exam-schedule/).
 
 Tsuchi applies table and text changes before your mod's code runs and restores them when
 the mod stops. Follow the save and removal rules in the map and content guides, as your
@@ -168,28 +168,52 @@ defaults, so another mod can depend on it and tune each placement.
 
 ## Map modes
 
-If you omit `mode` from a `maps` entry, your mod uses its `levels`, scenery `changes`, and
-`navigation` in daytime story play, night expeditions, and Olimar's Shipwreck Tale. Its
-`placements` and `ai` apply only in daytime story play.
+Set `mode` inside `to` for a map addition or `target` for an edit. The choices are
+`story`, `night` and `olimar`. Without a mode, levels, scenery edits and navigation
+apply in all three modes. Placements and AI default to daytime story play.
 
-To limit the whole entry to one mode, write `"mode": "story"`, `"night"`, or `"olimar"`.
-If that entry declares `levels`, `changes`, or `navigation`, it replaces your mod's shared
-ground for that map. Include every ground field you need, because the entry doesn't
-inherit fields from the shared ground.
-
-If you add a mode entry with only placements or AI, your mod keeps its shared ground. To
-use no mod ground in one mode, give that mode entry an empty `levels` list. Other mods
-keep their own entries.
+Entries for the same map and mode go together. A mode with its own levels, scenery
+or navigation replaces your mod's shared ground. Include every ground field you need.
+A mode with only placements or AI keeps the shared ground. To omit ground in one
+mode, give a `level` entry for that mode an empty `packages` list.
 
 For example, to use a bridge by day and a broken bridge at night:
 
 ```json
-"maps": [
-  {"map": "/Game/Carrot4/Maps/Main/Area/Area001/Area001_P", "mode": "story",
-   "levels": ["/Game/Mods/bridge/Bridge"], "navigation": "maps/day.nav"},
-  {"map": "/Game/Carrot4/Maps/Main/Area/Area001/Area001_P", "mode": "night",
-   "levels": ["/Game/Mods/bridge/BrokenBridge"], "navigation": "maps/night.nav"}
-]
+"add": {
+  "story_levels": {
+    "kind": "level",
+    "to": {
+      "map": "/Game/Carrot4/Maps/Main/Area/Area001/Area001_P",
+      "mode": "story"
+    },
+    "package": "/Game/Mods/bridge/Bridge"
+  },
+  "story_navigation": {
+    "kind": "navigation",
+    "to": {
+      "map": "/Game/Carrot4/Maps/Main/Area/Area001/Area001_P",
+      "mode": "story"
+    },
+    "file": "maps/day.nav"
+  },
+  "night_levels": {
+    "kind": "level",
+    "to": {
+      "map": "/Game/Carrot4/Maps/Main/Area/Area001/Area001_P",
+      "mode": "night"
+    },
+    "package": "/Game/Mods/bridge/BrokenBridge"
+  },
+  "night_navigation": {
+    "kind": "navigation",
+    "to": {
+      "map": "/Game/Carrot4/Maps/Main/Area/Area001/Area001_P",
+      "mode": "night"
+    },
+    "file": "maps/night.nav"
+  }
+}
 ```
 
 To use the same bridge in every mode, omit `mode` from its ground entry. Then add a night

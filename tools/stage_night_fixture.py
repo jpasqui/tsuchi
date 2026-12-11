@@ -113,7 +113,8 @@ def stage(old_tools, donor, reference_log, output, pack=False, retoc=None):
     old_tools, donor, reference_log = map(lambda p: Path(p).resolve(),
                                          (old_tools, donor, reference_log))
     manifest = json.loads((FIXTURE / "release.t3.night/mod.json").read_text(encoding="utf-8"))
-    if manifest["maps"] != [{"map": WORLD, "mode": "night", "placements": [PACKAGE]}]:
+    placements = {"kind": "placements", "to": {"map": WORLD, "mode": "night"}, "package": PACKAGE}
+    if manifest.get("add") != {"night_creatures": placements}:
         raise ValueError("The canonical surface package and explicit night mode are required")
     if pack and (retoc is None or not Path(retoc).is_file()):
         raise ValueError("Supply the retoc executable with --retoc before packing")

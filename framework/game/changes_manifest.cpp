@@ -406,6 +406,76 @@ bool append_add_fields_for_map(const Json& section, const MapKey& key, JsonBuf& 
 }
 
 // Appends inline "changes" and "placement_changes" fields from a "change" section for one (map, mode) key.
+// The map backend accepts one object per actor. Resolve repeated paths in declaration order,
+// including the case where "Bulb.Intensity" and a component target name the same property.
+bool append_actor_fields(const Json& section, const MapKey& key, const char* level, JsonBuf& out, bool comma) {
+    struct Field { const char* actor; Text path; const Json* value; };
+    List<Field> fields;
+    const auto collect = [&]() {
+        for (const Json* entry = section.first; entry; entry = entry->next) {
+            const Json* target = entry->find("target");
+            if (!target || target->find("placements") || !target->find("actor")) continue;
+            const Json* map = target->find("map");
+            const Json* mode = target->find("mode");
+            if (!map || !same_map_key({map->text, mode ? mode->text : ""}, key)) continue;
+            const char* lvl = non_empty_text(target->find("level")) ? target->find("level")->text : "PersistentLevel";
+            if (strcmp(lvl, level)) continue;
+            const Json* set = entry->find("set");
+            if (!set || set->kind != Json::Kind::object) continue;
+            const char* actor = target->find("actor")->text;
+            const Json* comp = target->find("component");
+            const bool move = !comp &&
+                (set->find("RootComponent.RelativeLocation") || set->find("RelativeLocation")) &&
+                (set->find("RootComponent.RelativeRotation") || set->find("RelativeRotation"));
+            for (const Json* f = set->first; f; f = f->next) {
+                const char* kind = nullptr;
+                if (move && is_transform_set_key(f->name, kind)) continue;
+                Text path;
+                if (!(non_empty_text(comp) ? join(path, comp->text, ".", f->name) : path.set(f->name))) {
+                    path.clear();
+                    return false;
+                }
+                Field* prior = nullptr;
+                for (uint32_t i = 0; i < fields.count; ++i)
+                    if (!strcmp(actor, fields[i].actor) && !strcmp(path.get(), fields[i].path.get())) {
+                        prior = &fields[i];
+                        break;
+                    }
+                if (prior) {
+                    prior->value = f;
+                    path.clear();
+                } else if (!fields.add({actor, path, f})) {
+                    path.clear();
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    const auto emit = [&]() {
+        if (!fields.count) return true;
+        if ((comma && !out.add(",")) || !out.add("\"set\":{")) return false;
+        for (uint32_t i = 0; i < fields.count; ++i) {
+            const char* actor = fields[i].actor;
+            if (!actor) continue;
+            if ((i && !out.add(",")) || !append_str(out, actor) || !out.add(":{")) return false;
+            for (uint32_t j = i; j < fields.count; ++j) {
+                Field& f = fields[j];
+                if (!f.actor || strcmp(actor, f.actor)) continue;
+                if ((j != i && !out.add(",")) || !append_str(out, f.path.get()) ||
+                    !out.add(":") || !append_json(out, *f.value)) return false;
+                f.actor = nullptr;
+            }
+            if (!out.add("}")) return false;
+        }
+        return out.add("}");
+    };
+    const bool ok = collect() && emit();
+    for (uint32_t i = 0; i < fields.count; ++i) fields[i].path.clear();
+    fields.clear();
+    return ok;
+}
+
 bool append_change_fields_for_map(const Json& section, const MapKey& key, JsonBuf& out, Text& wrong) {
     static const char* const kXYZ[3] = {"X", "Y", "Z"};
     static const char* const kPYR[3] = {"Pitch", "Yaw", "Roll"};
@@ -541,74 +611,8 @@ bool append_change_fields_for_map(const Json& section, const MapKey& key, JsonBu
                 if (!out.add("}")) { sublevels.clear(); plists.clear(); return false; }
                 wrote_part = true;
             }
-            bool any_set = false;
-            for (const Json* entry = section.first; entry; entry = entry->next) {
-                const Json* target = entry->find("target");
-                if (!target || target->find("placements") || !target->find("actor")) continue;
-                const Json* map = target->find("map");
-                const Json* mode = target->find("mode");
-                if (!same_map_key({map->text, mode ? mode->text : ""}, kref)) continue;
-                const char* lvl = non_empty_text(target->find("level")) ? target->find("level")->text : "PersistentLevel";
-                if (strcmp(lvl, sublevels[s])) continue;
-                const Json* set = entry->find("set");
-                if (!set || set->kind != Json::Kind::object) continue;
-                const bool is_move = !target->find("component") &&
-                    (set->find("RootComponent.RelativeLocation") || set->find("RelativeLocation")) &&
-                    (set->find("RootComponent.RelativeRotation") || set->find("RelativeRotation"));
-                for (const Json* f = set->first; f; f = f->next) {
-                    const char* kind = nullptr;
-                    if (is_move && is_transform_set_key(f->name, kind)) continue;
-                    any_set = true;
-                }
-            }
-            if (any_set) {
-                if (wrote_part && !out.add(",")) { sublevels.clear(); plists.clear(); return false; }
-                if (!out.add("\"set\":{")) { sublevels.clear(); plists.clear(); return false; }
-                bool first_actor = true;
-                for (const Json* entry = section.first; entry; entry = entry->next) {
-                    const Json* target = entry->find("target");
-                    if (!target || target->find("placements") || !target->find("actor")) continue;
-                    const Json* map = target->find("map");
-                    const Json* mode = target->find("mode");
-                    if (!same_map_key({map->text, mode ? mode->text : ""}, kref)) continue;
-                    const char* lvl = non_empty_text(target->find("level")) ? target->find("level")->text : "PersistentLevel";
-                    if (strcmp(lvl, sublevels[s])) continue;
-                    const Json* set = entry->find("set");
-                    if (!set || set->kind != Json::Kind::object) continue;
-                    const Json* comp = target->find("component");
-                    const bool is_move = !comp &&
-                        (set->find("RootComponent.RelativeLocation") || set->find("RelativeLocation")) &&
-                        (set->find("RootComponent.RelativeRotation") || set->find("RelativeRotation"));
-                    bool has_fields = false;
-                    for (const Json* f = set->first; f; f = f->next) {
-                        const char* kind = nullptr;
-                        if (is_move && is_transform_set_key(f->name, kind)) continue;
-                        has_fields = true;
-                    }
-                    if (!has_fields) continue;
-                    if (!first_actor && !out.add(",")) { sublevels.clear(); plists.clear(); return false; }
-                    first_actor = false;
-                    if (!append_str(out, target->find("actor")->text) || !out.add(":{")) { sublevels.clear(); plists.clear(); return false; }
-                    bool first_field = true;
-                    for (const Json* f = set->first; f; f = f->next) {
-                        const char* kind = nullptr;
-                        if (is_move && is_transform_set_key(f->name, kind)) continue;
-                        if (!first_field && !out.add(",")) { sublevels.clear(); plists.clear(); return false; }
-                        first_field = false;
-                        if (non_empty_text(comp)) {
-                            Text prefixed;
-                            if (!join(prefixed, comp->text, ".", f->name) || !append_str(out, prefixed.get())) {
-                                prefixed.clear(); sublevels.clear(); plists.clear(); return false;
-                            }
-                            prefixed.clear();
-                        } else {
-                            if (!append_str(out, f->name)) { sublevels.clear(); plists.clear(); return false; }
-                        }
-                        if (!out.add(":") || !append_json(out, *f)) { sublevels.clear(); plists.clear(); return false; }
-                    }
-                    if (!out.add("}")) { sublevels.clear(); plists.clear(); return false; }
-                }
-                if (!out.add("}")) { sublevels.clear(); plists.clear(); return false; }
+            if (!append_actor_fields(section, kref, sublevels[s], out, wrote_part)) {
+                sublevels.clear(); plists.clear(); return false;
             }
             if (!out.add("}")) { sublevels.clear(); plists.clear(); return false; }
         }
@@ -1151,6 +1155,8 @@ bool change_well_formed(const Json& section, Text& wrong) {
         if (!target || target->kind != Json::Kind::object || !target->count)
             return wrong.set("\"change\": each entry needs a non-empty \"target\" object"), false;
         if (const Json* rm = e->find("remove")) {
+            if (target->find("component") && target->find("map") && rm->kind == Json::Kind::boolean && rm->boolean)
+                return wrong.set("A map change cannot remove an individual component"), false;
             if (rm->kind != Json::Kind::boolean)
                 return wrong.set("\"change\": \"remove\" must be true or false"), false;
         }

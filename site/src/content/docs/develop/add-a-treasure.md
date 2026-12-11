@@ -14,21 +14,31 @@ actor tools, then export that level to write the saved object as a placement-lis
 
 ## Manifest
 
-Add a short name under `content.treasures`. For this guide, we'll use `example.gems` as
+Add a short name under `add` with `"kind": "treasure"`. For this guide, we'll use `example.gems` as
 our mod's ID. For example:
 
 ```json
-"content": {
-  "treasure_series": {"gems": {"name": "Gem Collection"}},
-  "treasures": {
-    "ruby": {
-      "class": "/Game/Mods/example_gems/BP_Ruby.BP_Ruby_C",
-      "from": "OTAECLAIR",
-      "sparklium": 120,
-      "carriers": [4, 8],
-      "icon": "/Game/Mods/example_gems/T_Ruby.T_Ruby",
-      "text": {"name": "Ruby", "description": "A red stone."},
-      "catalog": {"series": "gems"}
+"add": {
+  "gems": {
+    "kind": "treasure_series",
+    "name": "Gem Collection"
+  },
+  "ruby": {
+    "kind": "treasure",
+    "class": "/Game/Mods/example_gems/BP_Ruby.BP_Ruby_C",
+    "from": "OTAECLAIR",
+    "sparklium": 120,
+    "carriers": [
+      4,
+      8
+    ],
+    "icon": "/Game/Mods/example_gems/T_Ruby.T_Ruby",
+    "text": {
+      "name": "Ruby",
+      "description": "A red stone."
+    },
+    "catalog": {
+      "series": "gems"
     }
   }
 }
@@ -59,7 +69,7 @@ Under `text`, set `name`, and optionally `catalog_name`, `result_name`, `descrip
 
 ## Catalog
 
-Add your series under `content.treasure_series`, give it a `name`, and put its short name
+Add your series under `add` with `"kind": "treasure_series"`, give it a `name`, and put its short name
 in `catalog.series`. You can only add treasures to your mod's own series. Tsuchi lists
 them in manifest order and assigns their catalog numbers. If you want the treasure to
 be collected and paid for without a catalog entry, omit `catalog`.

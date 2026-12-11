@@ -14,7 +14,7 @@ You'll also need a mod with a manifest. If you don't have one yet, see
 ## Manifest
 
 If the value doesn't need to change while the game is running, then you can set it in your
-manifest without writing any code. Add a `tables` key with the table's path, the row that you
+manifest without writing any code. Add a `change` entry with the table's path, the row that you
 want to change, and the new value for the field:
 
 ```json title="mod.json"
@@ -22,11 +22,17 @@ want to change, and the new value for the field:
   "id": "olimar.tougher",
   "name": "Tougher Bulborbs",
   "version": "1.0.0",
-  "tables": {
-    "/Game/Carrot4/Core/GActor/DT_TekiParameter.DT_TekiParameter": {
-      "KOCHAPPY": {"MaxLife": 1500}
+  "change": [
+    {
+      "target": {
+        "table": "/Game/Carrot4/Core/GActor/DT_TekiParameter.DT_TekiParameter",
+        "row": "KOCHAPPY"
+      },
+      "set": {
+        "MaxLife": 1500
+      }
     }
-  }
+  ]
 }
 ```
 
@@ -46,15 +52,23 @@ which table, row, and field caused the problem.
 New rows haven't been tested in the game yet.
 :::
 
-To add a row, give it a name that starts with your mod's ID and a colon, and add a `from`
+To add a row, declare a `table_row` under `add`. Give the row a name that starts with your mod's ID and a colon, and add a `from`
 key with the name of the row to copy. Tsuchi copies that row, then sets the fields that you
 listed. For example, this copies the first loading-screen tip and shows the copy on the
 loading screens of night expeditions:
 
 ```json title="mod.json"
-"tables": {
-  "/Game/Carrot4/Core/UI/DT_TipsMessage.DT_TipsMessage": {
-    "olimar.tips:night_tip": {"from": "NewRow_1", "TipsTypeBitFlags": 8}
+"add": {
+  "night_tip": {
+    "kind": "table_row",
+    "to": {
+      "table": "/Game/Carrot4/Core/UI/DT_TipsMessage.DT_TipsMessage"
+    },
+    "row": "olimar.tips:night_tip",
+    "from": "NewRow_1",
+    "set": {
+      "TipsTypeBitFlags": 8
+    }
   }
 }
 ```
@@ -71,7 +85,7 @@ has your new row's name, then the mod won't load. If your mod starts again in th
 game run, Tsuchi reuses the row it left behind.
 
 You can't add treasures, creatures, or Pikmin types this way, as each of those needs rows in
-several tables, along with text and a class. To add one, use `content` in your manifest.
+several tables, along with text and a class. To add one, use a `creature`, `treasure` or `pikmin` entry under `add`.
 
 When your mod stops, Tsuchi undoes the changes to your row, but the row itself stays in the
 table, because the game might still be using it. If your mod starts again, then it uses the
@@ -90,11 +104,20 @@ more paths in the same row. For example, this makes the Sun-Speckled Terrace sho
 of Pikmin in the area list, with Ice Pikmin as the third:
 
 ```json title="mod.json"
-"tables": {
-  "/Game/Carrot4/Core/UI/FastTravel/DT_FastTravelInfo.DT_FastTravelInfo": {
-    "Area001": {"TargetPikminColor": {"length": 3}, "TargetPikminColor[2]": 7}
+"change": [
+  {
+    "target": {
+      "table": "/Game/Carrot4/Core/UI/FastTravel/DT_FastTravelInfo.DT_FastTravelInfo",
+      "row": "Area001"
+    },
+    "set": {
+      "TargetPikminColor": {
+        "length": 3
+      },
+      "TargetPikminColor[2]": 7
+    }
   }
-}
+]
 ```
 
 Tsuchi sets the lengths in a row before its other fields, so the order that you write them in
@@ -114,12 +137,25 @@ the key, and its value is the entry's value. Give at least one entry. For exampl
 quest unlocks the area of the map `terrain.course:course` once the quest `Main_02_Kira_Child_01` ends:
 
 ```json title="mod.json"
-"tables": {
-  "/Game/Folder/DT_QuestEtc.DT_QuestEtc": {
-    "terrain.course:unlock_area005": {
-      "from": "UnlockArea002",
-      "JudgeEventNames": {"entries": {"Main_02_Kira_Child_01": 0}},
-      "EndEventNames": {"entries": {"UnlockArea": "terrain.course:course"}}
+"add": {
+  "unlock_area005": {
+    "kind": "table_row",
+    "to": {
+      "table": "/Game/Folder/DT_QuestEtc.DT_QuestEtc"
+    },
+    "row": "terrain.course:unlock_area005",
+    "from": "UnlockArea002",
+    "set": {
+      "JudgeEventNames": {
+        "entries": {
+          "Main_02_Kira_Child_01": 0
+        }
+      },
+      "EndEventNames": {
+        "entries": {
+          "UnlockArea": "terrain.course:course"
+        }
+      }
     }
   }
 }

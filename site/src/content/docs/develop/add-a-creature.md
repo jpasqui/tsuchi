@@ -15,29 +15,33 @@ placement and AI files.
 
 ## Manifest
 
-Add a short name under `content.creatures`. For this guide, we'll use `example.gems` as
+Add a short name under `add` with `"kind": "creature"`. For this guide, we'll use `example.gems` as
 our mod's ID. For example:
 
 ```json
-"content": {
-  "creatures": {
-    "ruby_bulborb": {
-      "class": "/Game/Mods/example_gems/BP_RubyBulborb.BP_RubyBulborb_C",
-      "from": "KOCHAPPY",
-      "life": 450,
-      "sparklium": 4,
-      "carriers": [3, 6],
-      "pikmin": 5,
-      "icon": "/Game/Mods/example_gems/T_RubyBulborb.T_RubyBulborb",
-      "text": {
-        "name": "Ruby Bulborb",
-        "scientific_name": "Oculus ruber",
-        "family": "Grub-dog family",
-        "description": "A red Dwarf Bulborb."
-      },
-      "night": {"life": 600},
-      "catalog": {}
-    }
+"add": {
+  "ruby_bulborb": {
+    "kind": "creature",
+    "class": "/Game/Mods/example_gems/BP_RubyBulborb.BP_RubyBulborb_C",
+    "from": "KOCHAPPY",
+    "life": 450,
+    "sparklium": 4,
+    "carriers": [
+      3,
+      6
+    ],
+    "pikmin": 5,
+    "icon": "/Game/Mods/example_gems/T_RubyBulborb.T_RubyBulborb",
+    "text": {
+      "name": "Ruby Bulborb",
+      "scientific_name": "Oculus ruber",
+      "family": "Grub-dog family",
+      "description": "A red Dwarf Bulborb."
+    },
+    "night": {
+      "life": 600
+    },
+    "catalog": {}
   }
 }
 ```

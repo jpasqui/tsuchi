@@ -33,6 +33,7 @@
 #include "object_retention.h"
 #include "parts.h"
 #include "placement_mode.h"
+#include "map_placement_changes.h"
 #include "presenter_scene.h"
 #include "reflect.h"
 #include "reflection.h"
@@ -125,6 +126,8 @@ struct AttachedComponent {
 struct PlacementEdit {
     uint64_t batch_id;
     uint64_t placement;
+    uint64_t world, keeper;
+    const char* package; // borrowed from the batch until withdrawal
     float saved_loc[3];
     float saved_scale[3];
     float saved_quat[4];
@@ -173,6 +176,7 @@ List<TableOverrideRec> table_overrides;
 
 uint64_t next_batch_id = 1;
 uint64_t world_now = 0;
+bool resetting_world = false;
 Text world_path{};
 bool actor_hooks_registered = false;
 uint32_t reload_replays = 0;
@@ -879,6 +883,15 @@ bool spawn_actor_in_world(Batch& batch, const Json& add_entry, uint64_t world) {
 
 bool live_hide_actor(uint64_t batch_id, uint64_t actor) {
     const uint64_t handle = game::to_handle(actor);
+    if (!handle) return false;
+    // Every owner shares the state from before the first removal.
+    for (uint32_t i = 0; i < hidden_actors.count; ++i) {
+        HiddenActor hold = hidden_actors[i];
+        if (hold.actor != handle) continue;
+        if (hold.batch_id == batch_id) return true;
+        hold.batch_id = batch_id;
+        return hidden_actors.add(hold) != nullptr;
+    }
     HiddenActor rec{batch_id, handle, false, true, true, false};
     TSUCHI_Value hv{};
     if (read_at(game::type_of(actor), actor, "bHidden", &hv) == TSUCHI_OK && hv.kind == TSUCHI_VALUE_BOOLEAN)
@@ -971,11 +984,14 @@ uint64_t find_generator_slot(uint64_t keeper, uint64_t placement_number) {
     const GenArray all = gen_array_at(keeper + t::generator_keeper::generators);
     if (all.count <= 0 || all.count > kMostGenerators || all.max < all.count ||
         !game::readable(all.data, uint64_t(all.count) * g::size)) return 0;
+    uint64_t match = 0;
     for (int32_t i = 0; i < all.count; ++i) {
         const uint64_t slot = all.data + uint64_t(i) * g::size;
-        if (read_or<uint64_t>(slot + g::placement) == placement_number) return slot;
+        if (read_or<uint64_t>(slot + g::placement) != placement_number) continue;
+        if (match) return 0;
+        match = slot;
     }
-    return 0;
+    return match;
 }
 
 void destroy_generator_actors(uint64_t slot) {
@@ -1021,8 +1037,9 @@ bool apply_placement_change(Batch& batch, const Json& change, uint64_t world) {
         ++batch.failed;
         return false;
     }
+    const char* package = change.find("target")->find("placements")->text;
     uint64_t slot = find_generator_slot(keeper, number);
-    if (!slot) {
+    if (!slot || !game::to_handle(world) || !placement_row_matches(world, package, number)) {
         ++batch.deferred;
         return false;
     }
@@ -1034,6 +1051,9 @@ bool apply_placement_change(Batch& batch, const Json& change, uint64_t world) {
         PlacementEdit edit{};
         edit.batch_id = batch.id;
         edit.placement = number;
+        edit.world = game::to_handle(world);
+        edit.keeper = keeper;
+        edit.package = package;
         edit.active = true;
         if (!game::read(slot + g::transform + x::translation, edit.saved_loc) ||
             !game::read(slot + g::transform + x::scale, edit.saved_scale) ||
@@ -1049,6 +1069,8 @@ bool apply_placement_change(Batch& batch, const Json& change, uint64_t world) {
     }
 
     destroy_generator_actors(slot);
+    if (world != game::loaded_world() || keeper != find_generator_keeper() ||
+        !placement_row_matches(world, package, number)) { ++batch.failed; return false; }
     slot = find_generator_slot(keeper, number);
     if (!slot) { ++batch.failed; return false; }
 
@@ -1460,7 +1482,11 @@ void withdraw_world_records_for(uint64_t batch_id) {
         if (hidden_actors[i].batch_id != batch_id) continue;
         const HiddenActor rec = hidden_actors[i];
         hidden_actors.remove(&hidden_actors[i]);
-        restore_hidden_actor(rec);
+        bool held = false;
+        for (uint32_t j = 0; j < hidden_actors.count; ++j)
+            if (hidden_actors[j].actor == rec.actor) held = true;
+        if (!held) restore_hidden_actor(rec);
+        i = hidden_actors.count;
     }
 
     // 6. Restore live placement edits and respawn original actors.
@@ -1470,9 +1496,12 @@ void withdraw_world_records_for(uint64_t batch_id) {
         if (placement_edits[i].batch_id != batch_id) continue;
         const PlacementEdit edit = placement_edits[i];
         placement_edits.remove(&placement_edits[i]);
-        if (keeper) {
+        if (keeper && keeper == edit.keeper && world == game::from_handle(edit.world) &&
+            placement_row_matches(world, edit.package, edit.placement)) {
             if (uint64_t slot = find_generator_slot(keeper, edit.placement)) {
                 destroy_generator_actors(slot);
+                if (world != game::loaded_world() || keeper != find_generator_keeper() ||
+                    !placement_row_matches(world, edit.package, edit.placement)) continue;
                 slot = find_generator_slot(keeper, edit.placement);
                 if (slot) {
                     game::write(slot + g::transform + x::translation, edit.saved_loc);
@@ -1538,6 +1567,17 @@ void on_actor_arrived(uint64_t actor, uint64_t) {
 
 void on_actor_departed(uint64_t, uint64_t actor_handle, ActorLeft how) {
     change_values_end_source(actor_handle);
+    for (uint32_t i = hidden_actors.count; i-- > 0;) {
+        if (hidden_actors[i].actor != actor_handle) continue;
+        const HiddenActor rec = hidden_actors[i];
+        hidden_actors.remove(&hidden_actors[i]);
+        if (how == ActorLeft::put_away) {
+            for (uint32_t j = hidden_actors.count; j-- > 0;)
+                if (hidden_actors[j].actor == actor_handle) hidden_actors.remove(&hidden_actors[j]);
+            restore_hidden_actor(rec);
+            break;
+        }
+    }
     for (uint32_t i = created_components.count; i-- > 0;) {
         if (created_components[i].actor != actor_handle) continue;
         const uint64_t comp_handle = created_components[i].component;
@@ -1569,14 +1609,26 @@ void step() {
     if (handle == world_now) return;
     world_now = handle;
     world_path.clear();
+    resetting_world = true;
     clear_stale_world_records();
+    resetting_world = false;
     if (!world) return;
     current_world_path(world, world_path);
     if (!batches.count) return;
     ++reload_replays;
-    for (uint32_t i = 0; i < batches.count; ++i) {
-        Batch* b = batches[i];
-        if (b && !b->busy) apply_batch_to_world(*b, world, true);
+    // Removing a batch swaps the last element into its slot. Replay by creation order,
+    // resolving each ID again because a setter may withdraw a different batch.
+    const uint64_t ceiling = next_batch_id;
+    uint64_t after = 0;
+    for (;;) {
+        Batch* next = nullptr;
+        for (uint32_t i = 0; i < batches.count; ++i) {
+            Batch* b = batches[i];
+            if (b->id > after && b->id < ceiling && (!next || b->id < next->id)) next = b;
+        }
+        if (!next || world_now != handle) break;
+        after = next->id;
+        if (!next->busy) apply_batch_to_world(*next, world, true);
     }
 }
 
@@ -1592,6 +1644,8 @@ void ensure_hooks() {
 TSUCHI_Result svc_apply(TSUCHI_Mod* mod, const char* definition, bool live, TSUCHI_ChangeSet* out) {
     *out = {};
     if (!definition || !definition[0]) return TSUCHI_INVALID;
+    if (resetting_world) return TSUCHI_BUSY;
+    step(); // Replay older batches before this one can publish a new world.
     if (batches.count >= kMaxBatches) return TSUCHI_CAPACITY;
     ensure_hooks();
 
@@ -1639,8 +1693,6 @@ TSUCHI_Result svc_apply(TSUCHI_Mod* mod, const char* definition, bool live, TSUC
     }
 
     const uint64_t world = game::loaded_world();
-    world_now = world ? game::to_handle(world) : 0;
-    if (world) current_world_path(world, world_path);
     apply_batch_to_world(*batch, world, false);
     out->id = batch->id;
     return TSUCHI_OK;

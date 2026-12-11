@@ -13,8 +13,8 @@ description: |
   New text keys keep their last text. A successful declared class keeps its content
   identity for as long as the class stays loaded.
 
-  The definition uses the manifest's `content`, `new_maps`, `maps`, `tables`, and
-  `text` sections. You can add treasures, treasure series, creatures, Pikmin types,
+  Use the manifest's `add` object and `change` list, together or separately.
+  You can add treasures, treasure series, creatures, Pikmin types,
   maps, rows, and localized text. The same limits apply in both forms. Added Pikmin
   colors and map slots keep their assigned IDs in the player's save.
 
