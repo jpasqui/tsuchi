@@ -209,16 +209,6 @@ extern "C" void tsuchi_dialog_setup_entries(); // dialog_entry.cpp
 // Whether this build of the game has what a family needs. A family that is gone does not start.
 static bool serves(unsigned family) { return !family_absent(family); }
 
-// Says in the log what this build of the game has none of. Their calls return TSUCHI_UNSUPPORTED.
-static void tell_absent_families() {
-    for (unsigned family = 0; family < t::family_count; ++family)
-        if (family_absent(family)) {
-            char line[160] = "this build of the game lacks what this family needs, and its calls are unsupported: ";
-            copy_text(line + strlen(line), sizeof line - strlen(line), t::families[family]);
-            log_line("tsuchi", line);
-        }
-}
-
 // DT_INIT precedes the game's RomFS mount. The first shader request on the main
 // thread can read the file before the first engine frame. Workers only consume
 // the published decision and otherwise use the original preload.
@@ -245,6 +235,16 @@ static bool preload_shader_map(void* archive, int32_t index, void* events) {
          (current_thread_token() == startup_thread && read_performance())) && performance.fast_boot)
         return false;
     return next_preload(archive, index, events);
+}
+
+// Says in the log what this build of the game has none of. Their calls return TSUCHI_UNSUPPORTED.
+static void tell_absent_families() {
+    for (unsigned family = 0; family < t::family_count; ++family)
+        if (family_absent(family)) {
+            char line[160] = "this build of the game lacks what this family needs, and its calls are unsupported: ";
+            copy_text(line + strlen(line), sizeof line - strlen(line), t::families[family]);
+            log_line("tsuchi", line);
+        }
 }
 
 extern "C" void tsuchi_initialize() {
