@@ -11,7 +11,8 @@ description: |
   so the target reacts, the attacker gets credit, and a Dandori Battle scores
   the hit.
 
-  Pikmin don't have a health value. A Pikmin is either alive or dead.
+  Pikmin don't have a health value. A Pikmin is either alive or dead, but a
+  hit still reaches it, as the game's own hazards do.
 
 enums:
   AttackKind:
@@ -30,6 +31,30 @@ enums:
       - {name: ice_bomb, value: 18, doc: An ice blast.}
       - {name: strong, value: 26, doc: "A heavy hit. Unlike `normal`, it also hits a captain that is riding Oatchi."}
       - {name: cannon, value: 34, doc: A cannon shot.}
+      - {name: ink, value: 9, doc: "Ink. A Pikmin panics unless its type resists ink."}
+      - {name: powder, value: 10, doc: "Powder. Pikmin ignore it."}
+      - {name: bomb_inside, value: 11, doc: "A bomb rock going off inside a creature. A creature loses the share of its health that its own values give, whatever the `amount`."}
+      - {name: freeze_inside, value: 12, doc: "Ice inside a creature. It builds up cold, as `freeze` does, by the creature's own values."}
+      - {name: astonish, value: 13, doc: "A fright. A Pikmin panics for a moment."}
+      - {name: battle, value: 14, doc: "The game's `Battle` kind. Pikmin ignore it."}
+      - {name: flick, value: 15, doc: "A flick. A Pikmin is knocked away."}
+      - {name: cutter, value: 16, doc: "A cut. Pikmin ignore it."}
+      - {name: needle_stick, value: 17, doc: "A needle. It kills a Pikmin, and the game records the death as `bomb`."}
+      - {name: ice_bomb_inside, value: 19, doc: "An ice blast inside a creature. It builds up cold, as `freeze` does, by the creature's own values."}
+      - {name: crush, value: 20, doc: "A crush. A creature loses the share of its health that its own values give, whatever the `amount`."}
+      - {name: in_water, value: 21, doc: "Water around a creature. A creature loses the share of its health that its own values give, whatever the `amount`."}
+      - {name: spore, value: 22, doc: "Spores. Pikmin ignore it."}
+      - {name: bean, value: 23, doc: "The game's `Bean` kind. A creature loses the share of its health that its own values give, whatever the `amount`."}
+      - {name: slip, value: 24, doc: "A slip. Pikmin ignore it."}
+      - {name: suck, value: 25, doc: "Suction. Pikmin ignore it."}
+      - {name: crush_self, value: 27, doc: "The game's `CrushSelf` kind. Pikmin ignore it."}
+      - {name: snowball, value: 28, doc: "A snowball. A creature loses the share of its health that its own values give, whatever the `amount`."}
+      - {name: lure, value: 29, doc: "The game's `YuudouEsa` kind, a lure. Pikmin ignore it."}
+      - {name: ember, value: 30, doc: "The game's `Tanebi` kind, an ember. A creature loses `amount` or nothing, by its own values."}
+      - {name: ember_inside, value: 31, doc: "The game's `TanebiInside` kind. Pikmin ignore it."}
+      - {name: dodoro_roar, value: 32, doc: "The game's `DodoroRoar` kind, a roar. A Pikmin panics for a moment."}
+      - {name: dodoro_miasma, value: 33, doc: "The game's `DodoroMiasma` kind, miasma. Pikmin ignore it."}
+      - {name: curse, value: 35, doc: "A curse. Pikmin ignore it."}
 
   DeathCause:
     open: false
@@ -100,18 +125,16 @@ functions:
     users: [groink, online-coop]
 
   - name: damage
-    doc: |
-      Hits an actor. The target reacts to the kind of hit, and then loses health
-      after the game's own scaling. Some kinds of hit use the target's own damage
-      values and ignore `amount`.
+    doc: "Hits an actor the way the game's own attacks and hazards do, so the target reacts to the kind of hit in its own way. A captain on foot loses health from most kinds, after the game's own scaling, and can resist some with gear. A captain riding Oatchi ignores some kinds, like `normal`. `freeze` freezes a captain without taking health. A Pikmin reacts to only some kinds, as it does to the game's hazards, unless its type resists the kind: `fire` sets it alight, for example, and it can be whistled out of it. A creature loses health from only some kinds, after its own scaling, and some of those use the creature's own damage values and ignore `amount`. Each kind in `AttackKind` says what it does where that differs. Actors that never react to hits, like scenery, can't be hit."
     params:
       - {name: actor, type: handle<actor>, doc: The actor to hit.}
       - {name: amount, type: f32, doc: "The damage before scaling."}
       - {name: kind, type: enum<AttackKind>, default: normal, doc: The kind of hit.}
       - {name: attacker, type: handle<actor>, optional: true, doc: "The actor that gets credit for the hit."}
     fails:
-      not_found: "The target no longer exists or has no health, or the attacker no longer exists."
+      not_found: "The target or the attacker no longer exists."
       invalid: The amount is negative.
+      unsupported: "The target never reacts to hits."
       not_ready: "The target can't be hit right now, like when it is asleep or the game is stopped."
       no_memory: "The game is out of memory."
     users: [groink, online-coop]
@@ -244,7 +267,7 @@ events:
       - {name: attacker, type: handle<actor>, optional: true, doc: "The actor that sent it."}
       - {name: kind, type: enum<MessageKind>, doc: "Its kind."}
       - {name: amount, type: f32, doc: "For a hit, the damage before scaling. For a knockback, the damage that comes with it."}
-      - {name: attack, type: enum<AttackKind>, doc: "For a hit, the kind of hit. The game has some kinds that `AttackKind` doesn't list."}
+      - {name: attack, type: enum<AttackKind>, doc: "For a hit, the kind of hit."}
       - {name: vector, type: vec3, doc: "For a hit, the position that it came from. For a knockback, the velocity that it would apply."}
       - {name: press, type: bool, doc: "For a `direct_hit`, `true` when the Pikmin landed hard enough to press the target. A creature that a press defeats at once takes it as a squish. `false` for anything else."}
       - {name: point, type: vec3, doc: "For a `direct_hit`, where the Pikmin touched the target, in centimeters. Zero for anything else."}

@@ -23,9 +23,10 @@ bool read_life(uint64_t actor, Life& out);
 // False for an actor without life, or when the game's setter is not known.
 bool set_life(uint64_t actor, float life, bool smooth);
 
-// Sends the victim a hit: the game works out what it takes and how the victim
-// reacts. `attacker` is 0 for a hit that is nobody's. TSUCHI_NOT_FOUND for a victim
-// without life; TSUCHI_NO_MEMORY when there is no memory for the message;
+// Sends the victim a hit, as the game's own attacks do: the victim's reaction decides
+// what it does, as a Pikmin catches fire. `attacker` is 0 for a hit that is nobody's.
+// TSUCHI_UNSUPPORTED for a victim that takes no messages; TSUCHI_NO_MEMORY when there is
+// no memory for the message;
 // TSUCHI_NOT_READY when the game cannot be asked or the victim would not take it,
 // as when it is asleep.
 TSUCHI_Result send_hit(uint64_t victim, uint64_t attacker, float amount, uint32_t kind);

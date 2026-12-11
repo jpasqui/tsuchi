@@ -132,9 +132,11 @@ both hits and `set_life`. After health reaches zero, `on_defeated` reports the d
 Your handler runs at the start of the next world step, so check that an actor still exists
 before using its handle.
 
-Pikmin don't have health. Subscribe to `on_pikmin_died` for their deaths, and use
-`kill_pikmin` if your mod needs to cause one. If you call `entity.destroy` instead,
-the removal won't count as a death.
+Pikmin don't have health, but `combat.damage` still reaches them, as the game's own
+hazards do. A `fire` hit sets a Pikmin alight unless its type resists fire, and it can
+be whistled out of it, the same as on a fire floor. Subscribe to `on_pikmin_died` for
+their deaths, and use `kill_pikmin` if your mod needs to cause one at once. If you call
+`entity.destroy` instead, the removal won't count as a death.
 
 ## Cleanup
 

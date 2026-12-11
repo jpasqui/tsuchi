@@ -1669,7 +1669,6 @@ structs:
     fields:
       amount: 64
       attack: 73
-      riding_applies: 170
       origin: 184
   pikmin_hit:
     fields:

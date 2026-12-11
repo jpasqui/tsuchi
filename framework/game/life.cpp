@@ -57,13 +57,14 @@ bool set_life(uint64_t actor, float life, bool smooth) {
 
 TSUCHI_Result send_hit(uint64_t victim, uint64_t attacker, float amount, uint32_t kind) {
     namespace m = t::damage_message;
-    if (!life_component(victim)) return TSUCHI_NOT_FOUND;
+    // The game hits any actor this way, life or not: its own reaction decides what the hit does.
+    const uint64_t brain = ai_component(victim);
+    if (!brain || !read_or<uint64_t>(brain + t::ai_component::messages)) return TSUCHI_UNSUPPORTED;
     if (!t::bound(t::fn::damage_message) || !t::bound(t::fn::post_message)) return TSUCHI_NOT_READY;
     const uint64_t message = make_message(t::fn::damage_message, m::size, attacker);
     if (!message) return TSUCHI_NO_MEMORY;
     write(message + m::amount, amount);
     write(message + m::attack, uint8_t(kind));
-    write(message + m::riding_applies, uint8_t(1));
     if (!attacker) { // a hit that is nobody's comes from where the victim stands
         Transform at{};
         if (get_transform(victim, at))

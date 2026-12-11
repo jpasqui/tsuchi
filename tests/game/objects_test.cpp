@@ -3365,6 +3365,10 @@ void fighting() {
     const uint64_t ogre = tabled(table_a(), u"Ogre", u"Ogre", 0, 30), knight = tabled(table_a(), u"Knight", u"Knight", 0, 0);
     const uint64_t ogre_life = give_life(ogre, 50, 80), knight_life = give_life(knight, 100, 100);
     give_life(w.bulborb, 50, 60);
+    // A creature takes hits through its AI's queue of messages, as the game's own do; scripts hit this one.
+    const uint64_t bulborb_brain = fake::engine_object(u"Brain", w.component_class, 0x100);
+    fake::put(bulborb_brain + t::ai_component::messages, fake::memory(0x40));
+    fake::put(w.bulborb + t::game_actor::ai, bulborb_brain);
 
     // How much life an actor has; and those with none.
     TSUCHI_Life life{};
@@ -3476,18 +3480,37 @@ void fighting() {
     CHECK(tsuchi::host.cancel(mod, defeated) == TSUCHI_OK);
     CHECK(fight.set_life(mod, handle(knight), 100, 0) == TSUCHI_OK);
 
-    // A hit sent the way the game sends its own: made by the game, filled in, and handed to the victim.
+    // A hit sent the way the game sends its own: made by the game, filled in, and handed to the victim's queue.
+    const auto give_queue = [](uint64_t which) {
+        const uint64_t brain = fake::engine_object(u"Brain", w.component_class, 0x100);
+        fake::put(brain + t::ai_component::messages, fake::memory(0x40));
+        fake::put(which + t::game_actor::ai, brain);
+    };
+    give_queue(ogre);
     const int freed = fake::engine().freed;
     CHECK(fight.damage(mod, handle(ogre), 12.5f, TSUCHI_ATTACK_KIND_FIRE, handle(knight)) == TSUCHI_OK && posted.size() == 1 && fake::engine().freed == freed + 1);
     CHECK(posted[0].victim == ogre && posted[0].attacker == knight && !posted[0].knock && posted[0].amount == 12.5f && posted[0].attack == 3 &&
-          posted[0].riding == 1 && posted[0].x == 0 && posted[0].y == 0);
+          posted[0].riding == 0 && posted[0].x == 0 && posted[0].y == 0);
     // Nobody's hit comes from where the victim stands.
     CHECK(fight.damage(mod, handle(ogre), 1, TSUCHI_ATTACK_KIND_NORMAL, TSUCHI_Actor{}) == TSUCHI_OK && posted.size() == 2 && posted[1].attacker == 0 && posted[1].x == 30 &&
           posted[1].attack == 0);
-    // What cannot be: no life to take, an attacker that is gone, less than nothing.
+    // A Pikmin has no life, and takes the hit all the same: its own reaction decides what fire does to it.
+    const uint64_t red_brain = fake::get<uint64_t>(w.red + t::game_actor::ai);
+    give_queue(w.red);
+    CHECK(fight.life(mod, handle(w.red), &life) == TSUCHI_NOT_FOUND);
+    CHECK(fight.damage(mod, handle(w.red), 0, TSUCHI_ATTACK_KIND_FIRE, TSUCHI_Actor{}) == TSUCHI_OK && posted.size() == 3 && posted[2].victim == w.red &&
+          posted[2].attack == 3);
+    posted.pop_back();
+    fake::put(w.red + t::game_actor::ai, red_brain);
+    // What cannot be: an actor that takes no hits, an attacker that is gone, less than nothing.
     const TSUCHI_Actor gone = handle(ghost);
     fake::destroy(ghost);
-    CHECK(fight.damage(mod, handle(w.rock), 1, TSUCHI_ATTACK_KIND_NORMAL, TSUCHI_Actor{}) == TSUCHI_NOT_FOUND && fight.damage(mod, handle(ogre), 1, TSUCHI_ATTACK_KIND_NORMAL, gone) == TSUCHI_NOT_FOUND &&
+    const uint64_t light = fake::engine_object(u"LevelLight", actor_base_class, 0x100);
+    const TSUCHI_Actor scenery = handle(light);
+    CHECK(fight.damage(mod, scenery, 1, TSUCHI_ATTACK_KIND_NORMAL, {}) == TSUCHI_UNSUPPORTED);
+    fake::destroy(light);
+    CHECK(fight.damage(mod, scenery, 1, TSUCHI_ATTACK_KIND_NORMAL, {}) == TSUCHI_NOT_FOUND);
+    CHECK(fight.damage(mod, handle(w.rock), 1, TSUCHI_ATTACK_KIND_NORMAL, TSUCHI_Actor{}) == TSUCHI_UNSUPPORTED && fight.damage(mod, handle(ogre), 1, TSUCHI_ATTACK_KIND_NORMAL, gone) == TSUCHI_NOT_FOUND &&
           fight.damage(mod, gone, 1, TSUCHI_ATTACK_KIND_NORMAL, TSUCHI_Actor{}) == TSUCHI_NOT_FOUND && fight.damage(mod, handle(ogre), -1, TSUCHI_ATTACK_KIND_NORMAL, TSUCHI_Actor{}) == TSUCHI_INVALID);
     CHECK(posted.size() == 2);
     // The victim will not take it, there is no memory for it, or the game cannot be asked.
