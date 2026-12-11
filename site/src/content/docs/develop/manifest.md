@@ -39,6 +39,7 @@ key that it doesn't recognize.
 | `framework` | The minimum whole-number API version your mod supports, such as `1`. It is a JSON number, not text or a three-part version. |
 | `game` | The builds of the game that your mod needs: a build's key or version like `1.1.1`, or a list of them. Leave it out if your mod works on every build. |
 | `requires` | Required mods. A numbered requirement matches the same major version with a minor/patch version at least as high, and `*` accepts any version. |
+| `requires_from` | Where each mod in `requires` is published, so a mod that installs packages can offer it with yours. |
 | `optional` | Optional integrations, using the same version rules as `requires`. |
 | `conflicts` | Other mods that can't be used together with yours. |
 | `capabilities` | What your mod may do beyond the ordinary calls, as a list of names. `packages` lets it use [`packages`](/develop/packages/). A mod that names one this version of Tsuchi doesn't have won't load. |
@@ -55,10 +56,21 @@ requirements, stacked changes, and exclusive claims that need a chosen winner.
 ```json title="mod.json"
 {
   "requires": {"olimar.library": "1.0.0"},
+  "requires_from": {"olimar.library": {"source": "github", "key": "olimar/library"}},
   "optional": {"louie.recipes": "*"},
   "conflicts": ["president.budget"]
 }
 ```
+
+`requires_from` gives a `source` and a `key` for mods that `requires` lists. They are the
+[source and key](/develop/packages/#source-and-key) that a mod which installs packages records for
+that mod. For a mod released on GitHub, use `github` and the repository as `owner/name`. You can
+leave a required mod out of `requires_from`, but you can't name one that `requires` doesn't list.
+
+Tsuchi never downloads a mod because your manifest names it. When a player installs your mod
+and a required mod is missing, the mod doing the install can read these entries, show the player
+what else it would install and from where, and install it if they agree. A required mod with no
+entry is left for the player to find.
 
 ## Restart lifetime
 

@@ -51,6 +51,44 @@ int main(){
     add("author.lib");
     add("author.mod",",\"settings_overrides\":{\"author.lib\":{\"amount\":4}}");
     assert(validate_mod_installation(incoming,existing,problem)==TSUCHI_INVALID);
+    // Every missing requirement is listed, with what the manifest says of where it is published and the version
+    // that is installed when one is, and each ID is named once.
+    incoming.clear();existing.clear();problem.clear();disk.clear();
+    {
+        List<MissingRequirement> missing;
+        add("author.mod",",\"requires\":{\"author.lib\":\"1.2.0\",\"other.lib\":\"*\"},\"requires_from\":{\"author.lib\":{\"source\":\"github\",\"key\":\"author/lib\"}}");
+        add("second.mod",",\"requires\":{\"author.lib\":\"1.0.0\"}");
+        incoming.add("stage/author.mod");incoming.add("stage/second.mod");
+        assert(validate_mod_installation(incoming,existing,problem,nullptr,&missing)==TSUCHI_NOT_FOUND&&!strcmp(problem.get(),"author.lib, other.lib"));
+        assert(missing.count==3);
+        assert(!strcmp(missing[0].needed_by,"author.mod")&&!strcmp(missing[0].id,"author.lib")&&!strcmp(missing[0].version,"1.2.0")&&!missing[0].installed[0]);
+        assert(!strcmp(missing[0].source,"github")&&!strcmp(missing[0].key,"author/lib"));
+        assert(!strcmp(missing[1].id,"other.lib")&&!strcmp(missing[1].version,"*")&&!missing[1].source[0]&&!missing[1].key[0]);
+        assert(!strcmp(missing[2].needed_by,"second.mod")&&!strcmp(missing[2].id,"author.lib")&&!strcmp(missing[2].version,"1.0.0")&&!missing[2].source[0]);
+        // One that is installed in a version too old is missing too, and says which version is there.
+        existing.add("stage/author.lib");add("author.lib");existing.add("stage/other.lib");add("other.lib");
+        assert(validate_mod_installation(incoming,existing,problem,nullptr,&missing)==TSUCHI_NOT_FOUND&&!strcmp(problem.get(),"author.lib"));
+        assert(missing.count==1&&!strcmp(missing[0].needed_by,"author.mod")&&!strcmp(missing[0].installed,"1.0.0")&&!strcmp(missing[0].source,"github"));
+        // Anything else that is wrong is what the check says: the list is left as it was.
+        add("second.mod",",\"requires\":{\"author.lib\":\"1.0.0\"},\"conflicts\":[\"other.lib\"]");
+        assert(validate_mod_installation(incoming,existing,problem,nullptr,&missing)==TSUCHI_INVALID&&strstr(problem.get(),"conflicts")&&missing.count==1);
+        add("second.mod");add("author.mod",",\"requires\":{\"author.lib\":\"1.0.0\"},\"requires_from\":{\"author.lib\":{\"source\":\"github\",\"key\":\"author/lib\"}}");
+        assert(validate_mod_installation(incoming,existing,problem,nullptr,&missing)==TSUCHI_OK&&missing.count==1);
+        missing.clear();
+        // "requires_from" names required mods only, each with a source and a key the packages service would take.
+        for(const char* wrong:{",\"requires_from\":{\"author.lib\":{\"source\":\"github\",\"key\":\"author/lib\"}}",
+                               ",\"requires\":{\"author.lib\":\"*\"},\"requires_from\":{\"other.lib\":{\"source\":\"github\",\"key\":\"a/b\"}}",
+                               ",\"requires\":{\"author.lib\":\"*\"},\"requires_from\":[\"author.lib\"]",
+                               ",\"requires\":{\"author.lib\":\"*\"},\"requires_from\":{\"author.lib\":\"github\"}",
+                               ",\"requires\":{\"author.lib\":\"*\"},\"requires_from\":{\"author.lib\":{\"source\":\"github\"}}",
+                               ",\"requires\":{\"author.lib\":\"*\"},\"requires_from\":{\"author.lib\":{\"source\":\"git hub\",\"key\":\"a/b\"}}",
+                               ",\"requires\":{\"author.lib\":\"*\"},\"requires_from\":{\"author.lib\":{\"source\":\"github\",\"key\":\"\"}}",
+                               ",\"requires\":{\"author.lib\":\"*\"},\"requires_from\":{\"author.lib\":{\"source\":\"github\",\"key\":7}}",
+                               ",\"requires\":{\"author.lib\":\"*\"},\"requires_from\":{\"author.lib\":{\"source\":\"github\",\"key\":\"a/b\",\"url\":\"x\"}}"}){
+            add("author.mod",wrong);
+            assert(validate_mod_installation(incoming,existing,problem)==TSUCHI_INVALID&&strstr(problem.get(),"requires_from"));
+        }
+    }
     incoming.clear();existing.clear();problem.clear();disk.clear();
     disk["tsuchisd:/tsuchi/downloads/abc/mods/author.mod/mod.json"]=manifest("author.mod");
     disk["tsuchisd:/tsuchi/downloads/abc/mods/author.mod/main.lua"]="downloaded";

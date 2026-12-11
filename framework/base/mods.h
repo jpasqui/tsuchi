@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "../core/json.h"
+#include "list.h"
 #include "registry.h"
 #include "settings.h"
 #include "text.h"
@@ -106,7 +107,19 @@ bool read_manifest(ModRecord& record, const char* text, size_t bytes);
 // Framework-owned downloaded packages supply complete physical mod folders at startup.
 void set_installed_folders(TSUCHI_Result (*list)(Texts&));
 bool mod_folder_path(Texts&, const char* id, const char* within);
-TSUCHI_Result validate_mod_installation(const Texts& incoming, const Texts& installed, Text& problem, const Texts* replaced = nullptr);
+// A mod that an incoming mod requires and that is not installed in a version that will do.
+struct MissingRequirement {
+    char needed_by[kModIdBytes]; // the incoming mod whose manifest asks for it
+    char id[kModIdBytes];
+    char version[36];            // as "requires" gives it
+    char installed[36];          // the version that is installed, or empty when none is
+    char source[64], key[128];   // as "requires_from" gives them, or empty
+};
+// Whether the mods in the `incoming` folders can be installed beside those in `installed` and the loaded ones.
+// TSUCHI_NOT_FOUND when nothing is wrong except that mods they require are missing: `missing`, when given, then
+// lists every one of them, and `problem` holds their IDs. Any other failure comes first, with `problem` saying why.
+TSUCHI_Result validate_mod_installation(const Texts& incoming, const Texts& installed, Text& problem, const Texts* replaced = nullptr,
+                                        List<MissingRequirement>* missing = nullptr);
 
 // Finds the mods in the mods folder, reads their manifests, and works out which can run and in what order.
 // TSUCHI_NOT_READY while files or saved choices are unavailable, and TSUCHI_NO_MEMORY when memory runs out;
