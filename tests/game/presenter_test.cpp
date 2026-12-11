@@ -2932,7 +2932,10 @@ static void back_to_thirty() {
     CHECK(presenter_limit_wanted() == 30 && notes.size() == told + 1);
 }
 
+void check_pose_loans();
+
 int main(int argc, char** argv) {
+    check_pose_loans();
     if (argc > 1 && !std::strcmp(argv[1], "counter-unhooked")) {
         build();
         originals.erase(site_key(t::code_site::pikmin_counter_update));

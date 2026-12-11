@@ -401,11 +401,11 @@ struct Lend {
 constexpr unsigned kLends = 64;
 Lend lends[kLends] = {};
 uint64_t lends_mask = 0;
-uint32_t active_lends = 0;
+unsigned active_lends = 0;
+constexpr unsigned kRetired = 1024;
 
 // The data an array holds of its own: while it is lent, what it held before.
 uint64_t own_data(uint64_t array) {
-    if (!__atomic_load_n(&active_lends, __ATOMIC_ACQUIRE)) return game::read_or<uint64_t>(array);
     Held held(lends_lock);
     for (uint64_t m = lends_mask; m; m &= m - 1) {
         const Lend& entry = lends[first_bit(m)];
@@ -426,7 +426,8 @@ bool native_pose(uint64_t part, uint64_t given, NativePose& out) {
     out.owner_weak = master ? out.master : out.part_weak;
     if (!game::read(owner + t::skinned_pose::read_index, out.read_index) || out.read_index < 0 || out.read_index > 1 ||
         given != owner + t::skinned_pose::arrays + uint64_t(out.read_index) * sizeof(PoseArray) ||
-        !game::read(given, out.array) || !(out.array.data = own_data(given)) || out.array.count <= 0 || out.array.room < out.array.count ||
+        !(out.array.data = own_data(given)) || !game::read(given + 8, out.array.count) || !game::read(given + 12, out.array.room) ||
+        out.array.count <= 0 || out.array.room < out.array.count ||
         !game::read(owner + t::skinned_pose::revision, out.revision)) return false;
     return game::from_weak_value(out.part_weak) == part && (owner == part || game::from_weak_value(out.owner_weak) == owner);
 }
@@ -601,8 +602,10 @@ void bone_kernel(void* out, const void* given, void* visible, void* mapping, voi
     pose_done(part, choice, native_valid, redo);
 }
 
+unsigned retired_count = 0;
+
 bool lend(uint64_t array, const ShownArray& shown) {
-    if (__atomic_load_n(&active_lends, __ATOMIC_ACQUIRE)) {
+    {
         Held held(lends_lock);
         for (uint64_t m = lends_mask; m; m &= m - 1) {
             Lend& entry = lends[first_bit(m)];
@@ -625,11 +628,13 @@ bool lend(uint64_t array, const ShownArray& shown) {
                 break;
             }
         }
-        if (!ok && ~lends_mask) {
+        // Reserve a retirement slot before exposing the temporary storage to the renderer.
+        if (!ok && ~lends_mask && retired_count + active_lends < kRetired &&
+            game::writable(array, sizeof(uint64_t))) {
             const unsigned slot = first_bit(~lends_mask);
             lends[slot] = {array, game::read_or<uint64_t>(array), blend, 1};
             lends_mask |= uint64_t(1) << slot;
-            __atomic_fetch_add(&active_lends, 1, __ATOMIC_RELEASE);
+            ++active_lends;
             game::write(array, reinterpret_cast<uint64_t>(blend));
             keep = true;
             ok = true;
@@ -644,15 +649,13 @@ struct Retired {
     BonePose* blend;
     uint64_t frame;
 };
-constexpr unsigned kRetired = 1024;
 static_assert((kRetired & (kRetired - 1)) == 0, "retired ring size must be a power of two");
 constexpr uint64_t kRetiredFrames = 2;
 Retired retired[kRetired] = {};
-unsigned retired_head = 0, retired_tail = 0, retired_count = 0;
+unsigned retired_head = 0, retired_tail = 0;
+uint64_t loan_frame = 0, last_picture = 0;
 
 void give_back(uint64_t array) {
-    BonePose* done[kRetired];
-    unsigned freeing = 0;
     {
         Held held(lends_lock);
         BonePose* given = nullptr;
@@ -665,26 +668,33 @@ void give_back(uint64_t array) {
             given = entry.blend;
             entry = {};
             lends_mask &= ~(uint64_t(1) << slot);
-            __atomic_fetch_sub(&active_lends, 1, __ATOMIC_RELEASE);
+            --active_lends;
             break;
         }
-        const uint64_t now_frame = moment.frame;
+        if (given) {
+            retired[retired_tail] = {given, loan_frame};
+            retired_tail = (retired_tail + 1) & (kRetired - 1);
+            ++retired_count;
+        }
+    }
+}
+
+// Only the game thread advances time. A late worker retires against the current picture,
+// even across a reset of the presenter's picture numbers.
+void advance_loans(uint64_t picture) {
+    BonePose* done[kRetired];
+    unsigned freeing = 0;
+    {
+        Held held(lends_lock);
+        if (picture == last_picture) return;
+        last_picture = picture;
+        ++loan_frame;
         while (retired_count) {
             const Retired& head = retired[retired_head];
-            if (head.frame <= now_frame && head.frame + kRetiredFrames >= now_frame) break;
+            if (loan_frame - head.frame <= kRetiredFrames) break;
             done[freeing++] = head.blend;
             retired_head = (retired_head + 1) & (kRetired - 1);
             --retired_count;
-        }
-        if (given) {
-            if (retired_count == kRetired) {
-                done[freeing++] = retired[retired_head].blend; // more given back within two frames than there is room for
-                retired_head = (retired_head + 1) & (kRetired - 1);
-                --retired_count;
-            }
-            retired[retired_tail] = {given, now_frame};
-            retired_tail = (retired_tail + 1) & (kRetired - 1);
-            ++retired_count;
         }
     }
     for (unsigned i = 0; i < freeing; ++i) release(done[i]);
@@ -803,6 +813,7 @@ void scene_pose_policy(bool smooth) {
 }
 
 void scene_moment(const PresentedMoment& now) {
+    advance_loans(now.frame);
     moment = now;
 }
 

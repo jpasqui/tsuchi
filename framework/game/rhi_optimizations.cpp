@@ -1,7 +1,6 @@
 // NVN1 RHI optimizations:
 // - Deduplicates unchanged MultiFrame uniform buffer updates without triggering
-//   write faults or redundant GPU command copies (handling uninitialized
-//   BoxTransform padding in FReflectionCaptureShaderData).
+//   write faults or redundant GPU command copies.
 // - Forwards CreateStructuredBuffer_RenderThread directly to the thread-safe
 //   RHICreateStructuredBuffer implementation, avoiding FScopedRHIThreadStaller.
 #include "rhi_optimizations.h"
@@ -30,22 +29,6 @@ using CreateSbFn = RhiObjRef (*)(void* rhi, uint32_t stride, uint32_t size, uint
 UpdateUbFn next_update_ub = nullptr;
 CreateSbRtFn next_create_sb_rt = nullptr;
 CreateSbFn real_create_sb = nullptr;
-
-// FReflectionCaptureShaderData (0xAA80 bytes = 341 captures) leaves unused
-// FMatrix BoxTransform[N..340] (+0x3FF0..+0x9530) as uninitialized stack bytes.
-// Compare all initialized arrays plus active BoxTransforms.
-bool reflection_capture_ub_equal(const uint8_t* old_b, const uint8_t* new_b, uint32_t cb_size) {
-    if (memcmp(old_b, new_b, 0x3FF0) != 0) return false;
-    if (memcmp(old_b + 0x9530, new_b + 0x9530, cb_size - 0x9530) != 0) return false;
-    static constexpr uint32_t kDefaultVec4[4] = {0u, 0u, 0u, 0x3F800000u};
-    for (uint32_t i = 0; i < 341u; ++i) {
-        if (memcmp(new_b + i * 16u, kDefaultVec4, 16) != 0 ||
-            memcmp(new_b + 0x1550u + i * 16u, kDefaultVec4, 16) != 0) {
-            if (memcmp(old_b + 0x3FF0u + i * 64u, new_b + 0x3FF0u + i * 64u, 64) != 0) return false;
-        }
-    }
-    return true;
-}
 
 bool ub_resources_match(uint64_t u, uint64_t layout, const void* contents, uint32_t res_num) {
     if (res_num == 0) return true;
@@ -102,10 +85,8 @@ void rhi_update_uniform_buffer(void* rhi, void* ub_ptr, const void* contents) {
                     if (mapped && ub_resources_match(u, layout, contents, res_num)) {
                         const uint8_t* old_b = mapped + pending_off;
                         const uint8_t* new_b = reinterpret_cast<const uint8_t*>(contents);
-                        const bool eq = (cb_size >= 0xAA80u && cb_size <= 0xAB00u)
-                            ? reflection_capture_ub_equal(old_b, new_b, cb_size)
-                            : (memcmp(old_b, new_b, cb_size) == 0);
-                        if (eq) return;
+                        // Size alone cannot identify a layout or tell us which bytes are padding.
+                        if (!memcmp(old_b, new_b, cb_size)) return;
                     }
                 }
             }
