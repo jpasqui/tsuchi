@@ -792,9 +792,15 @@ void initial_streaming() {
 
         disk.files.clear(), logged.lines.clear();
         const std::string mod_json = std::string(tsuchi::kModsFolder) + "/map.nested.rule/mod.json";
+#if __has_include("../../framework/game/changes.h")
+        disk.files[mod_json] = R"({"id":"map.nested.rule","name":"Nested rule","version":"1.0.0","add":{)"
+            R"("day":{"kind":"level","to":{"map":"/G/Initial_P"},"package":"/G/Mods/Root"},)"
+            R"("night":{"kind":"level","to":{"map":"/G/Initial_P","mode":"night"},"package":"/G/Mods/NightRoot"}}})";
+#else
         disk.files[mod_json] = R"({"id":"map.nested.rule","name":"Nested rule","version":"1.0.0","maps":[)"
             R"({"map":"/G/Initial_P","levels":["/G/Mods/Root"]},)"
             R"({"map":"/G/Initial_P","mode":"night","levels":["/G/Mods/NightRoot"]}]})";
+#endif
         CHECK(tsuchi::find_mods() == TSUCHI_OK);
         tsuchi::prepare_mods();
         const uint64_t day_part = next_fixture_part++;
@@ -813,9 +819,15 @@ void initial_streaming() {
         fake::put<uint8_t>(flat_rule + 0x80, 0xFF); // force PlacementMode::invalid
         disk.files.clear(), logged.lines.clear();
         const std::string place_json = std::string(tsuchi::kModsFolder) + "/map.placements.only/mod.json";
+#if __has_include("../../framework/game/changes.h")
+        disk.files[place_json] = R"({"id":"map.placements.only","name":"Placements only","version":"1.0.0","add":{)"
+            R"("day":{"kind":"placements","to":{"map":"/G/Initial_P"},"package":"/G/Mods/AP_Day"},)"
+            R"("night":{"kind":"placements","to":{"map":"/G/Initial_P","mode":"night"},"package":"/G/Mods/AP_Night"}}})";
+#else
         disk.files[place_json] = R"({"id":"map.placements.only","name":"Placements only","version":"1.0.0","maps":[)"
             R"({"map":"/G/Initial_P","placements":["/G/Mods/AP_Day"]},)"
             R"({"map":"/G/Initial_P","mode":"night","placements":["/G/Mods/AP_Night"]}]})";
+#endif
         CHECK(tsuchi::find_mods() == TSUCHI_OK);
         tsuchi::prepare_mods();
         const uint64_t p_day = next_fixture_part++;

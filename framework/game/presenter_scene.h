@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "tsuchi/core.h"
+#include "registry.h"
 
 namespace tsuchi {
 
@@ -31,27 +32,31 @@ struct PresentedMoment {
     uint32_t parts;
 };
 
-// Tear-free cross-thread snapshot of PresentedMoment (single writer on GameThread, lock-free readers on workers/RT).
+struct PresenterLock {
+    int held = 0;
+    void take() {
+        uint32_t tries = 0;
+        while (__atomic_exchange_n(&held, 1, __ATOMIC_ACQUIRE))
+            while (__atomic_load_n(&held, __ATOMIC_RELAXED)) lock_wait(tries);
+    }
+    void give() { __atomic_store_n(&held, 0, __ATOMIC_RELEASE); }
+};
+// Synchronize the copy itself. Retrying an ordinary struct copy cannot undo a data race.
 struct MomentSlot {
-    uint32_t seq = 0;
+    mutable PresenterLock lock{};
     PresentedMoment value{};
 
     void store(const PresentedMoment& next) {
-        const uint32_t s = __atomic_load_n(&seq, __ATOMIC_RELAXED);
-        __atomic_store_n(&seq, s + 1, __ATOMIC_RELEASE);
+        lock.take();
         value = next;
-        __atomic_store_n(&seq, s + 2, __ATOMIC_RELEASE);
+        lock.give();
     }
 
     PresentedMoment load() const {
-        PresentedMoment out{};
-        for (;;) {
-            const uint32_t a = __atomic_load_n(&seq, __ATOMIC_ACQUIRE);
-            if (a & 1) continue;
-            out = value;
-            __atomic_thread_fence(__ATOMIC_ACQUIRE);
-            if (__atomic_load_n(&seq, __ATOMIC_RELAXED) == a) return out;
-        }
+        lock.take();
+        const PresentedMoment out = value;
+        lock.give();
+        return out;
     }
 };
 

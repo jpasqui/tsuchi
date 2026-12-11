@@ -41,15 +41,7 @@ MomentSlot moment_slot{};
 float view_at[3] = {}, view_tangent = 0;
 uint64_t view_frame = 0;
 
-struct Lock {
-    int held = 0;
-    void take() {
-        uint32_t tries = 0;
-        while (__atomic_exchange_n(&held, 1, __ATOMIC_ACQUIRE))
-            while (__atomic_load_n(&held, __ATOMIC_RELAXED)) lock_wait(tries);
-    }
-    void give() { __atomic_store_n(&held, 0, __ATOMIC_RELEASE); }
-};
+using Lock = PresenterLock;
 Lock roots_lock, poses_lock, lends_lock;
 struct Held {
     Lock& lock;
@@ -593,11 +585,11 @@ struct Lend {
 constexpr unsigned kLends = 64;
 Lend lends[kLends] = {};
 uint64_t lends_mask = 0;
-uint32_t active_lends = 0;
+unsigned active_lends = 0;
+constexpr unsigned kRetired = 1024;
 
 // The data an array holds of its own: while it is lent, what it held before.
 uint64_t own_data(uint64_t array) {
-    if (!__atomic_load_n(&active_lends, __ATOMIC_ACQUIRE)) return game::read_or<uint64_t>(array);
     Held held(lends_lock);
     for (uint64_t m = lends_mask; m; m &= m - 1) {
         const Lend& entry = lends[first_bit(m)];
@@ -618,7 +610,8 @@ bool native_pose(uint64_t part, uint64_t given, NativePose& out) {
     out.owner_weak = master ? out.master : out.part_weak;
     if (!game::read(owner + t::skinned_pose::read_index, out.read_index) || out.read_index < 0 || out.read_index > 1 ||
         given != owner + t::skinned_pose::arrays + uint64_t(out.read_index) * sizeof(PoseArray) ||
-        !game::read(given, out.array) || !(out.array.data = own_data(given)) || out.array.count <= 0 || out.array.room < out.array.count ||
+        !(out.array.data = own_data(given)) || !game::read(given + 8, out.array.count) || !game::read(given + 12, out.array.room) ||
+        out.array.count <= 0 || out.array.room < out.array.count ||
         !game::read(owner + t::skinned_pose::revision, out.revision)) return false;
     return game::from_weak_value(out.part_weak) == part && (owner == part || game::from_weak_value(out.owner_weak) == owner);
 }
@@ -805,6 +798,8 @@ constexpr unsigned kBonePool = 64;
 PooledBones bone_pool[kBonePool] = {};
 unsigned bone_pool_count = 0;
 
+unsigned retired_count = 0;
+
 bool lend(uint64_t array, const ShownArray& shown) {
     const uint32_t need = uint32_t(shown.count);
     BonePose* blend = nullptr;
@@ -846,11 +841,13 @@ bool lend(uint64_t array, const ShownArray& shown) {
                 break;
             }
         }
-        if (!ok && ~lends_mask) {
+        // Reserve a retirement slot before exposing the temporary storage to the renderer.
+        if (!ok && ~lends_mask && retired_count + active_lends < kRetired &&
+            game::writable(array, sizeof(uint64_t))) {
             const unsigned slot = first_bit(~lends_mask);
             lends[slot] = {array, game::read_or<uint64_t>(array), blend, room, 1};
             lends_mask |= uint64_t(1) << slot;
-            __atomic_fetch_add(&active_lends, 1, __ATOMIC_RELEASE);
+            ++active_lends;
             game::write(array, reinterpret_cast<uint64_t>(blend));
             keep = true;
             ok = true;
@@ -870,15 +867,13 @@ struct Retired {
     uint32_t room;
     uint64_t frame;
 };
-constexpr unsigned kRetired = 1024;
 static_assert((kRetired & (kRetired - 1)) == 0, "retired ring size must be a power of two");
 constexpr uint64_t kRetiredFrames = 2;
 Retired retired[kRetired] = {};
-unsigned retired_head = 0, retired_tail = 0, retired_count = 0;
+unsigned retired_head = 0, retired_tail = 0;
+uint64_t loan_frame = 0, last_picture = 0;
 
-void give_back(uint64_t array, uint64_t now_frame) {
-    BonePose* done[kRetired];
-    unsigned freeing = 0;
+void give_back(uint64_t array) {
     {
         Held held(lends_lock);
         BonePose* given = nullptr;
@@ -893,28 +888,34 @@ void give_back(uint64_t array, uint64_t now_frame) {
             given_room = entry.room;
             entry = {};
             lends_mask &= ~(uint64_t(1) << slot);
-            __atomic_fetch_sub(&active_lends, 1, __ATOMIC_RELEASE);
+            --active_lends;
             break;
         }
+        if (given) {
+            retired[retired_tail] = {given, given_room, loan_frame};
+            retired_tail = (retired_tail + 1) & (kRetired - 1);
+            ++retired_count;
+        }
+    }
+}
+
+// Only the game thread advances time. A late worker retires against the current picture,
+// even across a reset of the presenter's picture numbers.
+void advance_loans(uint64_t picture) {
+    BonePose* done[kRetired];
+    unsigned freeing = 0;
+    {
+        Held held(lends_lock);
+        if (picture == last_picture) return;
+        last_picture = picture;
+        ++loan_frame;
         while (retired_count) {
             const Retired& head = retired[retired_head];
-            if (head.frame <= now_frame && head.frame + kRetiredFrames >= now_frame) break;
+            if (loan_frame - head.frame <= kRetiredFrames) break;
             if (bone_pool_count < kBonePool) bone_pool[bone_pool_count++] = {head.blend, head.room};
             else done[freeing++] = head.blend;
             retired_head = (retired_head + 1) & (kRetired - 1);
             --retired_count;
-        }
-        if (given) {
-            if (retired_count == kRetired) {
-                const Retired& head = retired[retired_head];
-                if (bone_pool_count < kBonePool) bone_pool[bone_pool_count++] = {head.blend, head.room};
-                else done[freeing++] = head.blend;
-                retired_head = (retired_head + 1) & (kRetired - 1);
-                --retired_count;
-            }
-            retired[retired_tail] = {given, given_room, now_frame};
-            retired_tail = (retired_tail + 1) & (kRetired - 1);
-            ++retired_count;
         }
     }
     for (unsigned i = 0; i < freeing; ++i) release(done[i]);
@@ -937,7 +938,7 @@ bool lent_pose(const PresentedMoment& m, ThreadPart* slot, uint64_t part, void* 
     const bool lent = choice.f < 1 && lend(array, shown);
     if (choice.f < 1 && !lent) choice.f = 1; // nowhere to lend it: the game's own pose, as an endpoint
     next_mesh(mesh, lod, reinterpret_cast<void*>(part), morphs, weights, previous);
-    if (lent) give_back(array, m.frame);
+    if (lent) give_back(array);
     bool native_valid = true;
     const bool redo = pose_redo(part, array, choice, native_valid);
     if (redo) {
@@ -1043,6 +1044,7 @@ void scene_pose_policy(bool smooth) {
 }
 
 void scene_moment(const PresentedMoment& now) {
+    advance_loans(now.frame);
     moment_slot.store(now);
 }
 
