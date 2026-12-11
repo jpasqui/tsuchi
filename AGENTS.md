@@ -23,6 +23,7 @@ exists, read it for this computer's setup. Start new branches from `origin/main`
 | Setup, checks and pull requests | [CONTRIBUTING](CONTRIBUTING.md), [CI](docs/CI.md) |
 | API, schema, IDs and generators | [API design](docs/internals/api.md) |
 | Game tables, ports and the patch | [Game builds](docs/internals/game-builds.md), [build files](game/builds/README.md) |
+| Tsuchi updating itself, release signing | [Self-update](docs/internals/self-update.md) |
 | Added areas, caves, stages and nights | [Added maps](docs/internals/added-maps.md), [Saved records](docs/internals/saved-records.md) |
 | Added treasures, creatures and Pikmin | [Saved records](docs/internals/saved-records.md) |
 | Starting, stopping and cleaning up mods; scripts | [Mod lifecycle](docs/internals/mod-lifecycle.md) |

@@ -92,6 +92,18 @@ release is a prerelease, whether the tag is `v0.3.1` or `v0.3.1-rc.1`. For a loc
 add `--tag` with the tag you checked out to the packaging command. A maintainer reviews
 the draft and publishes it after the required game checks.
 
+When `tools/update_channel.json` names a public key, a tagged candidate also has
+`Tsuchi-update-<version>.bin`, and the release workflow signs it into `Tsuchi-update.txt` with the
+`TSUCHI_UPDATE_KEY` secret. Installed copies of Tsuchi find a release by that file, so publishing the
+draft is what offers it to them. See [Self-update](internals/self-update.md) before changing either name.
+
+To turn updates on, make a key outside the repository, put the public half it prints in
+`tools/update_channel.json`, and store the key file's text as the secret:
+
+```sh
+python tools/update_release.py new-key <key file outside the repository>
+```
+
 The workflow doesn't deploy the docs site or turn a successful build into a game qualification.
 The website's download packaging remains a separate step, with the archive hashes supplied to
 `tools/package_site.py`. That command enforces the repository's release identity rules.
@@ -114,6 +126,7 @@ After the repository is on GitHub, enable Actions and require `Host checks and A
 and `Documentation` from `ci.yml` on pull requests to `main`. Allow the release workflow to write repository
 contents so it can create draft releases. Keep ordinary check jobs read-only, and use the
 built-in `GITHUB_TOKEN` for releases. No personal access token or game-data secret is required.
+The one secret is `TSUCHI_UPDATE_KEY`, and only once releases are signed for self-update.
 
 Branch rules and Actions settings belong to the GitHub repository and aren't configured by
 these source files. Select required checks after the first workflow run gives GitHub their

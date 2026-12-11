@@ -45,6 +45,12 @@ jobs:
           path: build/ci/candidate
       - name: Verify receipt and prepare release notes
         run: python3 tools/ci_package.py --verify build/ci/candidate --tag "$RELEASE_TAG" --notes build/ci/release-notes.md
+      # The update a copy of Tsuchi downloads is signed here, after the candidate is verified, and nowhere else.
+      # Without a key in tools/update_channel.json there is nothing to sign and the step does nothing.
+      - name: Sign the update
+        env:
+          TSUCHI_UPDATE_KEY: ${{ secrets.TSUCHI_UPDATE_KEY }}
+        run: python3 tools/ci_package.py --sign-update build/ci/candidate --tag "$RELEASE_TAG"
       - name: Create draft
         env:
           GH_TOKEN: ${{ github.token }}

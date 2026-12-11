@@ -33,38 +33,61 @@ void mods_page_checks(uint64_t host) {
     assert(ui::table.hold_menu_entry(owner, TSUCHI_MENU_TITLE, "play", "Play", "") == TSUCHI_OK && title_entries.size() == 2);
     assert(ui::table.release_menu_entry(owner, TSUCHI_MENU_TITLE, "play") == TSUCHI_OK && title_entries.size() == 1);
 
-    // It is a row after the mods: its mod's ID, its label, and marked as an entry.
+    // It is the page's first row, a button under Tsuchi's heading with its description beside it: its mod's
+    // ID, its label, and marked as an entry. The mods follow under their own heading.
     callbacks.host_ready(host); assert(ui_mod_list_native_hold(host) == TSUCHI_OK);
     const uint32_t mods = callbacks.count() - 1;
-    assert(mods >= 3 && callbacks.row(mods, row) && row.button && !row.requested && !row.has_settings);
-    assert(!strcmp(row.id, "leaf") && !strcmp(row.name, "Get Mods") && !callbacks.row(mods + 1, row));
-    assert(callbacks.row(0, row) && !row.button);
+    assert(mods >= 3 && callbacks.row(0, row) && row.button && !row.inert && !row.requested && !row.has_settings);
+    assert(!strcmp(row.id, "leaf") && !strcmp(row.name, "Get Mods") && !strcmp(row.beside, "Browse and install mods."));
+    assert(!strcmp(row.section, "Tsuchi"));
+    assert(callbacks.row(1, row) && !row.button && !row.beside && !strcmp(row.section, "Mods"));
+    assert(callbacks.row(mods, row) && !row.button && !callbacks.row(mods + 1, row));
 
     // Confirm chooses it, and its mod hears of it at the next frame. Details opens nothing.
-    assert(callbacks.action(host, mods, 4, false) && heard_entries.empty());
+    assert(callbacks.action(host, 0, 4, false) && heard_entries.empty());
     step(); assert(heard_entries.size() == 1 && heard_entries[0] == "3:get");
     step(); assert(heard_entries.size() == 1);
-    assert(callbacks.action(host, mods, 102, false) && !ui_active_screen());
+    assert(callbacks.action(host, 0, 102, false) && !ui_active_screen());
 
-    // Holding it again changes its label.
+    // Holding it again changes its label and the words beside it.
     assert(ui::table.hold_menu_entry(owner, TSUCHI_MENU_MODS, "get", "Download mods", "") == TSUCHI_OK);
-    assert(callbacks.row(mods, row) && !strcmp(row.name, "Download mods"));
+    assert(callbacks.row(0, row) && !strcmp(row.name, "Download mods") && !row.beside[0]);
+
+    // Tsuchi's own entry goes before a mod's, whichever was held first, and Confirm leaves it alone while it
+    // shows something under way.
+    assert(ui::table.hold_menu_entry(framework, TSUCHI_MENU_MODS, "update", "Check for updates", "Version 1.2.3") == TSUCHI_OK);
+    callbacks.host_lost(host); callbacks.host_ready(host);
+    assert(ui_mod_list_native_hold(host) == TSUCHI_OK && callbacks.count() == mods + 2);
+    assert(callbacks.row(0, row) && row.button && !strcmp(row.name, "Check for updates") && !strcmp(row.beside, "Version 1.2.3"));
+    assert(callbacks.row(1, row) && row.button && !strcmp(row.id, "leaf") && !strcmp(row.section, "Tsuchi"));
+    assert(callbacks.row(2, row) && !row.button);
+    ui_mod_list_own_entry_inert(true);
+    assert(callbacks.row(0, row) && row.inert && callbacks.row(1, row) && !row.inert);
+    assert(callbacks.action(host, 0, 4, false)); step(); assert(heard_entries.size() == 1);
+    ui_mod_list_own_entry_inert(false);
+    assert(callbacks.row(0, row) && !row.inert);
+    assert(callbacks.action(host, 1, 4, false)); step(); assert(heard_entries.size() == 2 && heard_entries[1] == "3:get");
+    heard_entries.pop_back();
+    assert(ui::table.release_menu_entry(framework, TSUCHI_MENU_MODS, "update") == TSUCHI_OK);
+    callbacks.host_lost(host); callbacks.host_ready(host);
+    assert(ui_mod_list_native_hold(host) == TSUCHI_OK && callbacks.count() == mods + 1);
 
     // Released while the page shows, its row stays and chooses nothing; the next page is without it.
     assert(ui::table.release_menu_entry(owner, TSUCHI_MENU_MODS, "get") == TSUCHI_OK);
     assert(ui::table.release_menu_entry(owner, TSUCHI_MENU_MODS, "get") == TSUCHI_NOT_FOUND);
-    assert(callbacks.count() == mods + 1 && callbacks.action(host, mods, 4, false));
+    assert(callbacks.count() == mods + 1 && callbacks.action(host, 0, 4, false));
     step(); assert(heard_entries.size() == 1);
     assert(callbacks.action(host, 0, 5, false) && !active);
     callbacks.host_lost(host);
     callbacks.host_ready(host); assert(ui_mod_list_native_hold(host) == TSUCHI_OK && callbacks.count() == mods);
+    assert(callbacks.row(0, row) && !row.button);
 
     // A stopped mod's entry leaves the same way.
     assert(ui::table.hold_menu_entry(owner, TSUCHI_MENU_MODS, "get", "Get Mods", "") == TSUCHI_OK);
     callbacks.host_lost(host); callbacks.host_ready(host);
     assert(ui_mod_list_native_hold(host) == TSUCHI_OK && callbacks.count() == mods + 1);
     mod_stop(owner); records[1].context = nullptr;
-    assert(callbacks.action(host, mods, 4, false)); step(); assert(heard_entries.size() == 1);
+    assert(callbacks.action(host, 0, 4, false)); step(); assert(heard_entries.size() == 1);
     callbacks.host_lost(host); callbacks.host_ready(host);
     assert(ui_mod_list_native_hold(host) == TSUCHI_OK && callbacks.count() == mods);
     callbacks.host_lost(host); active = 0;

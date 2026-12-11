@@ -19,8 +19,8 @@ can load mods.
    - `emulator-switch2/Tsuchi` for Nintendo Switch 2 Edition.
    - `emulator-switch2-demo/Tsuchi` for the Switch 2 demo.
 2. In your emulator, right-click that game and open its mod folder.
-3. Copy the selected `Tsuchi` folder there. Its `exefs` folder includes the module,
-   matching patches, and `main.npdm`, which supplies code access automatically.
+3. Copy the selected `Tsuchi` folder there. Its `exefs` folder includes the module
+   and `main.npdm`, which supplies code access automatically.
    No Python, game dump, or additional setup is needed.
 
 </Steps>
@@ -34,11 +34,15 @@ Tsuchi/
     main.npdm
     1.1.1.pchtxt
     2.0.0.pchtxt
+  romfs/
+    tsuchi/
+      release.json
 ```
 
-Each edition's folder contains its own `main.npdm` and matching `.pchtxt` files.
-Keep those files together. For Switch 2 Edition, the patches are `sw2.pchtxt`
-(or `sw2-demo.pchtxt` for the demo), instead of the two shown above.
+Each edition's folder contains its own `main.npdm`. Keep the files together.
+The `.pchtxt` files are empty on purpose. Tsuchi patches the game itself as it starts, and
+the empty files replace the patches that older versions of Tsuchi installed. For Switch 2
+Edition, they are `sw2.pchtxt` (or `sw2-demo.pchtxt` for the demo), instead of the two shown above.
 
 Install the matching folder separately for each edition you play. If another mod
 supplies `main.npdm`, use a combined package provided by its author instead of
@@ -61,8 +65,8 @@ same at either rate.
 
 Experimental. Higher frame rates are still being worked on.
 
-To change the frame rate, create a folder named `romfs` next to the `exefs` folder, then a
-folder named `tsuchi` inside it, and a file named `settings.json` in there with this in it:
+To change the frame rate, open the `romfs` folder next to the `exefs` folder, then the
+`tsuchi` folder inside it, and create a file named `settings.json` in there with this in it:
 
 ```json
 {"frame_limit": 60}
@@ -79,6 +83,7 @@ Tsuchi/
     2.0.0.pchtxt
   romfs/
     tsuchi/
+      release.json
       settings.json
 ```
 
@@ -118,17 +123,50 @@ screen's own refreshes.
 
 ## Update
 
-Close the game, then replace the files in `Tsuchi/exefs` with the new archive's
-files for your edition. Replace `subsdk9`, `main.npdm`, and the patches together.
-This also upgrades older installations that do not have `main.npdm` yet.
-Keep the `romfs` folder next to `exefs`, so your `settings.json` stays. Your mods are
-in their own folders and don't change.
+Tsuchi can update itself. The **Mods** page shows the version you have at the top, with a
+button beside it. About once a day, at the title screen, Tsuchi checks whether a newer version
+is out. To check right away, choose **Check for updates**. When there is a newer version:
+
+<Steps>
+
+1. Open **Mods** and choose **Update to** and the version.
+2. Choose **Download**. If the download fails, your current version stays as it was. Choose
+   **Try again**, or **Try the update again** on the **Mods** page later.
+3. Close the game and start it again. The new version is now running, and the button reads
+   **Updated to** and the version until you close the game.
+
+</Steps>
+
+The download goes to the emulator's SD card, in `atmosphere/contents/0100B7C00933A000/exefs`
+(`0400B7C00933A000` for the Switch 2 Edition), and loads in place of the copy in your mod
+folder. Your emulator has to load mods from the SD card for this. In Eden, that is the
+**SDMC** entry in the game's add-ons, which is on unless you turned it off.
+
+If the button reads **How to get** and the version instead, Tsuchi can't install it: a patch
+file of an older version is still in your mod folder. Update by hand once, as described next.
+
+To stop the daily check, add `"update_check": false` to `settings.json`, like
+`{"frame_limit": 60, "update_check": false}`. **Check for updates** still checks when you
+choose it.
+
+### By hand
+
+Close the game, then replace the `Tsuchi` folder's `exefs` and `romfs/tsuchi/release.json`
+with the new archive's files for your edition. Replace all of them together, including the
+`.pchtxt` files. This also upgrades older installations that do not have `main.npdm` yet.
+Keep your `settings.json`. Your mods are in their own folders and don't change.
+
+If Tsuchi updated itself before and the archive is newer than that update, the copy on the
+SD card removes itself the next time the game starts. Start the game once more to run the
+version you installed. To go back to an older version, delete `subsdk9` and `main.npdm` from
+the SD card folder above first.
 
 ## Remove
 
 Follow each mod author's save instructions before removing Tsuchi or any
 map or content mod. Leave an added area and finish the day before removing it.
-Then close the game and delete its Tsuchi mod folder.
+Then close the game and delete its Tsuchi mod folder. If Tsuchi ever updated itself, also
+delete `subsdk9` and `main.npdm` from the SD card folder named under [Update](#update).
 
 Saved content IDs and Piklopedia progress remain after removal and don't prevent
 loading. Absent creature entries stay hidden, and added Pikmin use their saved donors.

@@ -646,14 +646,15 @@ functions:
     Adds an entry to one of the game's menus, after the game's own entries and in their style. Its
     description shows in the line under the menu while it is selected. Choosing it emits `entry_chosen`.
     It ends when released or your mod stops. Holding the same entry again changes its label and description.
-    On the Mods page the entry is a row under the list of mods, such as one that opens your mod's own page.
-    It shows no description there, and it appears the next time the page opens.
+    On the Mods page the entry is a button above the list of mods, such as one that opens your mod's own
+    page. Its description shows beside the button, cut after 32 characters, and the entry appears the next
+    time the page opens.
   owns: true
   params:
     - {name: menu, type: enum<Menu>, doc: The menu.}
     - {name: entry, type: text, doc: "Your ID for the entry, such as `online_play`, unique in your mod."}
     - {name: label, type: text, doc: The entry's text.}
-    - {name: description, type: text, doc: "The line under the menu while the entry is selected. Empty for none."}
+    - {name: description, type: text, doc: "The line under the menu while the entry is selected, or the words beside the button on the Mods page. Empty for none."}
   fails:
     invalid: "A text isn't valid UTF-8, the ID is empty or longer than 63 bytes, or the label is empty or longer than 80 bytes, or the description longer than 300."
     capacity: "That menu has no room for another mod entry, or your mod already has its one entry on the Mods page."

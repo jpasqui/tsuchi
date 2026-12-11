@@ -39,3 +39,4 @@ void file_abort(void*);
 extern "C" bool tsuchi_https_random_seed(const void*,uint32_t);
 extern "C" bool tsuchi_https_random_fill(void*,uint64_t);
 extern "C" bool tsuchi_https_sha256(const void*,uint32_t,uint8_t*);
+extern "C" bool tsuchi_https_verify_p256(const uint8_t* key,const uint8_t* hash,const uint8_t* signature);

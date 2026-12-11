@@ -21,7 +21,9 @@ then one of those lines will say why.
 | A missing or incompatible dependency | Install and enable the named mod. A numbered requirement needs the same major version and a minor/patch version at least as high. For `1.2.0`, use `1.2.0` or a later `1.x` release, and `2.0.0` won't match. |
 | A conflict | Disable one of the conflicting mods on the **Mods** page. |
 | The game version | The mod was made for a different version of Pikmin 4, so ask the mod's author if there is a version for yours. |
-| The framework version | The mod needs a newer version of Tsuchi, so [update Tsuchi](/players/install-tsuchi/). |
+| The framework version | The mod needs a newer version of Tsuchi, so [update Tsuchi](/players/install-tsuchi/#update). |
+| Tsuchi's update failed or did not load | The line says why. Your current version keeps working. See [Update](/players/install-tsuchi/#update). |
+| The patch of another release | A patch file from a different version of Tsuchi is installed, so Tsuchi's menus are missing. Replace the `.pchtxt` or `.ips` files with the ones from the same archive as the module. |
 | `mod.json` | Make sure that you didn't rename the mod's folder. If you didn't, then report the problem to the mod's author. |
 | A script error | Report the problem to the mod's author, and include the line from the log. |
 

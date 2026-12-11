@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import generate  # noqa: E402
 from gen import game_table  # noqa: E402
 import build_module  # noqa: E402
+import own_patch  # noqa: E402
 import yaml  # noqa: E402
 try:
     import unicorn
@@ -258,6 +259,8 @@ class NativeArena(unittest.TestCase):
             output = cls.work / name
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(text, encoding='utf-8', newline='\n')
+        # code_memory.cpp carries the patch of the table it is built for.
+        (cls.work / 'framework' / 'own_patch.h').write_text(own_patch.header(cls.work / 'own-patch', path), encoding='utf-8', newline='\n')
         cls.images = {}
         for enabled in (False, True):
             objects = []

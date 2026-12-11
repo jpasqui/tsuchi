@@ -8,13 +8,16 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import ci_package
 import build_module
+from host_tools import find_openssl
 import package_release
 import package_sdk
+import update_release
 
 
 class CandidatePackage(unittest.TestCase):
@@ -28,8 +31,14 @@ class CandidatePackage(unittest.TestCase):
         (self.root / 'LICENSE').write_text('MIT License\n', encoding='utf-8')
         (self.root / 'tools').mkdir()
         (self.root / 'tools/Tsuchi-ThirdPartyNotices.txt').write_text('Third-party notices\n', encoding='utf-8')
+        self.channel(None)
         self.source = {'commit': 'a' * 40, 'tree': 'b' * 40}
         self.out = self.root / 'build/ci/candidate'
+
+    def channel(self, key):
+        """What copies of Tsuchi are told to believe: no key, and a release has no update to give them."""
+        (self.root / 'tools/update_channel.json').write_text(json.dumps(
+            {'feed': 'https://example.invalid/releases', 'asset': 'Tsuchi-update.txt', 'public_key': key}), encoding='utf-8')
 
     def lock(self, released=False):
         (self.root / 'schema/abi.lock').write_text(json.dumps(
@@ -95,6 +104,93 @@ class CandidatePackage(unittest.TestCase):
         for line in checksums:
             wanted, name = line.split('  ', 1)
             self.assertEqual(wanted, ci_package.digest(self.out / name))
+
+    def release_archive(self, version, module=b'NSO0 the module'):
+        """Has the packager make an archive with what an update is made from, as tools/package_release.py does."""
+        def package(folder, path, **kwargs):
+            with zipfile.ZipFile(path, 'w') as packed:
+                packed.writestr('release.json', json.dumps({
+                    'module_version': version, 'module_file': 'exefs/subsdk9',
+                    'builds': [{'key': '1.1.1', 'program_id': '0100B7C00933A000', 'emulator_folder': 'emulator/Tsuchi'}]}))
+                packed.writestr('emulator/Tsuchi/exefs/subsdk9', module)
+                packed.writestr('emulator/Tsuchi/exefs/main.npdm', b'META process metadata')
+            return {'archive': str(path), 'archive_sha256': ci_package.digest(path)}
+        self.production.side_effect = package
+
+    def test_untagged_and_keyless_candidates_have_no_update(self):
+        self.install_mocks()
+        ci_package.package(self.root, build=True)
+        self.assertIsNone(self.build.call_args_list[0].kwargs['update'])
+        self.channel('ab' * 64)
+        ci_package.package(self.root, build=True)  # a key, and no tag: still nothing to give
+        self.assertEqual({path.name for path in self.out.iterdir()},
+                         {'Tsuchi-0.2.0-prerelease.zip', 'Tsuchi-SDK-0.2.0-prerelease.zip', 'LICENSE',
+                          'THIRD-PARTY-NOTICES.txt', 'provenance.json', 'SHA256SUMS'})
+        self.channel(None)
+        shutil.rmtree(self.out)
+        ci_package.package(self.root, build=True, tag='v0.2.0-rc.1')
+        update = self.build.call_args_list[-1].kwargs['update']
+        self.assertEqual((update['version'], update['feed'], update['public_key'], update['test']), ('0.2.0-rc.1', '', None, False))
+        self.assertFalse(any(path.name.startswith('Tsuchi-update') for path in self.out.iterdir()))
+        self.assertIsNone(ci_package.sign_update(self.root, self.out, 'v0.2.0-rc.1', None))
+
+    @unittest.skipUnless(find_openssl(), 'needs OpenSSL')
+    def test_tagged_candidate_holds_the_update_and_the_release_key_signs_it(self):
+        self.install_mocks()
+        self.release_archive('0.2.0-rc.1')
+        keys = self.root / 'keys'
+        keys.mkdir()
+        public = update_release.new_key(keys / 'release.pem')
+        update_release.new_key(keys / 'other.pem')
+        self.channel(public)
+        result = ci_package.package(self.root, build=True, tag='v0.2.0-rc.1')
+        # Both builds are the tag's release and look where the repository says.
+        for call in self.build.call_args_list:
+            update = call.kwargs['update']
+            self.assertEqual((update['version'], update['feed'], update['public_key'], update['test']),
+                             ('0.2.0-rc.1', 'https://example.invalid/releases', public, False))
+        download = 'Tsuchi-update-0.2.0-rc.1.bin'
+        self.assertIn(download, result['files'])
+        receipt = json.loads((self.out / 'provenance.json').read_text(encoding='utf-8'))
+        self.assertEqual(receipt['files'][download]['sha256'], ci_package.digest(self.out / download))
+        self.assertEqual((self.out / download).read_bytes(), b'NSO0 the module' + b'META process metadata')
+        with patch.object(ci_package, 'git', return_value=self.source['commit']):
+            ci_package.verify(self.root, self.out, 'v0.2.0-rc.1')
+            with self.assertRaisesRegex(ValueError, 'give the release key'):
+                ci_package.sign_update(self.root, self.out, 'v0.2.0-rc.1', '')
+            with self.assertRaisesRegex(ValueError, 'not signed with the key'):
+                ci_package.sign_update(self.root, self.out, 'v0.2.0-rc.1', (keys / 'other.pem').read_text(encoding='ascii'))
+            with self.assertRaisesRegex(ValueError, 'could not sign'):
+                ci_package.sign_update(self.root, self.out, 'v0.2.0-rc.1', 'not a key')
+            self.assertFalse((self.out / 'Tsuchi-update.txt').exists())
+            self.assertEqual(ci_package.sign_update(self.root, self.out, 'v0.2.0-rc.1', (keys / 'release.pem').read_text(encoding='ascii')),
+                             'Tsuchi-update.txt')
+        named = update_release.check((self.out / 'Tsuchi-update.txt').read_bytes(), (self.out / download).read_bytes(), public)
+        self.assertEqual((named['version'], named['payload']['name'], named['builds']), ('0.2.0-rc.1', download, ['1.1.1']))
+
+    def test_update_of_another_module_or_release_is_refused(self):
+        self.install_mocks()
+        self.channel('ab' * 64)
+        self.release_archive('0.2.0')  # the module says it is another release than the tag
+        with self.assertRaisesRegex(ValueError, 'not as the release the tag names'):
+            ci_package.package(self.root, build=True, tag='v0.2.0-rc.1')
+        self.assertFalse((self.out / 'provenance.json').exists())
+        self.release_archive('0.2.0-rc.1')
+        ci_package.package(self.root, build=True, tag='v0.2.0-rc.1')
+        with patch.object(ci_package, 'git', return_value=self.source['commit']):
+            ci_package.verify(self.root, self.out, 'v0.2.0-rc.1')
+            # A download that the receipt names and the archive does not hold.
+            download = self.out / 'Tsuchi-update-0.2.0-rc.1.bin'
+            download.write_bytes(b'NSO0 another one' + b'META process metadata')
+            receipt = json.loads((self.out / 'provenance.json').read_text(encoding='utf-8'))
+            receipt['files'][download.name] = {'bytes': download.stat().st_size, 'sha256': ci_package.digest(download)}
+            raw = (json.dumps(receipt, indent=2, sort_keys=True) + '\n').encode('utf-8')
+            (self.out / 'provenance.json').write_bytes(raw)
+            sums = {name: entry['sha256'] for name, entry in receipt['files'].items()}
+            sums['provenance.json'] = hashlib.sha256(raw).hexdigest()
+            (self.out / 'SHA256SUMS').write_text(''.join(value + '  ' + name + '\n' for name, value in sorted(sums.items())), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, "not the module and metadata of this release's archive"):
+                ci_package.verify(self.root, self.out, 'v0.2.0-rc.1')
 
     def test_tag_candidate_requires_a_source_bound_build(self):
         self.install_mocks()

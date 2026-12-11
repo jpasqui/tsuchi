@@ -325,7 +325,7 @@ families:
             time.hold_pose_presentation, time.release_pose_presentation]
     files: [game/presentation_backend.cpp, game/presenter.cpp, game/presenter_effects.cpp, game/presenter_markers.cpp, game/presenter_scene.cpp]
   sd_card:
-    files: [game/log_file.cpp, game/sd_card.cpp]
+    files: [game/log_file.cpp, game/sd_card.cpp, game/updater.cpp]
   packages:
     services: [packages]
     files: [game/packages.cpp]

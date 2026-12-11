@@ -77,3 +77,21 @@ Run it again when any of them changes. A pass can't rule out computed jumps or a
 its own code, so the patch still has to run in the game.
 
 Don't move the patch into the module's memory. The patched game has to run without Tsuchi.
+
+## Who writes the patch
+
+A patch file is one way the block gets into the game's code. The module is the other: with code
+access, a module that finds the game's code unpatched writes the same words itself as it starts
+(`apply_own_patch`, from the table by [own_patch.py](../../tools/own_patch.py)). It writes only
+when every word it would replace is the unpatched game's, and logs the first that is not.
+
+It exists for [self-update](self-update.md): an emulator applies `.pchtxt` and `.ips` files from a
+mod folder only, so a module loaded from the SD card's folder gets none.
+
+A patch file still wins. The module sees its own patch and writes nothing. If the file is another
+release's, the module finds a patch it doesn't know and keeps its code sites off, with a line in
+the log. That is why an emulator's folder in a release holds each patch file's name with no
+records in it: unpacked over an older release, it replaces the file the emulator would apply.
+
+Consoles keep their `.ips` files. The module without code access can't write code, and the
+module's own patch has only run in emulators.

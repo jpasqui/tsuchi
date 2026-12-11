@@ -5,6 +5,7 @@
 #include "native_hooks.h"
 #include "native_codegen.h"
 #include "reflect.h"
+#include "own_patch.h"
 #include <string.h>
 
 #ifndef TSUCHI_NATIVE_CODE_ACCESS
@@ -467,6 +468,61 @@ void flush_code(void* alias, uint64_t executable, uint64_t bytes) {
 } // namespace
 
 void code_memory_start() { native_hooks_start({alias_code, flush_code, gateway_arena, memory_stats}); }
+
+OwnPatch apply_own_patch() {
+    OwnPatch out{OwnPatch::failed, 0, 0, 0, 0};
+    const uint64_t main = game::main_base();
+    const own_patch::Build& build = own_patch::builds[game::table::selected_build];
+    if (!main || !build.count) return out.what = OwnPatch::no_patch, out;
+    // Nothing is written unless every word is as the game ships it, so a site another patch changed stays its.
+    constexpr uint32_t kNop = 0xd503201fu;
+    for (uint32_t i = 0; i < build.count; ++i) {
+        const own_patch::Word& word = build.words[i];
+        uint32_t there = 0;
+        const bool known = game::read(main + word.address, there);
+        if (known && (there == word.was || (word.spare && there == kNop))) continue;
+        return out.what = known ? OwnPatch::clash : OwnPatch::failed, out.at = word.address, out.found = there, out;
+    }
+    const uint32_t handle = process_handle();
+    if (!handle || (!search_end && !placement_start())) return out.found = last_result, out;
+    // Each page is mapped writable only while its words are written, so none of the aliases native hooks draw
+    // on is used up.
+    uint64_t page = 0, alias = 0;
+    const auto close = [&] {
+        if (!alias) return true;
+        flush_code(reinterpret_cast<void*>(alias), page, kPage);
+        const bool closed = !map_process(alias, handle, page, kPage, true);
+        alias = 0;
+        return closed;
+    };
+    for (uint8_t stage = 0; stage < 3; ++stage)
+        for (uint32_t i = 0; i < build.count; ++i) {
+            const own_patch::Word& word = build.words[i];
+            if (word.stage != stage) continue;
+            const uint64_t address = main + word.address;
+            if (!alias || (address & ~(kPage - 1)) != page) {
+                if (!close()) return out.at = word.address, out.found = last_result, out;
+                page = address & ~(kPage - 1);
+                unsigned queries = 0;
+                for (unsigned attempts = 0; !alias && attempts < 16 && free_window(search, search_end, kPage, queries); ++attempts) {
+                    const uint64_t candidate = search;
+                    search += kPage;
+                    if (!map_process(candidate, handle, page, kPage)) alias = candidate;
+                }
+                if (!alias) return out.at = word.address, out.found = last_result, out;
+                ++out.mappings;
+            }
+            *reinterpret_cast<volatile uint32_t*>(alias + (address - page)) = word.value;
+            ++out.words;
+        }
+    if (!close()) return out.found = last_result, out;
+    for (uint32_t i = 0; i < build.count; ++i) {
+        uint32_t there = 0;
+        if (!game::read(main + build.words[i].address, there) || there != build.words[i].value)
+            return out.at = build.words[i].address, out.found = there, out;
+    }
+    return out.what = OwnPatch::applied, out;
+}
 #else
 namespace {
 void disabled_stats(CodeMemoryStats* out) {
@@ -474,6 +530,7 @@ void disabled_stats(CodeMemoryStats* out) {
 }
 }
 void code_memory_start() { native_hooks_start({nullptr, nullptr, nullptr, disabled_stats}); }
+OwnPatch apply_own_patch() { return {OwnPatch::no_access, 0, 0, 0, 0}; }
 #endif
 
 } // namespace tsuchi::target

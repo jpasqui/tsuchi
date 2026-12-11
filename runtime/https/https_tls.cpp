@@ -2,6 +2,7 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/hmac_drbg.h"
+#include "mbedtls/ecdsa.h"
 #include "mbedtls/sha256.h"
 #include "mbedtls/x509_crt.h"
 #include "mbedtls/platform_util.h"
@@ -208,6 +209,20 @@ extern "C" bool tsuchi_https_random_seed(const void* seed,uint32_t bytes){
 // SHA-256 of a buffer, for the platform's entropy pool.
 extern "C" bool tsuchi_https_sha256(const void* data,uint32_t bytes,uint8_t* out){
     return data&&out&&mbedtls_sha256(static_cast<const unsigned char*>(data),bytes,out,0)==0;
+}
+// Whether `signature` (r then s) is the P-256 key's (x then y) over a SHA-256 `hash`. For a release the framework
+// downloads for itself: the key is the one the build was given.
+extern "C" bool tsuchi_https_verify_p256(const uint8_t* key,const uint8_t* hash,const uint8_t* signature){
+    if(!platform||!key||!hash||!signature)return false;
+    mbedtls_ecp_group group;mbedtls_ecp_point point;mbedtls_mpi r,s;
+    mbedtls_ecp_group_init(&group);mbedtls_ecp_point_init(&point);mbedtls_mpi_init(&r);mbedtls_mpi_init(&s);
+    unsigned char encoded[65];encoded[0]=4;memcpy(encoded+1,key,64);
+    const bool ok=mbedtls_ecp_group_load(&group,MBEDTLS_ECP_DP_SECP256R1)==0&&
+        mbedtls_ecp_point_read_binary(&group,&point,encoded,sizeof encoded)==0&&mbedtls_ecp_check_pubkey(&group,&point)==0&&
+        mbedtls_mpi_read_binary(&r,signature,32)==0&&mbedtls_mpi_read_binary(&s,signature+32,32)==0&&
+        mbedtls_ecdsa_verify(&group,hash,32,&point,&r,&s)==0;
+    mbedtls_mpi_free(&s);mbedtls_mpi_free(&r);mbedtls_ecp_point_free(&point);mbedtls_ecp_group_free(&group);
+    return ok;
 }
 extern "C" bool tsuchi_https_random_fill(void* out,uint64_t bytes){
     if(!out||!rng_ready.load()||bytes>(1u<<20))return false;while(!rng_lock.exchange(0,1))platform->sleep_ms(1);

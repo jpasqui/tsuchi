@@ -67,6 +67,7 @@ bool executable(uint64_t at) {
 }
 void* engine_memory(uint64_t bytes) { return native_engine_allocate(bytes); }
 void release_engine_memory(void* block) { native_engine_free(block); }
+bool readable(uint64_t, uint64_t) { return false; } // only the framework's own patch reads the game here, and no test writes one
 }
 extern "C" uint64_t native_arena_test(tsuchi::CodeArena* out) {
     tsuchi::target::code_memory_start();

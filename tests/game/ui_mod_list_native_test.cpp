@@ -34,6 +34,9 @@ void (*refresh_hook)(void*) = nullptr;
 void (*reopen_hook)(void*) = nullptr;
 unsigned refreshed = 0, focused = 0, constructed = 0, destructed = 0, ready_calls = 0, lost_calls = 0, action_calls = 0;
 bool page_alone = false, entry_row = false;   // the page on its own; the last row is a mod's entry
+// Two buttons under a heading of their own, before the mods; whether the first takes Confirm; the words beside it.
+bool sections_mode = false, inert_row = false;
+const char* own_beside = "Version 1.0.0";
 unsigned reopened = 0, world_frames = 0;
 unsigned fail_create = 0, creates = 0;
 bool requested[8]{};
@@ -278,10 +281,14 @@ void original_refresh(void* pointer) {
     }
     ++refreshed;
     const Array source = fake::get<Array>(host + t::ui_mod_list_menu::source);
-    assert(source.count == 1 && source.data != 0);
+    assert((source.count == 1 || (sections_mode && source.count == 2)) && source.data != 0);   // the game's own list comes back as one
     const uint64_t category = fake::get<uint64_t>(source.data);
     assert(game::live(category));
-    if (category != old_category) assert(fake::get<int32_t>(category + t::ui_mod_list_category::span) == 8);
+    if (category != old_category) {
+        int32_t spans = 0;
+        for (int32_t i = 0; i < source.count; ++i) spans += fake::get<int32_t>(fake::get<uint64_t>(source.data + uint64_t(i) * 8) + t::ui_mod_list_category::span);
+        assert(spans == 8);
+    }
     // Model the native range cache consuming the slot during Refresh. This is
     // deliberately the value observed at the original entry, not the expected
     // adapter height computed by the test.
@@ -297,9 +304,17 @@ void focus(void* pointer) {
 }
 uint32_t adjust(void* pointer, uint32_t increment, int32_t row_index) {
     assert(reinterpret_cast<uint64_t>(pointer) == host && row_index >= 0 && row_index < 8);
+    // As the game does: the row is counted through the categories by their spans.
     const Array source = fake::get<Array>(host + t::ui_mod_list_menu::source);
-    const uint64_t category = fake::get<uint64_t>(source.data);
+    uint64_t category = 0;
+    for (int32_t i = 0; i < source.count; ++i) {
+        category = fake::get<uint64_t>(source.data + uint64_t(i) * 8);
+        const int32_t span = fake::get<int32_t>(category + t::ui_mod_list_category::span);
+        if (row_index < span) break;
+        row_index -= span;
+    }
     const Array rows = fake::get<Array>(category + t::ui_mod_list_category::rows);
+    assert(row_index < rows.count);
     const uint64_t row = fake::get<uint64_t>(rows.data + uint64_t(row_index) * 8), selector = child(row, t::ui_mod_list_row::selector);
     fake::put<uint32_t>(selector + t::ui_mod_list_selector::choice, increment ? 1 : 0);
     fake::put<uint32_t>(row + t::ui_mod_list_row::shadow, increment ? 1 : 0); return 1;
@@ -309,7 +324,14 @@ bool row(uint32_t index, UiModListRow& out) {
     static const char* ids[] = {"mod.a", "mod.b", "mod.c", "mod.d", "mod.e", "mod.f", "mod.g", "mod.h"};
     if (row_callback) { const auto callback = row_callback; row_callback = nullptr; callback(); }
     out = {ids[index], fit_mode && !index ? "A very long installed mod caption crossing the native clipping boundary" : ids[index], requested[index], pending_status ? "Restart pending" : "", index == 0, entry_row && index == 7};
-    out.state_label = pending_status ? "Restart" : nullptr; return true;
+    out.state_label = pending_status ? "Restart" : nullptr;
+    if (sections_mode && index < 2) {
+        out.button = true; out.requested = false; out.has_settings = false; out.section = "Tsuchi";
+        out.name = index ? "Get Mods" : "Update to 9.9.9";
+        out.beside = index ? "Find new mods" : own_beside;
+        out.inert = !index && inert_row;
+    }
+    return true;
 }
 bool action(uint64_t handle, uint32_t index, uint32_t which, bool choice) { assert(handle == host_handle); ++action_calls; if (which == 2 || which == 3) requested[index] = choice; return true; }
 void host_ready(uint64_t handle) { assert(handle == host_handle); ++ready_calls; }
@@ -1332,6 +1354,46 @@ int main(int argc, char** argv) {
         assert(labels[child(entry, t::ui_mod_list_row::title)].empty() && labels[child(mod_row, t::ui_mod_list_row::title)] == u"mod.g");
         entry_row = false;
         assert(ui_mod_list_native_release(host_handle) == TSUCHI_OK);
+    }
+    // Sections: buttons with words beside them under one heading, the mods under another. The menu's selected row
+    // counts through both, an inert button takes no Confirm, and the words beside a button follow a sync.
+    {
+        sections_mode = true;
+        assert(ui_mod_list_native_show(host_handle) == TSUCHI_OK && ui_mod_list_native_active(host_handle));
+        const Array source = fake::get<Array>(host + t::ui_mod_list_menu::source);
+        assert(source.count == 2 && source.capacity == 2);
+        const uint64_t first = fake::get<uint64_t>(source.data), second = fake::get<uint64_t>(source.data + 8);
+        const Array top = fake::get<Array>(first + t::ui_mod_list_category::rows), list = fake::get<Array>(second + t::ui_mod_list_category::rows);
+        assert(first != second && top.count == 2 && list.count == 6 && top.data != list.data);
+        assert(fake::get<int32_t>(first + t::ui_mod_list_category::span) == 2 && fake::get<int32_t>(second + t::ui_mod_list_category::span) == 6);
+        assert(labels[child(first, t::ui_mod_list_category::title)] == u"Tsuchi" && labels[child(second, t::ui_mod_list_category::title)] == u"Mods");
+        const uint64_t own = fake::get<uint64_t>(top.data), entry = fake::get<uint64_t>(top.data + 8), mod_row = fake::get<uint64_t>(list.data);
+        assert(labels[child(own, t::ui_mod_list_row::title)] == u"Version 1.0.0" && labels[child(entry, t::ui_mod_list_row::title)] == u"Find new mods");
+        assert(choices[child(own, t::ui_mod_list_row::selector)].size() == 1 && choices[child(own, t::ui_mod_list_row::selector)][0] == u"Update to 9.9.9");
+        assert(choices[child(entry, t::ui_mod_list_row::selector)][0] == u"Get Mods");
+        assert(labels[child(mod_row, t::ui_mod_list_row::title)] == u"mod.c" && choices[child(mod_row, t::ui_mod_list_row::selector)].size() == 2);
+        fake::put<int32_t>(host + t::ui_mod_list_menu::selected, 0); frame();
+        assert(labels[footer_label].find(u"localized A_Decide") != std::u16string::npos);
+        unsigned calls_before = action_calls;
+        bool handled = false, result = false;
+        assert(ui_mod_list_native_dispatch(host_handle, 4, handled, result) && handled && result && action_calls == calls_before + 1);
+        // Showing progress: Confirm chooses nothing and the guide stops offering it.
+        inert_row = true; own_beside = "Version 1.0.1";
+        assert(ui_mod_list_native_sync(host_handle) == TSUCHI_OK); frame();
+        assert(labels[child(own, t::ui_mod_list_row::title)] == u"Version 1.0.1");
+        assert(labels[footer_label].find(u"localized A_Decide") == std::u16string::npos);
+        calls_before = action_calls;
+        assert(ui_mod_list_native_dispatch(host_handle, 4, handled, result) && handled && action_calls == calls_before);
+        // A mod's switch in the second section: the arrows turn the row the menu counted to.
+        const bool before = requested[2];
+        requested[2] = false; assert(ui_mod_list_native_sync(host_handle) == TSUCHI_OK);
+        fake::put<int32_t>(host + t::ui_mod_list_menu::selected, 2); frame();
+        assert(ui_mod_list_native_dispatch(host_handle, 3, handled, result) && handled && requested[2]);
+        assert(fake::get<uint32_t>(child(mod_row, t::ui_mod_list_row::selector) + t::ui_mod_list_selector::choice) == 1);
+        requested[2] = before; inert_row = false; own_beside = "Version 1.0.0";
+        assert(ui_mod_list_native_release(host_handle) == TSUCHI_OK);
+        assert(!game::object_kept(first) && !game::object_kept(second) && !fake::get<Array>(second + t::ui_mod_list_category::rows).data);
+        sections_mode = false;
     }
     // The page on its own, made as the game opens it: its tabs are made and never shown, the list keeps the
     // whole page, its host is announced while it still opens, and the list can go in before it takes input.

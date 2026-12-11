@@ -63,13 +63,16 @@ TSUCHI_Dialog question{};
 enum class Question { none, dependency, save, defaults, remove };
 Question asking = Question::none;
 bool restart_needed = false, detail_external = false, external_overflow = false;
-char selected[kModIdBytes]{}, caption[641]{}, status[641]{};
+char selected[kModIdBytes]{}, caption[641]{}, status[641]{}, beside[641]{};
 CheatMenu cheats;                // a mod's cheats, opened from its details
 char removing[33]{};             // the folder of the package a question asks to remove
-// A mod's entry on the page: a row after the mods, which Confirm chooses. One for each mod. An entry released
-// while the page shows keeps its row, with no mod, until the page is made again.
-constexpr uint32_t kEntries = 8, kEntryIdBytes = 64, kEntryLabelBytes = 81;
-struct Entry { TSUCHI_Mod* mod; char id[kEntryIdBytes], label[kEntryLabelBytes], owner[kModIdBytes]; };
+// A mod's entry on the page: a button, with its description beside it, that Confirm chooses. One for each mod.
+// The entries are the page's first rows, the framework's own before the mods', so that an update or a page of a
+// mod is not below every mod. An entry released while the page shows keeps its row, with no mod, until the
+// page is made again.
+constexpr uint32_t kEntries = 8, kEntryIdBytes = 64, kEntryLabelBytes = 81, kEntryBesideBytes = 301;
+constexpr char kEntrySection[] = "Tsuchi";
+struct Entry { TSUCHI_Mod* mod; char id[kEntryIdBytes], label[kEntryLabelBytes], owner[kModIdBytes], beside[kEntryBesideBytes]; bool inert; };
 struct Chosen { TSUCHI_Mod* mod; char id[kEntryIdBytes]; };
 List<Entry> entries;
 List<Chosen> chosen;
@@ -189,6 +192,11 @@ bool ordering() {
         for (uint32_t j = i; j > available_entries; --j) entries[j] = entries[j - 1];
         entries[available_entries++] = item;
     }
+    for (uint32_t i = 1; i < available_entries; ++i) if (entries[i].mod == frontend_mod) {
+        const Entry own = entries[i];
+        for (uint32_t j = i; j; --j) entries[j] = entries[j - 1];
+        entries[0] = own;
+    }
     shown_entries = 0;
     while (shown_entries < available_entries && rows.count + shown_entries < game::table::constant::ui_mod_list_rows_limit) ++shown_entries;
     for (uint32_t i = 0; i < downloaded.count; ++i) {
@@ -260,15 +268,18 @@ const char* external_description(const ExternalModEntry& record) {
         return "Apply with manager";
     return observed(record);
 }
-uint32_t count() { return rows.count + shown_entries; } // the mods, then the mods' entries
+uint32_t count() { return shown_entries + rows.count; } // the mods' entries, then the mods
 bool row(uint32_t index, UiModListRow& out) {
     if (!live()) return false;
-    if (index >= rows.count && index - rows.count < shown_entries) {
-        const Entry& entry = entries[index - rows.count];
+    if (index < shown_entries) {
+        const Entry& entry = entries[index];
         plain(entry.label, caption, 300);
+        plain(entry.beside, beside, 96);
         out = {entry.owner, caption, false, "", false, true};
+        out.beside = beside; out.inert = entry.inert; out.section = kEntrySection;
         return true;
     }
+    index -= shown_entries;
     if (index < rows.count) {
         if (rows[index].native) {
             auto& record = *rows[index].native; plain(record.name.get()[0] ? record.name.get() : record.id, caption, 300);
@@ -429,7 +440,7 @@ void activated(void*, const TSUCHI_UiActivated* event) {
     close_detail(); const auto result = manager.move(record->id, before);
     if (result == TSUCHI_OK && live() && ordering()) {
         ui_mod_list_native_release(current_host); ui_mod_list_native_hold(current_host);
-        for (uint32_t i = 0; i < native_rows; ++i) if (rows[i].native == record) ui_mod_list_native_focus(current_host, i);
+        for (uint32_t i = 0; i < native_rows; ++i) if (rows[i].native == record) ui_mod_list_native_focus(current_host, shown_entries + i);
     } else note("The order could not be changed.");
 }
 void changed(void*, const TSUCHI_UiChoiceChanged* event) {
@@ -545,11 +556,11 @@ bool selected_action(uint64_t host, uint32_t index, uint32_t action, bool reques
         return true;
     }
     if (action == 7) { ask(Question::defaults, "Restore default mod activation and order?"); return true; }
-    if (index >= rows.count) {
+    if (index < shown_entries) {
         // A mod's entry: Confirm chooses it, and its mod hears of it at the next frame.
-        if (action == 4 && index - rows.count < shown_entries) {
-            const Entry& entry = entries[index - rows.count];
-            if (entry.mod && mod_usable(entry.mod) && chosen.reserve(chosen.count + 1)) {
+        if (action == 4) {
+            const Entry& entry = entries[index];
+            if (!entry.inert && entry.mod && mod_usable(entry.mod) && chosen.reserve(chosen.count + 1)) {
                 Chosen pick{entry.mod, {}};
                 memcpy(pick.id, entry.id, sizeof pick.id);
                 chosen.add(pick);
@@ -557,6 +568,8 @@ bool selected_action(uint64_t host, uint32_t index, uint32_t action, bool reques
         }
         return true;
     }
+    index -= shown_entries;
+    if (index >= rows.count) return true;
     if (rows[index].external) {
         auto& record = *rows[index].external;
         if (action == 2 || action == 3) {
@@ -699,15 +712,17 @@ TSUCHI_Result hold_entry(TSUCHI_Mod* mod, TSUCHI_Menu menu, const char* id, cons
         if (entries[i].mod != mod) { held += entries[i].mod ? 1 : 0; continue; }
         if (strcmp(entries[i].id, id)) return TSUCHI_CAPACITY;   // one entry for each mod
         memcpy(entries[i].label, text, strlen(text) + 1);
+        memcpy(entries[i].beside, description, strlen(description) + 1);
         sync();
         return TSUCHI_OK;
     }
-    const char* owner = nullptr;
+    const char* owner = mod == frontend_mod ? kFrameworkLogId : nullptr; // the framework's own row, for its update
     for (uint32_t i = 0; i < mod_count() && !owner; ++i) if (mod_at(i)->context == mod) owner = mod_at(i)->id;
     if (!owner) return TSUCHI_INVALID;
     if (held >= kEntries || !entries.reserve(entries.count + 1)) return TSUCHI_CAPACITY;
-    Entry entry{mod, {}, {}, {}};
+    Entry entry{mod, {}, {}, {}, {}, false};
     memcpy(entry.id, id, strlen(id) + 1); memcpy(entry.label, text, strlen(text) + 1); memcpy(entry.owner, owner, strlen(owner) + 1);
+    memcpy(entry.beside, description, strlen(description) + 1);
     entries.add(entry);
     return TSUCHI_OK;
 }
@@ -775,6 +790,10 @@ TSUCHI_Result open_mods() {
 }
 } // namespace
 bool ui_menu_input_held() { return (input_holder && mod_usable(input_holder)) || input_quiet; }
+void ui_mod_list_own_entry_inert(bool inert) {
+    for (uint32_t i = 0; i < entries.count; ++i)
+        if (entries[i].mod && entries[i].mod == frontend_mod && entries[i].inert != inert) { entries[i].inert = inert; sync(); }
+}
 void ui_mod_list_start(TSUCHI_Mod* framework) {
     frontend_mod = framework; restart_needed = false; sessions.start();
     const UiModListNativeCallbacks callbacks{count, row, selected_action, ready, lost};

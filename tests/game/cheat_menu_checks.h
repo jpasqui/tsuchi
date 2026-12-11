@@ -180,6 +180,7 @@ void removed_startup_catalogue_checks(uint64_t host) {
     assert(!installed_mod_removed(record) && mod_usable(owner));
     assert(ui::table.hold_menu_entry(owner, TSUCHI_MENU_MODS, "asset", "Asset tools", "") == TSUCHI_OK);
     callbacks.host_ready(host); assert(ui_mod_list_native_hold(host) == TSUCHI_OK && callbacks.count() == 4);
+    { UiModListRow first{}; assert(callbacks.row(0, first) && first.button && !strcmp(first.name, "Asset tools")); }
     const auto before = record.state;
     callbacks.action(host, find_row(record.id), 102, true); select("remove"); answer(true);
     assert(callbacks.count() == 2 && mod_count() == 3 && record.context == owner && record.state == before && mod_usable(owner));
@@ -189,7 +190,7 @@ void removed_startup_catalogue_checks(uint64_t host) {
     assert(ui_mod_list_native_hold(host) == TSUCHI_OK && callbacks.count() == 2);
     // A reinstall can show the same stable record and registration again.
     fake_packages = {package_of("00000000000000000000000000000003", "Hair asset", {record.id})}; ++fake_package_revision; step();
-    assert(callbacks.count() == 4 && find_row(record.id) < 3 && mod_count() == 3);
+    assert(callbacks.count() == 4 && find_row(record.id) < 4 && mod_count() == 3);
     callbacks.host_lost(host); ui::table.release_menu_entry(owner, TSUCHI_MENU_MODS, "asset"); mod_stop(owner);
     record.context = original_context; memcpy(record.folder, original_folder, sizeof record.folder);
     fake_packages.clear(); removed_packages.clear(); ++fake_package_revision;

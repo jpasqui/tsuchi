@@ -92,7 +92,7 @@ bool request(uint32_t index) { UiModListRow row{}; assert(callbacks.row(index,ro
 void select(const char* control) { const auto* screen=ui_active_screen(); assert(screen); ui::emit_activated_to(framework,{{screen->id},control}); }
 void step() { for(auto fn:steps) fn(); }
 uint32_t find_row(const char* id, uint32_t first = 0) {
- for(uint32_t i=first;i<callbacks.count();++i) { UiModListRow row{};assert(callbacks.row(i,row));if(!strcmp(row.id,id))return i; }
+ for(uint32_t i=first;i<callbacks.count();++i) { UiModListRow row{};assert(callbacks.row(i,row));if(!row.button&&!strcmp(row.id,id))return i; }
  assert(false);return UINT32_MAX;
 }
 const UiControl* control(const char* id) {

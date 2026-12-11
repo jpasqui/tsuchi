@@ -16,8 +16,10 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import build_module
 import build_patch
 from gen import game_table, stubs
+import own_patch
 import package_release
 import schema_identity
+import update_release
 
 
 def small_elf(extra_symbol=None, payload=b''):
@@ -92,6 +94,9 @@ class ReleasePackage(unittest.TestCase):
             ips = build_patch.patch_names(table)[1].removeprefix('ips/')
             self.assertEqual(members[folder + 'exefs/main.npdm'], expected)
             self.assertEqual(members[folder + 'exefs/subsdk9'], module)
+            # The module writes its own patch in an emulator: the patch file is there to replace an older one.
+            self.assertEqual(members[folder + build_patch.patch_names(table)[0]], package_release.NO_PATCH)
+            self.assertEqual(json.loads(members[folder + 'romfs/tsuchi/release.json']), {'version': manifest['module_version']})
             # A Switch 1 runs Atmosphere and Tsuchi's main.npdm. A Switch 2 runs kaiHEN and the game's own.
             switch1 = program >> 56 == 1
             self.assertEqual(atmosphere + 'main.npdm' in members, switch1)
@@ -238,6 +243,10 @@ class ReleasePackage(unittest.TestCase):
         assembly_patch = patch.object(build_patch, 'records', side_effect=records)
         self.assembly = assembly_patch.start()
         self.addCleanup(assembly_patch.stop)
+        # A module build assembles its own patch too, into its build folder: these builds compile nothing.
+        own = patch.object(own_patch, 'header', return_value='// no patch in this test\n')
+        own.start()
+        self.addCleanup(own.stop)
 
     @property
     def stock(self):
@@ -452,6 +461,7 @@ class ReleasePackage(unittest.TestCase):
         self.assertEqual(a['archive_sha256'], package_release.digest(first.read_bytes()))
         with zipfile.ZipFile(first) as archive:
             expected = {'emulator/Tsuchi/exefs/subsdk9', 'emulator/Tsuchi/' + self.patch_files[0],
+                        'emulator/Tsuchi/romfs/tsuchi/release.json',
                         'console/atmosphere/contents/' + package_release.TITLE + '/exefs/subsdk9',
                         'console/atmosphere/exefs_patches/Tsuchi/' + Path(self.patch_files[1]).name,
                         'INSTALL-CONSOLE.md', 'INSTALL-EMULATOR.md', 'THIRD-PARTY-NOTICES.txt', 'release.json',
@@ -460,7 +470,9 @@ class ReleasePackage(unittest.TestCase):
                         'console/kaihen/contents/' + package_release.TITLE + '/exefs/subsdk1',
                         'console/kaihen/exefs_patches/Tsuchi/' + Path(self.patch_files[1]).name}
             self.assertEqual(set(archive.namelist()), expected)
-            self.assertEqual(a['files'], 12)
+            self.assertEqual(a['files'], 13)
+            self.assertEqual(archive.read('emulator/Tsuchi/' + self.patch_files[0]), package_release.NO_PATCH)
+            self.assertNotIn(b'@nsobid', archive.read('emulator/Tsuchi/' + self.patch_files[0]))
             self.assertEqual(archive.namelist(), sorted(expected))
             manifest = json.loads(archive.read('release.json'))
             self.assertEqual(set(manifest['files']), expected - {'release.json'})
@@ -485,6 +497,49 @@ class ReleasePackage(unittest.TestCase):
                                     for p in self.built.rglob('*') if p.is_file()})
         for call in self.assembly.call_args_list:
             self.assertFalse(call.args[1].exists(), 'package patch scratch is removed')
+
+    def test_emulator_folder_names_the_release_the_module_was_built_as(self):
+        self.report['update'] = {'version': '0.4.1-rc.1', 'feed': '', 'public_key': None, 'test': False}
+        self.save_report()
+        members = package_release.members(self.built)
+        self.assertEqual(members['emulator/Tsuchi/romfs/tsuchi/release.json'], b'{"version": "0.4.1-rc.1"}\n')
+        self.assertEqual(json.loads(members['release.json'])['module_version'], '0.4.1-rc.1')
+        # The archive gives a copy of Tsuchi its update: the module and the process metadata of each program.
+        archive = self.root / 'release.zip'
+        package_release.package(self.built, archive)
+        version, data, body = update_release.from_archive(archive)
+        named = json.loads(body)
+        module = (self.built / 'exefs/subsdk9').read_bytes()
+        self.assertEqual((version, named['version'], named['module']['name']), ('0.4.1-rc.1', '0.4.1-rc.1', 'subsdk9'))
+        self.assertEqual(data[:len(module)], module)
+        self.assertEqual(named['module']['sha256'], package_release.digest(module))
+        self.assertEqual(list(named['metadata']), [package_release.TITLE])
+        part = named['metadata'][package_release.TITLE]
+        self.assertEqual(data[part['offset']:part['offset'] + part['bytes']], members['emulator/Tsuchi/exefs/main.npdm'])
+        self.assertEqual(named['payload'], {'name': 'Tsuchi-update-0.4.1-rc.1.bin', 'bytes': len(data), 'sha256': package_release.digest(data)})
+
+    def test_a_build_that_looks_elsewhere_for_updates_is_refused(self):
+        key = 'ab' * 64
+        channel = {'feed': 'https://example.invalid/releases', 'asset': 'Tsuchi-update.txt', 'public_key': key}
+        (self.root / 'tools/update_channel.json').write_text(json.dumps(channel), encoding='utf-8')
+        for update, wanted in (
+                ({'version': '0.4.1', 'feed': 'https://localhost:47443/releases', 'public_key': key, 'test': True}, "test's build"),
+                ({'version': '0.4.1', 'feed': 'https://localhost:47443/releases', 'public_key': key, 'test': False}, 'looks for updates'),
+                ({'version': '0.4.1', 'feed': channel['feed'], 'public_key': 'cd' * 64, 'test': False}, 'looks for updates'),
+                ({'version': 'latest', 'feed': '', 'public_key': None, 'test': False}, 'does not name the release'),
+                ('0.4.1', "test's build")):
+            with self.subTest(update=update):
+                self.report['update'] = update
+                self.save_report()
+                with self.assertRaisesRegex(ValueError, wanted):
+                    package_release.members(self.built)
+        self.report['update'] = {'version': '0.4.1', 'feed': channel['feed'], 'public_key': key, 'test': False}
+        self.save_report()
+        self.assertEqual(json.loads(package_release.members(self.built)['release.json'])['module_version'], '0.4.1')
+        # The build without code access is the same release.
+        self.set_stock(self.stock_elf, update={**self.report['update'], 'version': '0.4.0'})
+        with self.assertRaisesRegex(ValueError, 'differs from the production build'):
+            package_release.members(self.built)
 
     def test_unreleased_lock_is_packaged_only_as_a_prerelease(self):
         (self.root / 'schema/abi.lock').write_text('{"released": false}\n', encoding='utf-8')
