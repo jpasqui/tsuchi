@@ -7,6 +7,7 @@ struct TSUCHI_Mod;
 
 namespace tsuchi {
 
+void rhi_optimizations_enable(bool enabled);
 void rhi_optimizations_start(TSUCHI_Mod* owner);
 
 } // namespace tsuchi

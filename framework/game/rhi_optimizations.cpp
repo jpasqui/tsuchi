@@ -26,6 +26,9 @@ using UpdateUbFn = void (*)(void*, void*, const void*);
 using CreateSbRtFn = RhiObjRef (*)(void* rhi, void* cmdlist, uint32_t stride, uint32_t size, uint32_t usage, uint32_t state, void* create_info);
 using CreateSbFn = RhiObjRef (*)(void* rhi, uint32_t stride, uint32_t size, uint32_t usage, uint32_t state, void* create_info);
 
+// Hooks are installed before the filesystem is available. Forward unchanged until
+// the game thread has read the startup switches.
+bool enabled = false;
 UpdateUbFn next_update_ub = nullptr;
 CreateSbRtFn next_create_sb_rt = nullptr;
 CreateSbFn real_create_sb = nullptr;
@@ -68,7 +71,7 @@ bool ub_resources_match(uint64_t u, uint64_t layout, const void* contents, uint3
 }
 
 void rhi_update_uniform_buffer(void* rhi, void* ub_ptr, const void* contents) {
-    if (ub_ptr && contents) {
+    if (__atomic_load_n(&enabled, __ATOMIC_ACQUIRE) && ub_ptr && contents) {
         namespace ub = t::nvn_uniform_buffer;
         namespace ly = t::rhi_uniform_buffer_layout;
         namespace nb = t::nvn_buffer;
@@ -95,7 +98,9 @@ void rhi_update_uniform_buffer(void* rhi, void* ub_ptr, const void* contents) {
     next_update_ub(rhi, ub_ptr, contents);
 }
 
-RhiObjRef rhi_create_sb_rt(void* rhi, void* /*cmdlist*/, uint32_t stride, uint32_t size, uint32_t usage, uint32_t state, void* create_info) {
+RhiObjRef rhi_create_sb_rt(void* rhi, void* cmdlist, uint32_t stride, uint32_t size, uint32_t usage, uint32_t state, void* create_info) {
+    if (!__atomic_load_n(&enabled, __ATOMIC_ACQUIRE))
+        return next_create_sb_rt(rhi, cmdlist, stride, size, usage, state, create_info);
     return real_create_sb(rhi, stride, size, usage, state, create_info);
 }
 
@@ -111,6 +116,10 @@ bool ub_offsets_present() {
 }
 
 } // namespace
+
+void rhi_optimizations_enable(bool value) {
+    __atomic_store_n(&enabled, value, __ATOMIC_RELEASE);
+}
 
 void rhi_optimizations_start(TSUCHI_Mod* owner) {
     const uint64_t main = game::main_base();

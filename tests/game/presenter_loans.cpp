@@ -20,12 +20,18 @@ static void check_uniform_update() {
     put(pending + nb::mapped_memory, reinterpret_cast<uint64_t>(old_bytes));
     unsigned updates = 0;
     next_update_ub = [](void* count, void*, const void*) { ++*static_cast<unsigned*>(count); };
+    rhi_optimizations_enable(false);
+    rhi_update_uniform_buffer(&updates, buffer, new_bytes);
+    assert(updates == 1);
+    updates = 0;
+    rhi_optimizations_enable(true);
     rhi_update_uniform_buffer(&updates, buffer, new_bytes);
     assert(updates == 0);
     new_bytes[0x3FF0] = 1;
     rhi_update_uniform_buffer(&updates, buffer, new_bytes);
     assert(updates == 1);
     next_update_ub = nullptr;
+    rhi_optimizations_enable(false);
 }
 
 void check_pose_loans() {
