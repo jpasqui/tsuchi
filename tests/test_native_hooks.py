@@ -3,6 +3,7 @@
 Neither result qualifies these hooks in the game.
 """
 import copy
+import ctypes
 import os
 from pathlib import Path
 import shutil
@@ -19,6 +20,7 @@ import build_module  # noqa: E402
 import build_patch  # noqa: E402
 import generate  # noqa: E402
 import native_hook_permissions as permissions  # noqa: E402
+import own_patch  # noqa: E402
 import package_sdk  # noqa: E402
 
 try:
@@ -101,6 +103,13 @@ class NativeHooks(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding='utf-8', newline='\n')
         cls.table = game_table.load(ROOT / 'tests/fixtures/native_hooks.yaml')
+        cls.images = {}
+        # code_memory.cpp carries the patch of the table it is built for: the fixture's, and the real one for the generated folder.
+        cls.own = cls.work / 'own'
+        cls.own.mkdir(exist_ok=True)
+        (cls.work / 'framework' / 'own_patch.h').write_text(
+            own_patch.header(cls.work / 'own-patch', ROOT / 'tests/fixtures/native_hooks.yaml'), encoding='utf-8', newline='\n')
+        (cls.own / 'own_patch.h').write_text(own_patch.header(cls.work / 'own-patch-real'), encoding='utf-8', newline='\n')
         cls.suffix = '.exe' if os.name == 'nt' else ''
         cls.dump = cls.work / ('codegen' + cls.suffix)
         run([shutil.which('clang++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
@@ -162,7 +171,7 @@ class NativeHooks(unittest.TestCase):
                     '-ffreestanding', '-ffixed-x18', '-Wall', '-Wextra', '-Werror']
             if not enabled:
                 args += ['-DTSUCHI_NATIVE_CODE_ACCESS=0']
-            for path in (ROOT / 'sdk/libc', self.gen / 'include', self.gen / 'framework',
+            for path in (ROOT / 'sdk/libc', self.gen / 'include', self.gen / 'framework', self.own,
                          ROOT / 'framework/base', ROOT / 'framework/core', ROOT / 'framework/target'):
                 args += ['-I', path]
             run([*args, '-c', ROOT / 'framework/target/code_memory.cpp', '-o', self.work / f'code_memory_{enabled}.o'])
@@ -342,8 +351,9 @@ class NativeHooks(unittest.TestCase):
                 self.assertEqual(struct.unpack('<I', cpu.mem_read(symbols['dispatch_calls'], 4))[0], int(active))
 
     @unittest.skipUnless(unicorn, 'needs Unicorn for ARM64 execution')
-    def test_platform_system_call_abi_cache_and_permission_gate(self):
-        for enabled in (False, True):
+    def platform_image(self, enabled):
+        """code_memory.cpp and a stand-in for the game, linked to run on the ARM64 emulator: (file, sections, symbols)."""
+        if enabled not in self.images:
             objects = []
             for source in ('framework/target/code_memory.cpp', 'tests/core/native_platform_fixture.cpp'):
                 obj = self.work / f'platform_{enabled}_{Path(source).stem}.o'
@@ -360,6 +370,110 @@ class NativeHooks(unittest.TestCase):
             run([shutil.which('ld.lld'), '-Ttext=0x8000000', '-e', 'native_alias_test', *objects, '-o', elf])
             raw = elf.read_bytes()
             _, sections, symbols = build_module.read_elf(raw)
+            self.images[enabled] = raw, sections, symbols
+        return self.images[enabled]
+
+    @unittest.skipUnless(unicorn, 'needs Unicorn for ARM64 execution')
+    def test_own_patch_is_whole_or_absent_and_never_over_another(self):
+        """The patch the module writes itself, against a stand-in kernel whose mapped pages are the game's own."""
+        listed = own_patch.words(self.table, self.work / 'own-patch-words')
+        main, page, start, span, out = 0x100000, 4096, 0x6000000, 0x400000, 0x9000100
+        spare = next(address for address, _, was, stage in listed if was is None and stage == own_patch.BLOCK)
+        site = next(address for address, _, _, stage in listed if stage == own_patch.SITE)
+        mark = sorted(address for address, _, _, stage in listed if stage == own_patch.MARK)
+        order = [main + (address & -page) for address, *_ in listed]
+        pages = [at for i, at in enumerate(order) if not i or at != order[i - 1]]
+        self.assertEqual(len(pages), 3)  # the block, the sites, then the mark on the block's page again
+        cases = [
+            {'name': 'clean', 'what': 'applied'},
+            {'name': 'nop in spare space', 'poke': (spare, 0xd503201f), 'what': 'applied'},
+            {'name': 'used spare space', 'poke': (spare, 0x14000001), 'what': 'clash', 'at': spare, 'found': 0x14000001},
+            {'name': 'changed site', 'poke': (site, 0x14000001), 'what': 'clash', 'at': site, 'found': 0x14000001},
+            {'name': 'no handle', 'what': 'failed'},
+            # The block and the sites go in, and the system refuses the page of the mark.
+            {'name': 'mark refused', 'maps': 2, 'what': 'failed', 'at': mark[0], 'found': 0xd401},
+            {'name': 'no code access', 'enabled': False, 'what': 'no_access'},
+        ]
+        for case in cases:
+            with self.subTest(case=case['name']):
+                raw, sections, symbols = self.platform_image(case.get('enabled', True))
+                cpu = unicorn.Uc(unicorn.UC_ARCH_ARM64, unicorn.UC_MODE_ARM)
+                for at, size in ((0x8000000, 0x40000), (0x9000000, 0x4000), (0x8800000, 0x1000)):
+                    cpu.mem_map(at, size)
+                for name in ('.text', '.rodata', '.data'):
+                    if name in sections:
+                        section = sections[name]
+                        cpu.mem_write(section['address'], raw[section['offset']:section['offset'] + section['size']])
+                game = (ctypes.c_ubyte * 0x4000)()
+                for address, _, was, _ in listed:
+                    struct.pack_into('<I', game, address, was or 0)
+                if 'poke' in case:
+                    struct.pack_into('<I', game, *case['poke'])
+                before = bytes(game)
+                cpu.mem_map_ptr(main, 0x4000, unicorn.UC_PROT_READ | unicorn.UC_PROT_EXEC, ctypes.addressof(game))
+                values = {65001: 0x44, 12: start, 13: span, 4: 0xa000000, 5: 0x100000, 2: 0xb000000, 3: 0x100000}
+                calls, maps, mapped = [], [], {}
+
+                def system_call(uc, interrupt, user):
+                    pc = uc.reg_read(arm.UC_ARM64_REG_PC)
+                    number = struct.unpack('<I', uc.mem_read(pc - 4, 4))[0] >> 5 & 0xffff
+                    calls.append(number)
+                    x = lambda i: uc.reg_read(getattr(arm, f'UC_ARM64_REG_X{i}'))
+                    result = 0
+                    if number == 0x29 and x(1) == 65001 and case['name'] == 'no handle':
+                        result = 0xf601
+                    elif number == 0x29:
+                        uc.reg_write(arm.UC_ARM64_REG_X1, values[x(1)])
+                    elif number == 0x40 and case['name'] == 'no handle':
+                        result = 0xd401
+                    elif number == 6:
+                        uc.mem_write(x(0), struct.pack('<QQIIIIII', start, span, 0, 0, 0, 0, 0, 0))
+                    elif number == 0x74:
+                        self.assertEqual((x(1), x(3)), (0x44, page))
+                        self.assertEqual(mapped, {})  # one page of the game's code is writable at a time
+                        if len(maps) >= case.get('maps', len(pages)):
+                            result = 0xd401
+                        else:
+                            uc.mem_map_ptr(x(0), page, unicorn.UC_PROT_READ | unicorn.UC_PROT_WRITE, ctypes.addressof(game) + x(2) - main)
+                            mapped[x(0)] = x(2)
+                            maps.append(x(2))
+                    elif number == 0x75:
+                        self.assertEqual((x(1), x(3), mapped.pop(x(0))), (0x44, page, x(2)))
+                        uc.mem_unmap(x(0), page)
+                    else:
+                        self.fail(f'unexpected system call {number:#x}')
+                    uc.reg_write(arm.UC_ARM64_REG_X0, result)
+
+                cpu.hook_add(unicorn.UC_HOOK_INTR, system_call)
+                cpu.reg_write(arm.UC_ARM64_REG_X0, out)
+                cpu.reg_write(arm.UC_ARM64_REG_SP, 0x9003000)
+                cpu.reg_write(arm.UC_ARM64_REG_LR, 0x8800000)
+                cpu.emu_start(symbols['native_own_patch_test'], 0x8800000, count=2000000)
+                self.assertEqual(cpu.reg_read(arm.UC_ARM64_REG_PC), 0x8800000)
+                what, words, mappings, at, found = struct.unpack('<5I', cpu.mem_read(out, 20))
+                self.assertEqual('applied no_access no_patch clash failed'.split()[what], case['what'])
+                self.assertEqual(mapped, {})
+                after = lambda address: struct.unpack_from('<I', game, address)[0]
+                if case['what'] == 'applied':
+                    self.assertEqual((words, mappings, maps), (len(listed), len(pages), pages))
+                    self.assertEqual([after(address) for address, *_ in listed], [value for _, value, *_ in listed])
+                elif 'maps' in case:
+                    # Stopped part-way: a block with no mark, which the next start does not take for a patch.
+                    self.assertEqual((at, found, maps), (case['at'], case['found'], pages[:case['maps']]))
+                    self.assertEqual([after(address) for address in mark], [0] * len(mark))
+                    self.assertEqual([after(address) for address, _, _, stage in listed if stage != own_patch.MARK],
+                                     [value for _, value, _, stage in listed if stage != own_patch.MARK])
+                else:
+                    # Refused before the first word: the game's code is as it was.
+                    self.assertEqual((bytes(game), maps), (before, []))
+                    if case['what'] == 'clash':
+                        self.assertEqual((at, found), (case['at'], case['found']))
+                    if case['what'] in ('clash', 'no_access'):
+                        self.assertEqual(calls, [])
+
+    def test_platform_system_call_abi_cache_and_permission_gate(self):
+        for enabled in (False, True):
+            raw, sections, symbols = self.platform_image(enabled)
             self.assertEqual('tsuchi_native_code_access' in symbols, enabled)
             start, span = 0x6000000, 0x400000
             cases = [

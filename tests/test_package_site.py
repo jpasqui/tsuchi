@@ -56,7 +56,8 @@ class SiteDelivery(unittest.TestCase):
         self.layout = package_release.places(self.builds, 'exefs/subsdk9')
         contents = dict(module=lambda each: bytes(module), stock=lambda each: bytes(stock),
                         npdm=lambda each: process_metadata.generate(each['constants']['program_id']),
-                        pchtxt=lambda each: b'patch fixture ' + each['key'].encode(), ips=lambda each: b'PATCHEOF')
+                        no_patch=lambda each: package_release.NO_PATCH, marker=lambda each: b'{"version": "0.0.0"}' + bytes([10]),
+                        ips=lambda each: b'PATCHEOF')
         self.production = {
             **{name: contents[kind](each) for name, (kind, each) in self.layout.items()},
             'INSTALL-CONSOLE.md': b'Console instructions', 'INSTALL-EMULATOR.md': b'Emulator instructions',

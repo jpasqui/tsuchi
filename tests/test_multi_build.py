@@ -479,6 +479,10 @@ class MultiBuild(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding='utf-8', newline='\n')
             (gen / 'https_roots.h').write_text('static const unsigned char tsuchi_https_roots[] = {0};\n', encoding='utf-8')
+            import own_patch
+            (gen / 'own_patch.h').write_text(own_patch.header(work / 'own-patch', work / 'game' / 'table.yaml'), encoding='utf-8')
+            import update_release
+            (gen / 'update_identity.h').write_text(update_release.identity_header(update_release.identity()), encoding='utf-8')
             framework = ROOT / 'framework'
             includes = [framework / 'target' / 'include', gen / 'include', gen / 'framework', framework / 'core', framework / 'base', framework / 'game',
                         framework / 'target', build_module.LUA_RUNTIME / 'mods', build_module.HTTPS / 'include', build_module.MBEDTLS / 'include', build_module.HTTPS, gen]

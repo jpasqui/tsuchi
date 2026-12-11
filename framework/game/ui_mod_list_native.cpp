@@ -20,14 +20,24 @@ namespace tsuchi {
 namespace {
 namespace t = game::table;
 struct Array { uint64_t data; int32_t count, capacity; };
+constexpr size_t kBesideBytes = 100, kSectionBytes = 33;
 struct Row {
-    char id[kModIdBytes], name[641], status[641], state_label[32];
+    char id[kModIdBytes], name[641], status[641], state_label[32], beside[kBesideBytes], section[kSectionBytes];
     uint64_t widget, selector;
-    bool requested, has_settings, button;
+    bool requested, has_settings, button, inert;
+    UiLabelFitStamp fit;
+};
+// A heading and the rows under it: one of the game's categories. The menu's selected row counts through
+// them in order, as it does through the game's own.
+struct Section {
+    uint64_t category, rows_data;
+    uint32_t first, count;
     UiLabelFitStamp fit;
 };
 struct State {
-    uint64_t host, category, source_data, rows_data, scope, replacement_source;
+    uint64_t host, source_data, scope, replacement_source;
+    Section sections[kUiModListSections];
+    uint32_t section_count;
     Array before;
     int32_t selected, previous;
     uint64_t scroll;
@@ -40,7 +50,6 @@ struct State {
     HoldEnd ending;
     State* next_loan;
     UiFooterLease footer;
-    UiLabelFitStamp heading_fit;
 };
 struct Kept { State* state; };
 struct Owned { uint64_t host, group; bool was_kept; };
@@ -80,19 +89,25 @@ bool copy(char* out, size_t room, const char* text) {
     if (length == room) return false;
     memcpy(out, text, length + 1); return true;
 }
+// What a row has beside its control: a switch its mod's name, a button the words it was given.
 bool caption(const Row& row, char out[641]) {
     // Keep a normal-sized label; the complete name remains in Details.
     // Count UTF-8 code points so truncation never splits a character.
+    const char* text = row.button ? row.beside : row.name;
     size_t at = 0; uint32_t characters = 0;
-    while (row.name[at] && characters < 32) {
+    while (text[at] && characters < 32) {
         ++at;
-        while ((uint8_t(row.name[at]) & 0xc0) == 0x80) ++at;
+        while ((uint8_t(text[at]) & 0xc0) == 0x80) ++at;
         ++characters;
     }
-    memcpy(out, row.name, at);
-    if (row.name[at]) { memcpy(out + at, "...", 4); }
+    memcpy(out, text, at);
+    if (text[at]) { memcpy(out + at, "...", 4); }
     else out[at] = 0;
     return true;
+}
+bool sections_live(const State& state) {
+    for (uint32_t i = 0; i < state.section_count; ++i) if (!game::from_handle(state.sections[i].category)) return false;
+    return state.section_count != 0;
 }
 const char* switch_label(const Row& row, bool on) {
     return on == row.requested && row.state_label[0] ? row.state_label : on ? "On" : "Off";
@@ -148,7 +163,8 @@ void fit_labels(State& state) {
             child(host, t::ui_host::scroll) == live(state.scroll);
     };
     if (!current()) return;
-    ui_fit_owned_label(state.heading_fit, live(state.scroll), child(live(state.category), t::ui_mod_list_category::title), true, current);
+    for (uint32_t i = 0; i < state.section_count && current(); ++i)
+        ui_fit_owned_label(state.sections[i].fit, live(state.scroll), child(live(state.sections[i].category), t::ui_mod_list_category::title), true, current);
     for (uint32_t i = 0; i < state.rows.count && current(); ++i)
         ui_fit_owned_label(state.rows[i].fit, live(state.scroll), child(live(state.rows[i].widget), t::ui_mod_list_row::title), false, current, true);
 }
@@ -163,7 +179,7 @@ void update_footer(State& state) {
     guide.tabs = !ui_mod_page_alone();
     guide.edit = selected_row && !entry;
     guide.settings = selected_row && state.rows[uint32_t(selected)].has_settings;
-    guide.confirm = entry;
+    guide.confirm = entry && !state.rows[uint32_t(selected)].inert;
     guide.reset = state.rows.count != 0;
     guide.details = selected_row && !entry;
     guide.back = true; // Back leaves the list, after the save question when there is a draft
@@ -234,13 +250,14 @@ bool choice(uint64_t widget, const char* text) {
     t::fn::ui_mod_list_append_choice(reinterpret_cast<void*>(widget), &text_value);
     game::drop_shared(text_value.counter()); return true;
 }
-bool replace_choice(uint64_t selector, uint32_t index, const char* text, game::CallGuard guard) {
+// A switch has two choices of at most 32 units. An entry has one, its label, of up to 640.
+bool replace_choice(uint64_t selector, uint32_t index, const char* text, game::CallGuard guard, int32_t choices_there = 2, size_t most = 32) {
     const Array choices = game::read_or<Array>(selector + t::ui_mod_list_selector::choices);
-    if (choices.count != 2 || choices.capacity < choices.count || index >= 2) return false;
+    if (choices.count != choices_there || choices.capacity < choices.count || index >= uint32_t(choices_there)) return false;
     const uint64_t at = choices.data + uint64_t(index) * sizeof(game::EngineText);
     game::EngineText before{};
-    char16_t units[33]; size_t count = 0;
-    if (!game::read(at, before) || !game::utf8_to_units(text, units, 32, count)) return false;
+    char16_t units[641]; size_t count = 0;
+    if (most > 640 || !game::read(at, before) || !game::utf8_to_units(text, units, most, count)) return false;
     units[count] = 0;
     alignas(8) uint8_t string[t::array::size]{};
     const uint64_t data = reinterpret_cast<uint64_t>(units); const int32_t length = int32_t(count + 1);
@@ -293,14 +310,18 @@ void cleanup_source(State& state) {
             }
         }
     }
-    if (const uint64_t category = live(state.category)) {
-        const Array current = game::read_or<Array>(category + t::ui_mod_list_category::rows);
-        if (current.data == state.rows_data) game::write(category + t::ui_mod_list_category::rows, Array{});
-        game::write<uint64_t>(category + t::ui_mod_list_category::owner, 0);
+    for (uint32_t i = 0; i < state.section_count; ++i) {
+        Section& section = state.sections[i];
+        if (const uint64_t category = live(section.category)) {
+            const Array current = game::read_or<Array>(category + t::ui_mod_list_category::rows);
+            if (current.data == section.rows_data) game::write(category + t::ui_mod_list_category::rows, Array{});
+            game::write<uint64_t>(category + t::ui_mod_list_category::owner, 0);
+        }
+        if (section.rows_data) game::release_engine_memory(reinterpret_cast<void*>(section.rows_data));
+        section.rows_data = 0;
     }
     if (state.source_data) game::release_engine_memory(reinterpret_cast<void*>(state.source_data));
-    if (state.rows_data) game::release_engine_memory(reinterpret_cast<void*>(state.rows_data));
-    state.source_data = state.rows_data = 0;
+    state.source_data = 0;
     release_widgets(state.host, state.scope);
 }
 void cleanup(State& state, HoldEnd why) {
@@ -348,78 +369,98 @@ TSUCHI_Result apply(const Hold& hold, Kept& kept, const HoldNothing&, bool fresh
     for (uint32_t i = 0; i < count && okay && guard.permits(); ++i) {
         UiModListRow input{}; Row row{};
         okay = callbacks.row(i, input) && guard.permits() && valid_mod_id(input.id) && copy(row.id, sizeof row.id, input.id) &&
-            copy(row.name, sizeof row.name, input.name) && copy(row.status, sizeof row.status, input.status ? input.status : "");
+            copy(row.name, sizeof row.name, input.name) && copy(row.status, sizeof row.status, input.status ? input.status : "") &&
+            copy(row.beside, sizeof row.beside, input.beside ? input.beside : "") &&
+            copy(row.section, sizeof row.section, input.section ? input.section : "Mods");
         row.requested = input.requested && !input.button;   // an entry's one choice is its label
         row.has_settings = input.has_settings;
         row.button = input.button;
+        row.inert = input.button && input.inert;
         if (okay) okay = copy(row.state_label, sizeof row.state_label, input.state_label ? input.state_label : "");
         if (okay) okay = state->rows.add(row) != nullptr;
     }
+    // Rows that follow each other under one heading make a section.
+    if (okay) problem = "Mods menu: too many sections";
+    for (uint32_t i = 0; i < count && okay; ++i) {
+        if (i && !strcmp(state->rows[i].section, state->rows[i - 1].section)) { ++state->sections[state->section_count - 1].count; continue; }
+        okay = state->section_count < kUiModListSections;
+        if (okay) { Section& section = state->sections[state->section_count++]; section = {}; section.first = i; section.count = 1; }
+    }
     if (okay && guard.permits()) {
+        problem = "Mods menu: row array allocation failed";
+        state->source_data = reinterpret_cast<uint64_t>(game::engine_memory(uint64_t(state->section_count) * 8));
+        okay = state->source_data && guard.permits();
+        if (!okay) result = TSUCHI_NO_MEMORY;
+    }
+    for (uint32_t at = 0; at < state->section_count && okay && guard.permits(); ++at) {
+        Section& section = state->sections[at];
         problem = "Mods menu: category creation unavailable";
         const uint64_t kind = child(host, t::ui_mod_list_menu::category_class);
         ui_native_seed_class(category_class, kind);
         const uint64_t category = kind ? reinterpret_cast<uint64_t>(t::fn::ui_create_widget(reinterpret_cast<void*>(host), reinterpret_cast<void*>(kind), nullptr)) : 0;
-        state->category = game::to_handle(category);
+        section.category = game::to_handle(category);
         okay = guard.permits() && category && game::is_a(category, category_class) && pin(category, hold.object, state->scope);
+        if (!okay) break;
+        problem = "Mods menu: category children unavailable";
+        const uint64_t title = named(category, t::name::ui_mod_list_title_child), panel = named(category, t::name::ui_mod_list_panel_child);
+        ui_native_seed_class(label_class, game::class_of(title));
+        ui_native_seed_class(panel_class, game::class_of(panel));
+        okay = title && panel && game::is_a(title, label_class) && game::is_a(panel, panel_class) &&
+            game::write<uint64_t>(category + t::ui_mod_list_category::title, title) &&
+            game::write<uint64_t>(category + t::ui_mod_list_category::panel, panel) && label(title, state->rows[section.first].section) && guard.permits();
+        const Array empty = game::read_or<Array>(category + t::ui_mod_list_category::rows);
+        if (okay) problem = "Mods menu: new category already has rows";
+        okay = okay && !empty.data && !empty.count && !empty.capacity;
         if (okay) {
-            problem = "Mods menu: category children unavailable";
-            const uint64_t title = named(category, t::name::ui_mod_list_title_child), panel = named(category, t::name::ui_mod_list_panel_child);
-            ui_native_seed_class(label_class, game::class_of(title));
-            ui_native_seed_class(panel_class, game::class_of(panel));
-            okay = title && panel && game::is_a(title, label_class) && game::is_a(panel, panel_class) &&
-                game::write<uint64_t>(category + t::ui_mod_list_category::title, title) &&
-                game::write<uint64_t>(category + t::ui_mod_list_category::panel, panel) && label(title, "Mods") && guard.permits();
-            const Array empty = game::read_or<Array>(category + t::ui_mod_list_category::rows);
-            if (okay) problem = "Mods menu: new category already has rows";
-            okay = okay && !empty.data && !empty.count && !empty.capacity;
+            problem = "Mods menu: row array allocation failed";
+            section.rows_data = reinterpret_cast<uint64_t>(game::engine_memory(uint64_t(section.count) * 8));
+            okay = section.rows_data && guard.permits();
+            if (!okay) result = TSUCHI_NO_MEMORY;
+        }
+        const uint64_t row_kind = child(category, t::ui_mod_list_category::row_class);
+        ui_native_seed_class(row_class, row_kind);
+        for (uint32_t i = section.first; i < section.first + section.count && okay && guard.permits(); ++i) {
+            problem = "Mods menu: row creation unavailable";
+            const uint64_t widget = row_kind ? reinterpret_cast<uint64_t>(t::fn::ui_create_widget(reinterpret_cast<void*>(host), reinterpret_cast<void*>(row_kind), nullptr)) : 0;
+            Row& row = state->rows[i]; row.widget = game::to_handle(widget);
+            okay = guard.permits() && widget && game::is_a(widget, row_class) && pin(widget, hold.object, state->scope);
+            if (!okay) break;
+            t::fn::ui_mod_list_bind_row(reinterpret_cast<void*>(widget));
+            problem = "Mods menu: row controls unavailable";
+            const uint64_t title_widget = child(widget, t::ui_mod_list_row::title), selector = child(widget, t::ui_mod_list_row::selector);
+            row.selector = game::to_handle(selector);
+            // A button shows its label in the box, as its one choice, and the words it was given beside it.
+            char text[641];
+            okay = guard.permits() && title_widget && selector && caption(row, text) && label(title_widget, text) && guard.permits() &&
+                (row.button ? choice(widget, row.name) : choice(widget, switch_label(row, false)) && guard.permits() && choice(widget, switch_label(row, true))) && guard.permits() &&
+                game::write<uint8_t>(widget + t::ui_mod_list_row::kind, uint8_t(t::constant::ui_mod_list_item)) &&
+                game::write<uint8_t>(widget + t::ui_mod_list_row::parent, 0) && game::write<int32_t>(widget + t::ui_mod_list_row::count, -1) &&
+                game::write<uint8_t>(widget + t::ui_mod_list_row::enabled, 1) && game::write<uint8_t>(selector + t::ui_mod_list_selector::wrap, 0) &&
+                game::write<uint8_t>(selector + t::ui_mod_list_selector::enabled, 1) && set_choice(widget, selector, row.requested, guard) && guard.permits();
             if (okay) {
-                problem = "Mods menu: row array allocation failed";
-                state->rows_data = reinterpret_cast<uint64_t>(game::engine_memory(uint64_t(count) * 8));
-                state->source_data = reinterpret_cast<uint64_t>(game::engine_memory(8));
-                okay = state->rows_data && state->source_data && guard.permits();
-                if (!okay) result = TSUCHI_NO_MEMORY;
+                const uint64_t slot = reinterpret_cast<uint64_t>(t::fn::ui_add_child(reinterpret_cast<void*>(panel), reinterpret_cast<void*>(widget)));
+                okay = guard.permits() && game::live(slot) && game::write<uint64_t>(section.rows_data + uint64_t(i - section.first) * 8, widget);
             }
-            const uint64_t row_kind = child(category, t::ui_mod_list_category::row_class);
-            ui_native_seed_class(row_class, row_kind);
-            for (uint32_t i = 0; i < count && okay && guard.permits(); ++i) {
-                problem = "Mods menu: row creation unavailable";
-                const uint64_t widget = row_kind ? reinterpret_cast<uint64_t>(t::fn::ui_create_widget(reinterpret_cast<void*>(host), reinterpret_cast<void*>(row_kind), nullptr)) : 0;
-                Row& row = state->rows[i]; row.widget = game::to_handle(widget);
-                okay = guard.permits() && widget && game::is_a(widget, row_class) && pin(widget, hold.object, state->scope);
-                if (!okay) break;
-                t::fn::ui_mod_list_bind_row(reinterpret_cast<void*>(widget));
-                problem = "Mods menu: row controls unavailable";
-                const uint64_t title_widget = child(widget, t::ui_mod_list_row::title), selector = child(widget, t::ui_mod_list_row::selector);
-                row.selector = game::to_handle(selector);
-                // A mod's entry shows its label in the box, as its one choice, and nothing beside it: a button.
-                char text[641];
-                okay = guard.permits() && title_widget && selector && caption(row, text) && label(title_widget, row.button ? "" : text) && guard.permits() &&
-                    (row.button ? choice(widget, row.name) : choice(widget, switch_label(row, false)) && guard.permits() && choice(widget, switch_label(row, true))) && guard.permits() &&
-                    game::write<uint8_t>(widget + t::ui_mod_list_row::kind, uint8_t(t::constant::ui_mod_list_item)) &&
-                    game::write<uint8_t>(widget + t::ui_mod_list_row::parent, 0) && game::write<int32_t>(widget + t::ui_mod_list_row::count, -1) &&
-                    game::write<uint8_t>(widget + t::ui_mod_list_row::enabled, 1) && game::write<uint8_t>(selector + t::ui_mod_list_selector::wrap, 0) &&
-                    game::write<uint8_t>(selector + t::ui_mod_list_selector::enabled, 1) && set_choice(widget, selector, row.requested, guard) && guard.permits();
-                if (okay) {
-                    const uint64_t slot = reinterpret_cast<uint64_t>(t::fn::ui_add_child(reinterpret_cast<void*>(panel), reinterpret_cast<void*>(widget)));
-                    okay = guard.permits() && game::live(slot) && game::write<uint64_t>(state->rows_data + uint64_t(i) * 8, widget);
-                }
-            }
-            if (okay && guard.permits()) {
-                problem = "Mods menu: category installation failed";
-                okay = game::write(category + t::ui_mod_list_category::rows, Array{state->rows_data, int32_t(count), int32_t(count)}) &&
-                    game::write<uint8_t>(category + t::ui_mod_list_category::kind, uint8_t(t::constant::ui_mod_list_category)) &&
-                    game::write<int32_t>(category + t::ui_mod_list_category::span, int32_t(count)) &&
-                    game::write<uint64_t>(category + t::ui_mod_list_category::owner, host) && game::write<uint64_t>(state->source_data, category) &&
-                    game::write(host + t::ui_mod_list_menu::source, Array{state->source_data, 1, 1});
-                if (okay) {
-                    state->installed = true;
-                    t::fn::ui_mod_list_refresh(reinterpret_cast<void*>(host));
-                    okay = guard.permits() && game::write<int32_t>(host + t::ui_mod_list_menu::selected, 0) &&
-                        game::write<int32_t>(host + t::ui_mod_list_menu::previous, -1);
-                    if (okay) { t::fn::ui_mod_list_focus(reinterpret_cast<void*>(host)); okay = guard.permits(); }
-                }
-            }
+        }
+        if (okay && guard.permits()) {
+            problem = "Mods menu: category installation failed";
+            okay = game::write(category + t::ui_mod_list_category::rows, Array{section.rows_data, int32_t(section.count), int32_t(section.count)}) &&
+                game::write<uint8_t>(category + t::ui_mod_list_category::kind, uint8_t(t::constant::ui_mod_list_category)) &&
+                game::write<int32_t>(category + t::ui_mod_list_category::span, int32_t(section.count)) &&
+                game::write<uint64_t>(category + t::ui_mod_list_category::owner, host) &&
+                game::write<uint64_t>(state->source_data + uint64_t(at) * 8, category);
+        }
+    }
+    if (okay && guard.permits()) {
+        // The menu counts its selected row through the categories in this order, as through its own.
+        problem = "Mods menu: category installation failed";
+        okay = game::write(host + t::ui_mod_list_menu::source, Array{state->source_data, int32_t(state->section_count), int32_t(state->section_count)});
+        if (okay) {
+            state->installed = true;
+            t::fn::ui_mod_list_refresh(reinterpret_cast<void*>(host));
+            okay = guard.permits() && game::write<int32_t>(host + t::ui_mod_list_menu::selected, 0) &&
+                game::write<int32_t>(host + t::ui_mod_list_menu::previous, -1);
+            if (okay) { t::fn::ui_mod_list_focus(reinterpret_cast<void*>(host)); okay = guard.permits(); }
         }
     }
     if (okay && guard.permits()) {
@@ -437,7 +478,7 @@ bool keep(const Hold& hold, Kept& kept) {
     if (!host || game::read_or<uint8_t>(host + t::ui_host::state) == 4 || !game::read_or<uint8_t>(host + t::ui_mod_list_menu::new_mode)) return false;
     const Array current = game::read_or<Array>(host + t::ui_mod_list_menu::source);
     return (current.data == kept.state->source_data ||
-        (kept.state->replacement_source && current.data == kept.state->replacement_source)) && live(kept.state->category);
+        (kept.state->replacement_source && current.data == kept.state->replacement_source)) && sections_live(*kept.state);
 }
 void restore(const Hold& hold, Kept& kept, HoldEnd why) {
     if (!kept.state) return;
@@ -1120,18 +1161,22 @@ TSUCHI_Result ui_mod_list_native_sync(uint64_t host) {
         Row row = state->rows[i];
         if (!copy(row.name, sizeof row.name, input.name) || !copy(row.status, sizeof row.status, input.status ? input.status : "") ||
             !copy(row.state_label, sizeof row.state_label, input.state_label ? input.state_label : "")) return TSUCHI_INVALID;
+        if (!copy(row.beside, sizeof row.beside, input.beside ? input.beside : "")) return TSUCHI_INVALID;
         row.requested = input.requested && !input.button;
         row.has_settings = input.has_settings;
         row.button = input.button;
+        row.inert = input.button && input.inert;
         const uint64_t widget = live(row.widget), selector = live(row.selector);
         if (!widget || !selector) return TSUCHI_NOT_READY;
-        // An entry's label is its choice, made with the row: a new label shows on the next page.
-        if (!row.button && (strcmp(row.name, state->rows[i].name) || strcmp(row.status, state->rows[i].status))) {
+        if (row.button ? strcmp(row.beside, state->rows[i].beside) != 0 : strcmp(row.name, state->rows[i].name) || strcmp(row.status, state->rows[i].status)) {
             char text[641]; const uint64_t title = child(widget, t::ui_mod_list_row::title);
             if (!caption(row, text) || !label(title, text) || !usable(*state)) return TSUCHI_NOT_READY;
         }
         const bool relabel = !row.button && (row.requested != state->rows[i].requested || strcmp(row.state_label, state->rows[i].state_label));
         const game::CallGuard guard{[](void* pointer) { return usable(*static_cast<State*>(pointer)); }, state};
+        // An entry's label is its one choice: a new label replaces it and is drawn again.
+        if (row.button && strcmp(row.name, state->rows[i].name) &&
+            (!replace_choice(selector, 0, row.name, guard, 1, 640) || !usable(*state) || !set_choice(widget, selector, false, guard) || !usable(*state))) return TSUCHI_NOT_READY;
         if (relabel && (!replace_choice(selector, 0, switch_label(row, false), guard) || !usable(*state) ||
                         !replace_choice(selector, 1, switch_label(row, true), guard) || !usable(*state))) return TSUCHI_NOT_READY;
         if (relabel || game::read_or<uint32_t>(selector + t::ui_mod_list_selector::choice) != uint32_t(row.requested)) {
@@ -1164,6 +1209,7 @@ bool ui_mod_list_native_dispatch(uint64_t host, uint32_t action, bool& handled, 
     handled = true;
     bool requested = state->rows[index].requested;
     if (state->rows[index].button && (action == 2 || action == 3)) return true;   // an entry has nothing to turn
+    if (state->rows[index].inert && action == 4) return true;
     if (action == 2 || action == 3) {
         if (!t::bound(t::fn::ui_mod_list_adjust) || !t::fn::ui_mod_list_adjust(reinterpret_cast<void*>(live(host)), action == 3 ? 1 : 0, int32_t(index)) || !usable(*state)) return true;
         const uint64_t selector = live(state->rows[index].selector);

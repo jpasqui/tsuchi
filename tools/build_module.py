@@ -251,7 +251,8 @@ def builds_digest(root=ROOT):
     return hashed.hexdigest()
 
 
-def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False, code_access=True, common_objects=None):
+def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False, code_access=True, common_objects=None,
+          update=None, extra_root=None):
     """`selfcheck` builds in the framework's own checks, which run in the game: never the build people run.
 
     `code_access=False` leaves out the code-write backend, which needs system calls the game's own main.npdm doesn't
@@ -261,7 +262,11 @@ def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False, c
     were (tools/object_cache.py); the checks ask for it. Without it every object is made again, as for a release.
     `common_objects` is an optional folder shared across sibling builds (for example `subsdk9` and `subsdk1` in one
     candidate build) for third-party and script-runtime objects whose compile flags do not depend on `selfcheck` or
-    `code_access`."""
+    `code_access`.
+
+    `update` is what the module knows of itself for updating (tools/update_release.py `identity`): without it the
+    build is the release schema/abi.lock names and looks nowhere for a newer one. `extra_root` is a certificate a
+    test's own server is trusted by; a build with one is a test's."""
     if not isinstance(name, str) or not re.fullmatch(r'subsdk[0-9]', name):
         raise ValueError('module name must be subsdk0 through subsdk9')
     if native_npdm is not None and not code_access:
@@ -288,11 +293,24 @@ def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False, c
                 FRAMEWORK / 'base', FRAMEWORK / 'game', FRAMEWORK / 'target', LUA_RUNTIME / 'mods', HTTPS / 'include', MBEDTLS / 'include', HTTPS, objects]
     sources = sorted((FRAMEWORK / 'core').glob('*.cpp')) + sorted((FRAMEWORK / 'base').glob('*.cpp'))
     sources += sorted((FRAMEWORK / 'game').glob('*.cpp'))
-    roots = (MBEDTLS / 'cacert.pem').read_bytes()
+    import update_release
+    update = update_release.identity(ROOT, module=name) if update is None else {**update, 'module': name}
+    if extra_root is not None:
+        update['test'] = True
+    roots = (MBEDTLS / 'cacert.pem').read_bytes() + (b'' if extra_root is None else b'\n' + Path(extra_root).read_bytes())
     roots_header = objects / 'https_roots.h'
     roots_text = '#pragma once\nstatic const unsigned char tsuchi_https_roots[] = {' + ','.join(str(b) for b in roots + b'\0') + '};\n'
     if not roots_header.exists() or roots_header.read_text(encoding='utf-8') != roots_text:  # unchanged, what includes it stays current
         roots_header.write_text(roots_text, encoding='utf-8')
+    import own_patch  # here, since build_patch, which it uses, uses this module's helpers
+    own_header = objects / 'own_patch.h'
+    own_text = own_patch.header(objects / 'own-patch-build')
+    if not own_header.exists() or own_header.read_text(encoding='utf-8') != own_text:
+        own_header.write_text(own_text, encoding='utf-8', newline='\n')
+    update_header = objects / 'update_identity.h'
+    update_text = update_release.identity_header(update)
+    if not update_header.exists() or update_header.read_text(encoding='utf-8') != update_text:
+        update_header.write_text(update_text, encoding='utf-8', newline='\n')
     sources += sorted(HTTPS.glob('*.cpp'))
     sources += sorted((FRAMEWORK / 'target').glob('*.cpp')) + sorted((gen / 'framework').glob('*.cpp'))
     built, own_jobs, shared_jobs = [], [], []  # every object compiles on its own, so they compile at once, and link in this order
@@ -388,6 +406,7 @@ def build(out, name='subsdk9', selfcheck=False, native_npdm=None, reuse=False, c
               **({} if other_builds is None else {'game_builds_sha256': other_builds}),
               **identity,
               'patch': patch,
+              'update': {key: update[key] for key in ('version', 'feed', 'public_key', 'test')},
               'sources': [s.relative_to(ROOT).as_posix() if ROOT in s.parents else s.name for s in sources]}
     if native_info:
         report['native_code_access'] = native_info
@@ -405,14 +424,24 @@ def main():
                         help="leave out code access, for a console that runs the game's own main.npdm (a Switch 2)")
     parser.add_argument('--native-hooks-npdm', type=Path,
                         help='stage locally prepared process metadata alongside the standard module')
+    parser.add_argument('--release', metavar='VERSION',
+                        help='build as this release, such as 0.5.0, which looks for newer ones where tools/update_channel.json says')
+    parser.add_argument('--update-feed', help="a test's own list of releases, with --update-key: the build is a test's")
+    parser.add_argument('--update-key', help="the public key a test's releases are signed with, as 128 hexadecimal digits")
+    parser.add_argument('--update-version', help='the release a test build says it is')
+    parser.add_argument('--update-root', type=Path, help="a certificate a test's own server is trusted by, as PEM")
     args = parser.parse_args()
     folder = 'native-module' if args.native_hooks_npdm else 'check-module' if args.selfcheck else 'module'
     if args.stock:
         folder += '-stock'
     slot = args.module_slot if args.module_slot is not None else 1 if args.stock else 9
     try:
-        report = build(args.out or ROOT / 'build' / folder, name='subsdk' + str(slot),
-                       selfcheck=args.selfcheck, native_npdm=args.native_hooks_npdm, code_access=not args.stock)
+        import update_release
+        name = 'subsdk' + str(slot)
+        update = update_release.identity(ROOT, module=name, version=args.release or args.update_version,
+                                         release=args.release is not None, feed=args.update_feed, key=args.update_key)
+        report = build(args.out or ROOT / 'build' / folder, name=name, selfcheck=args.selfcheck, native_npdm=args.native_hooks_npdm,
+                       code_access=not args.stock, update=update, extra_root=args.update_root)
     except (ValueError, OSError) as error:
         parser.exit(1, str(error) + '\n')
     print(f"{report['file']}: {report['bytes']} bytes, {report['memory_bytes']} in memory")

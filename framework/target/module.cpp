@@ -62,6 +62,8 @@ extern "C" unsigned long long tsuchi_libc_ticks(); // script_library.cpp
 #include "ui_mod_list.h"
 #include "ui_mod_page.h"
 #include "packages.h"
+#include "updater.h"
+#include "update_identity.h"
 #include "https_platform.h"
 #include "ui_mod_list_native.h"
 #include "suspend.h"
@@ -217,6 +219,32 @@ static void tell_absent_families() {
         }
 }
 
+// Says in the log what came of the framework writing its own patch.
+static void tell_own_patch(const target::OwnPatch& own, Patch patch) {
+    if (own.what == target::OwnPatch::no_access || own.what == target::OwnPatch::no_patch) return;
+    char line[200] = "";
+    const auto add = [&](const char* text) { copy_text(line + strlen(line), sizeof line - strlen(line), text); };
+    const auto add_number = [&](uint64_t value, bool hex) {
+        char digits[20];
+        int used = 0;
+        do digits[used++] = "0123456789abcdef"[value % (hex ? 16 : 10)], value /= hex ? 16 : 10; while (value && used < 20);
+        size_t at = strlen(line);
+        while (used && at + 1 < sizeof line) line[at++] = digits[--used];
+        line[at] = 0;
+    };
+    if (own.what == target::OwnPatch::applied) {
+        add(patch == Patch::right ? "no patch file was installed, and the framework wrote its own patch: "
+                                  : "the framework wrote its own patch, and it is not the one it expects: ");
+        add_number(own.words, false), add(" instructions on "), add_number(own.mappings, false), add(" pages");
+    } else {
+        add(own.what == target::OwnPatch::clash ? "the framework left its own patch out, because the game's code is changed at +0x"
+                                                : "the framework could not write its own patch: the system refused at +0x");
+        add_number(own.at, true), add(own.what == target::OwnPatch::clash ? ", which holds 0x" : ", result 0x"), add_number(own.found, true);
+        add(", after "), add_number(own.words, false), add(" instructions");
+    }
+    log_line("tsuchi", line);
+}
+
 extern "C" void tsuchi_initialize() {
     status.version = 64;
     status.size = sizeof status;
@@ -241,7 +269,20 @@ extern "C" void tsuchi_initialize() {
     });
     set_allocator({module_allocate, module_release});
     t::bind_functions(status.game_base);
-    const Patch patch = find_patch();
+    Patch patch = find_patch();
+    // No patch file put the patch in the game's code. Where the framework can write that code it writes the patch
+    // itself, here, before anything asks whether the patch is there and long before a site can come into it.
+    bool own_patch = false;
+    if (patch == Patch::missing && t::code_site_count) {
+        const target::OwnPatch own = target::apply_own_patch();
+        if (own.what == target::OwnPatch::applied) patch = find_patch();
+        own_patch = own.what == target::OwnPatch::applied && patch == Patch::right;
+        tell_own_patch(own, patch);
+    }
+    // A newer module beside an older release's patch file: nothing else says why the hooks are off.
+    if (patch == Patch::other)
+        log_line("tsuchi", "the game's code holds the patch of another release of the framework, so the framework's hooks are off: "
+                           "a patch file of that release is still installed. Replace the .pchtxt or .ips files with this release's.");
     // The route replays LDR x9,[x8] after this callback; the original null guard then
     // sees the entry from the same container whose package bytes win in IoStore.
     native_route(t::native_route::package_store_entry, [](NativeFrame& frame) {
@@ -405,10 +446,17 @@ extern "C" void tsuchi_initialize() {
     if (serves(t::family::player_choice)) player_choice_start(self);
     if (serves(t::family::textures)) ui_textures_start();
     if (serves(t::family::icon_textures)) ui_icons_start(self);
+    bool mods_listed = false;
     if (serves(t::family::ui) && ui_native_start(self)) {
         ui_settings_start(self);
         ui_mod_list_start(self);
+        mods_listed = true;
     }
+    if (serves(t::family::sd_card))
+        update_start({update_identity::version, update_identity::module, update_identity::feed, update_identity::asset,
+                  update_identity::has_key ? update_identity::key : nullptr,
+                  mods_listed && serves(t::family::dialog) ? self : nullptr, own_patch, https_platform::unix_seconds,
+                  [](const uint8_t* key, const uint8_t* hash, const uint8_t* signature) { return tsuchi_https_verify_p256(key, hash, signature); }});
     set_log_sink(log_line);
     tell_absent_families();
 #if TSUCHI_SELFCHECK

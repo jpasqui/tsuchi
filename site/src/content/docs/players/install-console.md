@@ -114,6 +114,12 @@ for load failures and save-dependent content.
 
 ## Update
 
+On a Switch, Tsuchi checks about once a day whether a newer version is out. The button beside
+your version on the **Mods** page then reads **How to get** and the version. It doesn't install
+the update on a console, so follow these steps.
+A Switch 2 doesn't check. To stop the daily check, create `settings.json` in
+`atmosphere/contents/0100B7C00933A000/romfs/tsuchi` with `{"update_check": false}` in it.
+
 Close the game, then replace Tsuchi's module and IPS patches with the new archive's copies:
 `subsdk9` on a Switch, `subsdk1` on a Switch 2. On a Switch, replace `main.npdm` too. This also upgrades older installations that
 do not have `main.npdm` yet. Keep one Tsuchi patch set installed. If another mod uses

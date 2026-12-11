@@ -10,7 +10,12 @@ struct UiModListRow {
     bool has_settings = false;
     bool button = false; // a mod's entry on the page: its name shows in the box, and Confirm chooses it
     const char* state_label = nullptr; // selected switch value: On, Off, Restart, or a short failure state
+    const char* beside = nullptr;      // the words beside a button
+    bool inert = false;                // a button that Confirm does not choose, such as one showing progress
+    // The heading the row is under. Rows that follow each other with the same one share a section.
+    const char* section = "Mods";
 };
+constexpr uint32_t kUiModListSections = 4;
 struct UiModListNativeCallbacks {
     uint32_t (*count)();
     bool (*row)(uint32_t index, UiModListRow& row);

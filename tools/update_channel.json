@@ -1,0 +1,5 @@
+{
+  "feed": "https://api.github.com/repos/jpasqui/tsuchi/releases?per_page=5",
+  "asset": "Tsuchi-update.txt",
+  "public_key": null
+}

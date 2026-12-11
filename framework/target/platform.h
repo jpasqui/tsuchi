@@ -25,6 +25,21 @@ bool executable(uint64_t address);
 void debug_output(const char* text, uint64_t length);
 // Installs lazy writable aliases for owned native hooks and code patches.
 void code_memory_start();
+// What came of the framework writing its own patch into the game's code.
+struct OwnPatch {
+    enum What : uint32_t {
+        applied,   // every word is in place
+        no_access, // this build of the framework cannot write the game's code
+        no_patch,  // the table has no patch for this build of the game
+        clash,     // a word is not what the game ships: `at` is where, `found` what is there. Nothing was written
+        failed,    // the system refused: `at` is the word it stopped at, `found` the system's result
+    } what;
+    uint32_t words, mappings; // written, and the pages mapped to write them
+    uint32_t at, found;
+};
+// Writes the patch a patch file would have applied, for the selected build. Only for a game with no patch in it,
+// and only before the framework publishes its status: until then no site comes into the framework.
+OwnPatch apply_own_patch();
 // Where this process's heap region, alias region and ASLR region start, as the system says. False when it won't.
 bool process_regions(uint64_t heap_alias_aslr[3]);
 

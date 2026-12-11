@@ -1,8 +1,10 @@
-"""Package the production modules with the matching emulator and console patches of each build.
+"""Package the production modules with the console patches of each build.
 
 Two builds of the same source go in. The one with code access goes to the emulators and to a Switch 1 running
 Atmosphere, each with Tsuchi's generated main.npdm. The one without it (build_module.py --stock) goes to a Switch 2
 running kaiHEN, where the system checks main.npdm's signature and the game's own is always used.
+In an emulator the module writes its own patch, so an update it downloads needs no patch file: an emulator's
+folder holds the patch files' names with nothing in them, and the release's number.
 The archive contains only framework binaries, install instructions, third-party notices, and hashes.
 It is a candidate until the repository's release qualification is complete.
 """
@@ -27,6 +29,13 @@ ATMOSPHERE, KAIHEN = 'console/atmosphere/', 'console/kaihen/'
 # loader loaded subsdk0, subsdk1 and so on and stopped at the first that was missing, so a subsdk9 never loaded
 # and a subsdk1 did (2026-11-17).
 STOCK_FILE = 'exefs/subsdk1'
+# What an emulator's folder has under each patch file's name. Unpacked over an older release it replaces that
+# release's patch, which the emulator would otherwise still apply under a module that expects its own.
+NO_PATCH = (b'// Tsuchi writes its own patch as the game starts. This file is empty on purpose:\n'
+            b'// it replaces the patch file that older versions of Tsuchi installed.\n')
+# The release an emulator's folder holds. A newer copy that an update wrote to the SD card loads in place of the
+# folder's module, and reads this to know when the folder has caught up with it.
+MARKER = 'romfs/tsuchi/release.json'
 
 
 def digest(data):
@@ -164,8 +173,8 @@ def install_guide(source, module):
 def places(builds, module_file):
     """Each file of a release by its path: (what it holds, the build it is for).
 
-    What it holds is 'module', 'stock' (the module without code access), 'npdm', 'pchtxt' or 'ips'. Builds that
-    share a program ID share its folders, and their files there are the same bytes.
+    What it holds is 'module', 'stock' (the module without code access), 'npdm', 'no_patch', 'marker' or 'ips'.
+    Builds that share a program ID share its folders, and their files there are the same bytes.
     """
     import build_patch
     import process_metadata
@@ -178,7 +187,8 @@ def places(builds, module_file):
         emulator = process_metadata.profile(program)[0] + '/Tsuchi/'
         out[emulator + module_file] = ('module', each)
         out[emulator + 'exefs/main.npdm'] = ('npdm', each)
-        out[emulator + text_name] = ('pchtxt', each)
+        out[emulator + text_name] = ('no_patch', each)
+        out[emulator + MARKER] = ('marker', each)
         # Atmosphere loads a replacement main.npdm, so a Switch 1 gets code access as an emulator does.
         if process_metadata.switch1(program):
             out[ATMOSPHERE + 'contents/' + title + '/' + module_file] = ('module', each)
@@ -230,6 +240,24 @@ def reject_private_paths(out):
             raise ValueError('Release member contains a private path: ' + name)
 
 
+def module_release(report):
+    """The release a module was built as. Its update channel is the repository's, or it has none."""
+    import update_release
+    update = report.get('update')
+    if update is None:  # a build from before a module knew its release
+        return schema_identity.release_version(ROOT) or '0.0.0'
+    if not isinstance(update, dict) or update.get('test') is not False:
+        raise ValueError("A test's build of the update channel cannot be released")
+    version = update.get('version')
+    if not isinstance(version, str) or not re.fullmatch(update_release.VERSION, version):
+        raise ValueError('The production build does not name the release it is')
+    if update.get('feed') or update.get('public_key'):
+        known = update_release.channel(ROOT)
+        if not known['public_key'] or (update.get('feed'), update.get('public_key')) != (known['feed'], known['public_key']):
+            raise ValueError('The production build looks for updates somewhere ' + update_release.CHANNEL + ' does not name')
+    return version
+
+
 def production_report(folder):
     folder = Path(folder)
     report = json.loads((folder / 'report.json').read_text(encoding='utf-8'))
@@ -264,13 +292,15 @@ def members(folder, stock=None):
     if not (folder / module_file).is_file() or not isinstance(patch, dict) or \
             patch.get('files') != patch_files or patch.get('hash') != patch_hash:
         raise ValueError('Production module and patch identity disagree')
+    module_version = module_release(report)
+    marker = (json.dumps({'version': module_version}) + '\n').encode('utf-8')
     module, elf_hash = validate_module(folder, report)
     # The module without code access: the same source, table, schema, patch and slot, without the code-write backend.
     if not (stock / 'report.json').is_file():
         raise ValueError('The release needs the build without code access (build_module.py --stock) in ' + str(stock))
     stock_report = production_report(stock)
     if any(stock_report.get(key) != report.get(key) for key in
-           ('game_table_sha256', 'game_builds_sha256', 'patch', *identity)):
+           ('game_table_sha256', 'game_builds_sha256', 'patch', 'update', *identity)):
         raise ValueError('The build without code access differs from the production build in its source')
     if stock_report.get('file') != STOCK_FILE:
         raise ValueError('The build without code access must be ' + STOCK_FILE + ' (build_module.py --stock)')
@@ -291,7 +321,8 @@ def members(folder, stock=None):
             if pchtxt != build_patch.pchtxt(each, changed).encode('ascii') or ips != build_patch.ips(changed):
                 raise ValueError('Patch bytes differ from the production game table')
             program = each['constants']['program_id']
-            data = dict(module=module, stock=stock_module, npdm=process_metadata.generate(program), pchtxt=pchtxt, ips=ips)
+            data = dict(module=module, stock=stock_module, npdm=process_metadata.generate(program), no_patch=NO_PATCH,
+                        marker=marker, ips=ips)
             for name, (kind, build) in layout.items():
                 if build is each:
                     out[name] = data[kind]
@@ -306,7 +337,7 @@ def members(folder, stock=None):
     out['THIRD-PARTY-NOTICES.txt'] = (ROOT / 'tools/Tsuchi-ThirdPartyNotices.txt').read_bytes()
     release = schema_identity.release_version(ROOT)
     named = {} if release is None else dict(release_version=release)
-    out['release.json'] = (json.dumps(dict(format=1, **named, game_version=version,
+    out['release.json'] = (json.dumps(dict(format=1, **named, module_version=module_version, game_version=version,
         game_build_id=build_id, builds=listed, module_file=module_file, module_sha256=digest(module), elf_sha256=elf_hash,
         stock_module_file=STOCK_FILE, stock_module_sha256=digest(stock_module), stock_elf_sha256=stock_elf_hash,
         game_table_sha256=digest(table_bytes), patch_hash=patch_hash, selfcheck=False,

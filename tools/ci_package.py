@@ -10,10 +10,12 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RECEIPT = 'provenance.json'
 CHECKSUMS = 'SHA256SUMS'
+KEY_VARIABLE = 'TSUCHI_UPDATE_KEY'
 
 
 def digest(path):
@@ -107,11 +109,21 @@ def checked_archive(result, expected):
     return {'bytes': expected.stat().st_size, 'sha256': actual}
 
 
+def update_download(root, tag):
+    """The name of the file a copy of Tsuchi downloads to update itself to this tag's release, or None: only a
+    tagged release has one, and only when tools/update_channel.json names the key that copies believe."""
+    import update_release
+    if tag is None or not update_release.channel(root)['public_key']:
+        return None
+    return update_release.payload_name(tag[1:])
+
+
 def package(root=ROOT, module='build/module', out='build/ci/candidate', build=False, tag=None):
     import build_module
     import package_release
     import package_sdk
     import schema_identity
+    import update_release
     root = Path(root).resolve()
     source = source_identity(root)
     release = release_identity(root, tag)
@@ -125,7 +137,9 @@ def package(root=ROOT, module='build/module', out='build/ci/candidate', build=Fa
     stock = package_release.stock_folder(module)  # the module without code access, for a Switch 2
     archives = [schema_identity.archive_path(root, out / ('Tsuchi-' + release['release_version'] + '.zip'), release['prerelease']),
                 schema_identity.archive_path(root, out / ('Tsuchi-SDK-' + release['release_version'] + '.zip'), release['prerelease'])]
-    expected_names = {path.name for path in archives} | {RECEIPT, CHECKSUMS, 'LICENSE', 'THIRD-PARTY-NOTICES.txt'}
+    download = update_download(root, tag)
+    expected_names = {path.name for path in archives} | {RECEIPT, CHECKSUMS, 'LICENSE', 'THIRD-PARTY-NOTICES.txt'} | \
+        ({download} if download else set())
     out.mkdir(parents=True, exist_ok=True)
     if any(path.name not in expected_names or not path.is_file() or path.is_symlink() for path in out.iterdir()):
         raise ValueError('Candidate output contains files from another candidate; use an empty output directory')
@@ -136,9 +150,12 @@ def package(root=ROOT, module='build/module', out='build/ci/candidate', build=Fa
         # Build all shared third-party/runtime objects fresh once for this commit and link both subsdk9 and subsdk1 against them.
         common = module.parent / '.candidate-common-obj'
         shutil.rmtree(common, ignore_errors=True)
+        # A tagged build is that release, and looks for newer ones where the repository's channel says.
+        update = None if tag is None else update_release.identity(root, version=tag[1:], release=True)
         try:
-            build_module.build(module, common_objects=common)
-            build_module.build(stock, name=package_release.STOCK_FILE.split('/')[1], code_access=False, common_objects=common)
+            build_module.build(module, common_objects=common, update=update)
+            build_module.build(stock, name=package_release.STOCK_FILE.split('/')[1], code_access=False, common_objects=common,
+                               update=update)
         finally:
             shutil.rmtree(common, ignore_errors=True)
     if source_identity(root) != source:
@@ -148,6 +165,12 @@ def package(root=ROOT, module='build/module', out='build/ci/candidate', build=Fa
         package_release.package(module, archives[0], prerelease=release['prerelease'], stock=stock), archives[0])
     files[archives[1].name] = checked_archive(
         package_sdk.package(archives[1], root=root, prerelease=release['prerelease']), archives[1])
+    if download:
+        version, data, _ = update_release.from_archive(archives[0])
+        if version != tag[1:]:
+            raise ValueError('The module was built as ' + version + ', not as the release the tag names')
+        (out / download).write_bytes(data)
+        files[download] = {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
     for name, path in (('LICENSE', root / 'LICENSE'),
                        ('THIRD-PARTY-NOTICES.txt', root / 'tools/Tsuchi-ThirdPartyNotices.txt')):
         if not path.is_file() or path.is_symlink():
@@ -209,9 +232,10 @@ def verify(root, folder, tag, notes=None):
     if receipt.get('schema_inputs') != schema_inputs:
         raise ValueError('Candidate schema hashes differ from the checked-out source')
     suffix = '-prerelease' if release['prerelease'] else ''
-    expected_payload = {'Tsuchi-' + release['release_version'] + suffix + '.zip',
-                        'Tsuchi-SDK-' + release['release_version'] + suffix + '.zip',
-                        'LICENSE', 'THIRD-PARTY-NOTICES.txt'}
+    archive = 'Tsuchi-' + release['release_version'] + suffix + '.zip'
+    download = update_download(root, tag)
+    expected_payload = {archive, 'Tsuchi-SDK-' + release['release_version'] + suffix + '.zip',
+                        'LICENSE', 'THIRD-PARTY-NOTICES.txt'} | ({download} if download else set())
     files = receipt.get('files')
     if not isinstance(files, dict) or set(files) != expected_payload:
         raise ValueError('Candidate payload inventory differs from the expected archives and notices')
@@ -238,6 +262,11 @@ def verify(root, folder, tag, notes=None):
     expected_sums = ''.join(value + '  ' + name + '\n' for name, value in sorted(checksums.items()))
     if (folder / CHECKSUMS).read_text(encoding='utf-8') != expected_sums:
         raise ValueError('SHA256SUMS differs from the verified candidate files')
+    if download:
+        import update_release
+        version, data, _ = update_release.from_archive(folder / archive)
+        if version != tag[1:] or data != (folder / download).read_bytes():
+            raise ValueError("The update's download is not the module and metadata of this release's archive")
     builds = receipt.get('game_builds')
     if not isinstance(builds, list) or not builds or any(
             not isinstance(build, dict) or set(build) != {'key', 'version', 'build_id', 'program_id'} or
@@ -263,6 +292,36 @@ def verify(root, folder, tag, notes=None):
     return receipt
 
 
+def sign_update(root, folder, tag, key):
+    """Signs a verified candidate's update with the release key (PEM text) and puts the signed file in the folder.
+    Returns its name, or None when the repository names no key and a release has no update to sign."""
+    import update_release
+    root = Path(root).resolve()
+    folder = output_path(root, folder)
+    known = update_release.channel(root)
+    if not known['public_key']:
+        return None
+    receipt = verify(root, folder, tag)
+    if not key or not key.strip():
+        raise ValueError('This release has an update to sign: give the release key in ' + KEY_VARIABLE)
+    archive = 'Tsuchi-' + receipt['release_version'] + ('-prerelease' if receipt['prerelease'] else '') + '.zip'
+    _, data, body = update_release.from_archive(folder / archive)
+    with tempfile.TemporaryDirectory(prefix='tsuchi-release-key-') as work:
+        private = Path(work) / 'key.pem'
+        private.touch(mode=0o600)
+        private.write_text(key.strip() + '\n', encoding='ascii')
+        try:
+            text = update_release.signed(body, private)
+        except (subprocess.CalledProcessError, UnicodeError) as error:
+            raise ValueError('The release key could not sign: it must be a P-256 private key as PEM') from error
+        finally:
+            private.write_bytes(b'')
+    # The key is the one whose public half copies of Tsuchi hold, or they would refuse the release.
+    update_release.check(text, data, known['public_key'])
+    (folder / known['asset']).write_bytes(text)
+    return known['asset']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--module', default='build/module',
@@ -272,9 +331,15 @@ def main():
     parser.add_argument('--tag', help='version tag for a draft release')
     parser.add_argument('--verify', help='verify a downloaded candidate using only the Python standard library')
     parser.add_argument('--notes', help='write verified release notes inside build/, outside the candidate folder')
+    parser.add_argument('--sign-update', metavar='FOLDER',
+                        help="verify a candidate, then sign its update with the release key in " + KEY_VARIABLE +
+                             '; does nothing when tools/update_channel.json names no key')
     args = parser.parse_args()
     try:
-        if args.verify:
+        if args.sign_update:
+            import os
+            print(json.dumps({'signed': sign_update(ROOT, args.sign_update, args.tag, os.environ.get(KEY_VARIABLE))}))
+        elif args.verify:
             receipt = verify(ROOT, args.verify, args.tag, args.notes)
             print(json.dumps({'source_commit': receipt['source']['commit'], 'tag': receipt['tag'],
                               'prerelease': receipt['prerelease']}, sort_keys=True))

@@ -15,7 +15,7 @@ menus. The player chooses it like the game's own entries, and your mod receives
 | --- | --- | --- |
 | `title` | The title screen's menu, with **Story** and **Dandori Battle**. | Three from mods, after Tsuchi's own **Mods** entry. The description shows under the menu. |
 | `title_options` | The menu that **+** opens on the title screen. | Two from mods. It shows no description. |
-| `mods` | The Mods page. | One for each mod, as a button under the list of mods. It shows no description. |
+| `mods` | The Mods page. | One for each mod, as a button above the list of mods. The description shows beside the button. |
 
 `hold_menu_entry` returns `capacity` when the menu has no room, and `unsupported` on a build of the
 game that Tsuchi has no adapter for.
@@ -79,14 +79,16 @@ it.
 Tsuchi lists the installed mods on the Mods page. Players open it with **Mods** on the title screen,
 or as the **Mods** tab of **Settings**. See [Manage mods](/players/mod-list/).
 
-A mod can add one entry to it, as a button under the list. Use it for a page of your own that belongs
-with the mods, such as a browser for more of them. The button shows the next time the page opens.
+A mod can add one entry to it, as a button above the list, under the **Tsuchi** heading. Use it for a
+page of your own that belongs with the mods, such as a browser for more of them. The description shows
+beside the button and says what the button is for, so keep it to a few words: the page cuts it after 32
+characters. The button shows the next time the page opens.
 
 <Tabs syncKey="language">
 <TabItem label="Lua">
 
 ```lua title="main.lua"
-assert(ui.hold_menu_entry("mods", "browse", "Browse mods", ""))
+assert(ui.hold_menu_entry("mods", "browse", "Browse mods", "Find new mods"))
 
 ui.on_entry_chosen(function(event)
     if event.menu == "mods" and event.entry == "browse" then
@@ -99,7 +101,7 @@ end)
 <TabItem label="JavaScript">
 
 ```javascript title="main.js"
-ui.hold_menu_entry("mods", "browse", "Browse mods", "");
+ui.hold_menu_entry("mods", "browse", "Browse mods", "Find new mods");
 
 ui.on("entry_chosen", (event) => {
     if (event.menu === "mods" && event.entry === "browse") print("Browse mods was chosen");
