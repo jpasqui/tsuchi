@@ -34,6 +34,7 @@
 #include "platform.h"
 #include "presenter.h"
 #include "rhi_optimizations.h"
+#include "performance_settings.h"
 #include "reflect.h"
 #include "reflection.h"
 #include "registry.h"
@@ -218,8 +219,33 @@ static void tell_absent_families() {
         }
 }
 
-// Defer eager boot-time shader archive preloading to first use.
-static bool skip_preload_shader_map(void*, int32_t, void*) { return false; }
+// DT_INIT precedes the game's RomFS mount. The first shader request on the main
+// thread can read the file before the first engine frame. Workers only consume
+// the published decision and otherwise use the original preload.
+static StartupPerformance performance;
+static bool performance_ready = false;
+static bool performance_reading = false;
+static uint64_t startup_thread = 0;
+static decltype(t::slot::shader_archive_preload_map)::Function next_preload = nullptr;
+
+static bool read_performance() {
+    if (__atomic_load_n(&performance_ready, __ATOMIC_ACQUIRE)) return true;
+    if (__atomic_exchange_n(&performance_reading, true, __ATOMIC_ACQUIRE)) return false;
+    if (!performance.read()) {
+        __atomic_store_n(&performance_reading, false, __ATOMIC_RELEASE);
+        return false;
+    }
+    rhi_optimizations_enable(performance.gpu_optimizations);
+    __atomic_store_n(&performance_ready, true, __ATOMIC_RELEASE);
+    return true;
+}
+
+static bool preload_shader_map(void* archive, int32_t index, void* events) {
+    if ((__atomic_load_n(&performance_ready, __ATOMIC_ACQUIRE) ||
+         (current_thread_token() == startup_thread && read_performance())) && performance.fast_boot)
+        return false;
+    return next_preload(archive, index, events);
+}
 
 extern "C" void tsuchi_initialize() {
     status.version = 64;
@@ -361,10 +387,9 @@ extern "C" void tsuchi_initialize() {
     tsuchi_previous_tick = reinterpret_cast<uint64_t>(original);
     status.tick_was_stock = hook_entry_was_stock(tick_entry);
     if (t::present(t::slot::shader_archive_preload_map.table)) {
-        using PreloadShaderMap = decltype(t::slot::shader_archive_preload_map)::Function;
-        PreloadShaderMap next_preload = nullptr;
+        startup_thread = current_thread_token();
         uint64_t preload_id = 0;
-        hook_slot(self, t::slot::shader_archive_preload_map, &skip_preload_shader_map, &next_preload, kHookNeedsStock | kHookFast, &preload_id);
+        hook_slot(self, t::slot::shader_archive_preload_map, &preload_shader_map, &next_preload, kHookNeedsStock | kHookFast, &preload_id);
     }
     if (serves(t::family::rhi_optimizations)) rhi_optimizations_start(self);
     if (serves(t::family::presenter)) presenter_start(self, [] { return uint64_t(tsuchi_libc_ticks()); }, [](uint32_t us) {
@@ -467,7 +492,7 @@ static constexpr ConsoleDefault kFastLoadDefaults[] = {
 };
 
 static void apply_console_defaults() {
-    if (!serves(t::family::console_variables)) return;
+    if (!performance.fast_loading || !serves(t::family::console_variables)) return;
     static bool load_applied = false;
     if (!load_applied)
         load_applied = console_variables_apply_defaults(kFastLoadDefaults, uint32_t(sizeof kFastLoadDefaults / sizeof kFastLoadDefaults[0]));
@@ -479,7 +504,16 @@ extern "C" void tsuchi_target_frame(float seconds) {
     status.last_seconds = seconds;
     // The presenter says whether the world steps in this frame; a picture is told as the engine draws it.
     const bool step = presenter_frame(seconds);
-    apply_console_defaults();
+    if (read_performance()) {
+        static bool reported = false;
+        if (!reported) {
+            reported = true;
+            log_line("tsuchi", performance.fast_boot ? "fast_boot on" : "fast_boot off");
+            log_line("tsuchi", performance.fast_loading ? "fast_loading on" : "fast_loading off");
+            log_line("tsuchi", performance.gpu_optimizations ? "gpu_optimizations requested" : "gpu_optimizations off");
+        }
+        apply_console_defaults();
+    }
     frame_begin();
     if (step) frame_step();
     if (!presenter_draws()) frame_picture(1.0f, seconds);

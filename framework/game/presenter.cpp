@@ -14,6 +14,7 @@
 #include "mods.h"
 #include "native_routes.h"
 #include "objects.h"
+#include "performance_settings.h"
 #include "presenter_effects.h"
 #include "presenter_logic.h"
 #include "presenter_markers.h"
@@ -33,7 +34,6 @@ using namespace presenter;
 uint64_t (*input_after)(uint32_t, uint64_t, bool) = nullptr;
 bool sampling_input = false;
 
-constexpr const char* kSettingsFile = "rom:/tsuchi/settings.json";
 
 // What the framework's settings ask for.
 uint32_t wanted = 30, configured_limit = 30, requested_limit = 30;
@@ -822,7 +822,7 @@ static void default_settings() {
 static void read_settings(bool only_changed) {
     char* data = nullptr;
     uint64_t size = 0;
-    const TSUCHI_Result read = game::read_whole_file(kSettingsFile, data, size);
+    const TSUCHI_Result read = game::read_whole_file(kFrameworkSettingsFile, data, size);
     if (read != TSUCHI_OK) {
         if (read == TSUCHI_NOT_FOUND && settings_present) default_settings(), select_policy(), settings_present = false;
         return;
@@ -868,7 +868,12 @@ static void read_settings(bool only_changed) {
             else note("settings.json: test_pause_world is the start of a world's name");
         }
         if (const Json* listed = root->find("test_parts")) parts = parts_of(listed);
-        if (const Json* even = root->find("test_even_pictures")) {
+        // Keep the old diagnostic spelling for existing profiling setups.
+        if (root->find("frame_pacing")) {
+            even_pictures = performance_switch(*root, "frame_pacing");
+            if (root->find("frame_pacing")->kind != Json::Kind::boolean)
+                note("settings.json: frame_pacing is true or false");
+        } else if (const Json* even = root->find("test_even_pictures")) {
             if (even->kind == Json::Kind::boolean) even_pictures = even->boolean;
             else note("settings.json: test_even_pictures is true or false");
         }
