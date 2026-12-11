@@ -5,7 +5,6 @@
 #include <stdint.h>
 
 #include "tsuchi/core.h"
-#include "registry.h"
 
 namespace tsuchi {
 
@@ -31,6 +30,8 @@ struct PresentedMoment {
     uint64_t frame;
     uint32_t parts;
 };
+
+void lock_wait(uint32_t& tries);
 
 struct PresenterLock {
     int held = 0;
