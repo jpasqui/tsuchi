@@ -56,12 +56,12 @@ boolean; for example:
 `vsync: true` waits for the screen's refresh, so a 120 limit still shows 60 frames
 a second on a 60 Hz screen. `false` drops that wait, and the frame limit still
 applies. Without `vsync`, the game's own setting is kept, and removing `vsync` gives
-back the game's latest setting. Eden's own VSync and engine-speed limit are separate
-and can cap the result. Turn both off in Eden when testing rates above 60. The
+back the game's latest setting. Lichii's own VSync and engine-speed limit are separate
+and can cap the result. Turn both off in Lichii when testing rates above 60. The
 requested frame limit is a ceiling; the scene and machine determine the measured rate.
-Restart the game after changing the file. Tsuchi reads it again once a second,
-but Eden does not let the file be replaced while the game runs, so changes during play
-have only been tested on the host. Deleting the file goes back to 30 and the game's
+Restart the game after editing the file. Tsuchi checks the presentation settings once
+a second, but an emulator may keep the original RomFS file open during play.
+Deleting the file goes back to 30 and the game's
 VSync setting. With logging on, the log gives the requested limit, the requested and
 actual VSync, and the measured frames and renderer calls a second. Those counts are
 not the screen's own refreshes.

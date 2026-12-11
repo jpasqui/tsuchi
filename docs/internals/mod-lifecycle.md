@@ -46,5 +46,5 @@ room on the same stack.
 
 ## The development folder
 
-The folder on the SD card turns this feature on. A setting can't: `settings.json` is in RomFS, as
-the installed mods are, and Eden wouldn't let it be changed while the game ran.
+The folder on the SD card turns this feature on. The installed mods and `settings.json`
+are in RomFS, which can stay locked while the game runs.

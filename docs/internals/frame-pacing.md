@@ -15,7 +15,7 @@ the game overwrites before reading it.
 
 ## Raising the frame limit isn't enough
 
-The game starts with `rhi.SyncInterval` at 2. On Eden, it stayed at 30 with the fixed rate off and
+The game starts with `rhi.SyncInterval` at 2. In an emulator test, it stayed at 30 with the fixed rate off and
 the limit at 60, and reached 60 only when the interval was 1.
 
 NVN also checks `r.VSync`: with VSync on, interval 0 still waits for one refresh. Set the limit,
@@ -25,7 +25,7 @@ interval and VSync together, as `presenter.cpp` does.
 
 The clock rounds a frame close to a multiple of 1/120 s, so that pictures fall at even points
 between steps. It then pays back the difference a little each frame. That looks unnecessary, but
-Eden's "60" was really 59.5 frames a second, and without the payback the world ran 0.8% slow.
+the measured rate at a 60 FPS cap was 59.5 frames a second, and without the payback the world ran 0.8% slow.
 
 ## What new code and ports must handle
 
