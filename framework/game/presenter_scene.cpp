@@ -610,7 +610,8 @@ bool native_pose(uint64_t part, uint64_t given, NativePose& out) {
     out.owner_weak = master ? out.master : out.part_weak;
     if (!game::read(owner + t::skinned_pose::read_index, out.read_index) || out.read_index < 0 || out.read_index > 1 ||
         given != owner + t::skinned_pose::arrays + uint64_t(out.read_index) * sizeof(PoseArray) ||
-        !(out.array.data = own_data(given)) || !game::read(given + 8, out.array.count) || !game::read(given + 12, out.array.room) ||
+        !(out.array.data = own_data(given)) || !game::read(given + t::array::count, out.array.count) ||
+        !game::read(given + t::array::max, out.array.room) ||
         out.array.count <= 0 || out.array.room < out.array.count ||
         !game::read(owner + t::skinned_pose::revision, out.revision)) return false;
     return game::from_weak_value(out.part_weak) == part && (owner == part || game::from_weak_value(out.owner_weak) == owner);
