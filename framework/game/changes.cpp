@@ -135,19 +135,22 @@ struct PlacementEdit {
     bool active;
 };
 
-struct TextOverrideRec {
+// Both backends store one replacement per mod and target. Batches from that
+// mod share it, so retain the application order until the last one leaves.
+struct PersistentOverride {
     uint64_t batch_id;
     TSUCHI_Mod* mod;
-    Text space;
-    Text key;
-};
+    uint64_t table; // zero for localized text
+    // Borrowed from the batch JSON until withdrawal, including across world changes.
+    const char* group; // row or namespace
+    const char* key;   // field path or text key
+    const Json* value;
 
-struct TableOverrideRec {
-    uint64_t batch_id;
-    TSUCHI_Mod* mod;
-    uint64_t table; // asset handle
-    Text row;
-    Text path;
+    bool matches(const PersistentOverride& other) const {
+        if (mod != other.mod || table != other.table) return false;
+        if (table) return same_ci(group, other.group) && same_ci(key, other.key);
+        return !strcmp(group, other.group) && !strcmp(key, other.key);
+    }
 };
 
 struct Batch {
@@ -171,8 +174,7 @@ List<CreatedActor> created_actors;
 List<HiddenActor> hidden_actors;
 List<AttachedComponent> attached_components;
 List<PlacementEdit> placement_edits;
-List<TextOverrideRec> text_overrides;
-List<TableOverrideRec> table_overrides;
+List<PersistentOverride> overrides;
 
 uint64_t next_batch_id = 1;
 uint64_t world_now = 0;
@@ -1117,6 +1119,27 @@ bool apply_placement_change(Batch& batch, const Json& change, uint64_t world) {
 
 // ---- DataTable & Text targets ----------------------------------------------------------------------
 
+TSUCHI_Result write_override(const PersistentOverride& edit) {
+    const Json& f = *edit.value;
+    if (!edit.table) return host.text->override(edit.mod, edit.group, edit.key, f.text);
+    const TSUCHI_Object asset{edit.table};
+    if (f.kind == Json::Kind::text)
+        return host.datatable->override_text(edit.mod, asset, edit.group, edit.key, f.text);
+    if (f.kind != Json::Kind::boolean && f.kind != Json::Kind::number) return TSUCHI_UNSUPPORTED;
+    TSUCHI_Value val{};
+    if (f.kind == Json::Kind::boolean) { val.kind = TSUCHI_VALUE_BOOLEAN; val.as.boolean = f.boolean; }
+    else if (f.whole) { val.kind = TSUCHI_VALUE_INTEGER; val.as.integer = f.integer; }
+    else { val.kind = TSUCHI_VALUE_NUMBER; val.as.number = f.number; }
+    return host.datatable->override(edit.mod, asset, edit.group, edit.key, &val);
+}
+
+TSUCHI_Result push_override(PersistentOverride edit) {
+    if (!overrides.add(edit)) return TSUCHI_NO_MEMORY;
+    const auto result = write_override(edit);
+    if (result != TSUCHI_OK) --overrides.count;
+    return result;
+}
+
 bool apply_table_set(Batch& batch, const Json& target, const Json& set, const Json* from_row) {
     const char* table_path = target.find("table")->text;
     const char* row_name = target.find("row")->text;
@@ -1141,27 +1164,9 @@ bool apply_table_set(Batch& batch, const Json& target, const Json& set, const Js
         }
     }
     for (const Json* f = set.first; f; f = f->next) {
-        TSUCHI_Result r = TSUCHI_UNSUPPORTED;
-        if (f->kind == Json::Kind::text) {
-            r = host.datatable->override_text(batch.mod, asset, row_name, f->name, f->text);
-        } else if (f->kind == Json::Kind::boolean || f->kind == Json::Kind::number) {
-            TSUCHI_Value val{};
-            if (f->kind == Json::Kind::boolean) { val.kind = TSUCHI_VALUE_BOOLEAN; val.as.boolean = f->boolean; }
-            else if (f->whole) { val.kind = TSUCHI_VALUE_INTEGER; val.as.integer = f->integer; }
-            else { val.kind = TSUCHI_VALUE_NUMBER; val.as.number = f->number; }
-            r = host.datatable->override(batch.mod, asset, row_name, f->name, &val);
-        }
-        if (r == TSUCHI_OK) {
-            TableOverrideRec rec{};
-            rec.batch_id = batch.id;
-            rec.mod = batch.mod;
-            rec.table = asset.id;
-            if (rec.row.set(row_name) && rec.path.set(f->name) && table_overrides.add(rec)) {
-            } else {
-                rec.row.clear();
-                rec.path.clear();
-            }
-        } else if (r == TSUCHI_NOT_FOUND) {
+        const auto r = push_override({batch.id, batch.mod, asset.id, row_name, f->name, f});
+        if (r == TSUCHI_OK) continue;
+        if (r == TSUCHI_NOT_FOUND) {
             ++batch.skipped;
         } else {
             set_error(batch, "could not override DataTable field");
@@ -1182,19 +1187,10 @@ bool apply_text_change(Batch& batch, const Json& change) {
         val = (set && set->kind == Json::Kind::text) ? set : (set ? set->find("value") : nullptr);
     }
     if (!val || !host.text) { ++batch.failed; return false; }
-    const TSUCHI_Result r = host.text->override(batch.mod, space, key, val->text);
-    if (r != TSUCHI_OK) {
+    if (push_override({batch.id, batch.mod, 0, space, key, val}) != TSUCHI_OK) {
         set_error(batch, "text override refused");
         ++batch.failed;
         return false;
-    }
-    TextOverrideRec rec{};
-    rec.batch_id = batch.id;
-    rec.mod = batch.mod;
-    if (rec.space.set(space) && rec.key.set(key) && text_overrides.add(rec)) {
-    } else {
-        rec.space.clear();
-        rec.key.clear();
     }
     ++batch.applied;
     return true;
@@ -1516,26 +1512,19 @@ void withdraw_world_records_for(uint64_t batch_id) {
 }
 
 void withdraw_persistent_records_for(uint64_t batch_id) {
-    for (uint32_t i = text_overrides.count; i-- > 0;) {
-        if (text_overrides[i].batch_id != batch_id) continue;
-        TextOverrideRec rec = text_overrides[i];
-        text_overrides[i].space = Text{};
-        text_overrides[i].key = Text{};
-        text_overrides.remove(&text_overrides[i]);
-        if (host.text && mod_usable(rec.mod)) host.text->restore(rec.mod, rec.space.get(), rec.key.get());
-        rec.space.clear();
-        rec.key.clear();
-    }
-    for (uint32_t i = table_overrides.count; i-- > 0;) {
-        if (table_overrides[i].batch_id != batch_id) continue;
-        TableOverrideRec rec = table_overrides[i];
-        table_overrides[i].row = Text{};
-        table_overrides[i].path = Text{};
-        table_overrides.remove(&table_overrides[i]);
-        if (host.datatable && mod_usable(rec.mod))
-            host.datatable->restore(rec.mod, TSUCHI_Object{rec.table}, rec.row.get(), rec.path.get());
-        rec.row.clear();
-        rec.path.clear();
+    for (uint32_t i = overrides.count; i-- > 0;) {
+        if (overrides[i].batch_id != batch_id) continue;
+        const PersistentOverride rec = overrides[i];
+        // List::remove swaps in the last item, which would change the winning batch.
+        for (uint32_t j = i + 1; j < overrides.count; ++j) overrides[j - 1] = overrides[j];
+        --overrides.count;
+        if (!mod_usable(rec.mod) || (rec.table ? !host.datatable : !host.text)) continue;
+        uint32_t next = overrides.count;
+        while (next && !rec.matches(overrides[next - 1])) --next;
+        if (next > i) continue; // a newer batch is still in force
+        if (next) write_override(overrides[next - 1]);
+        else if (rec.table) host.datatable->restore(rec.mod, TSUCHI_Object{rec.table}, rec.group, rec.key);
+        else host.text->restore(rec.mod, rec.group, rec.key);
     }
 }
 

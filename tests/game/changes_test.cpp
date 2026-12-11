@@ -138,6 +138,11 @@ TSUCHI_Result stub_text_restore(TSUCHI_Mod*, const char* space, const char* key)
 
 TSUCHI_Result stub_dt_override(TSUCHI_Mod*, TSUCHI_Object table, const char* row, const char* path, const TSUCHI_Value* val) {
     double n = val->kind == TSUCHI_VALUE_INTEGER ? double(val->as.integer) : val->as.number;
+    for (auto& field : table_store)
+        if (field.table == table.id && field.row == row && field.path == path) {
+            field.num = n;
+            return TSUCHI_OK;
+        }
     table_store.push_back({table.id, row, path, "", n, false});
     return TSUCHI_OK;
 }
@@ -1001,6 +1006,20 @@ int main() {
         CHECK(text_store.size() == 1 && text_store[0].value == "Live Edited");
         CHECK(table_store.size() == 1 && table_store[0].num == 42.0);
 
+        const char* newer = R"({"change":[{"target":{"text":"UI_Main","key":"Title"},"set":"Second"},
+            {"target":{"table":"/Game/Mods/test/DT_Test.DT_Test","row":"RowA"},"set":{"Power":72}}]})";
+        const char* newest = R"({"change":[{"target":{"text":"UI_Main","key":"Title"},"set":"Third"},
+            {"target":{"table":"/Game/Mods/test/DT_Test.DT_Test","row":"RowA"},"set":{"Power":87}}]})";
+        TSUCHI_ChangeSet middle{}, top{};
+        CHECK(svc->apply(mod_a, newer, true, &middle) == TSUCHI_OK);
+        CHECK(svc->apply(mod_a, newest, true, &top) == TSUCHI_OK);
+        CHECK(svc->withdraw(mod_a, middle) == TSUCHI_OK);
+        CHECK(text_store.size() == 1 && text_store[0].value == "Third");
+        CHECK(table_store.size() == 1 && table_store[0].num == 87.0);
+        CHECK(svc->withdraw(mod_a, top) == TSUCHI_OK);
+        CHECK(text_store.size() == 1 && text_store[0].value == "Live Edited");
+
+        CHECK(table_store.size() == 1 && table_store[0].num == 42.0);
         const auto replays = tsuchi::changes_stats().reload_replays;
         // Simulate map reload: new world instance for same map path
         w.build_world();
