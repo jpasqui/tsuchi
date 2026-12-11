@@ -1872,7 +1872,13 @@ static void lights_decals_and_scales_in_game() {
     const auto remove_decal = hook_of<void (*)(void*, void*)>(t::slot::scene_remove_decal.table + t::slot::scene_remove_decal.offset);
     const auto update_pscale = hook_of<void (*)(void*)>(t::slot::particle_dynamic_data.table + t::slot::particle_dynamic_data.offset);
 
-    const uint64_t light = block(0x400), decal = block(0x400), p_off = block(0x800), p_on = block(0x800);
+    const uint64_t light = block(0x400), decal = block(0x400);
+    // Force two different components into the same scale bucket regardless of allocator layout.
+    const auto bucket = [](uint64_t part) { return (((part >> 4) * 0x9E3779B97F4A7C15ull) >> 32) & 255; };
+    const uint64_t p_on = block(0x5000);
+    uint64_t p_off = p_on + 0x800;
+    while (p_off < p_on + 0x4800 && bucket(p_off) != bucket(p_on)) p_off += 16;
+    CHECK(bucket(p_off) == bucket(p_on));
     const uint64_t light_actor = block(0x200), child_list = block(0x10);
     const float ident_q[4] = {0, 0, 0, 1}, unit_s[3] = {1, 1, 1};
     // Wire light_actor -> root = light -> attach_children = {decal}

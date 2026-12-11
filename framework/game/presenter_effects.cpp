@@ -767,14 +767,16 @@ void particle_dynamic_data(void* part) {
     if (!game::read(at_part + t::particle_component::base_scale, now) || !finite(now[0]) || !finite(now[1]) || !finite(now[2]))
         return next_particle_dynamic(part);
     // Most particle systems stay at unit BaseScale {1, 1, 1}: skip lock and table lookup unless already tracked.
-    if (now[0] == 1.0f && now[1] == 1.0f && now[2] == 1.0f && !scale_maybe_present(at_part))
+    const bool unit = now[0] == 1.0f && now[1] == 1.0f && now[2] == 1.0f;
+    if (unit && !scale_maybe_present(at_part))
         return next_particle_dynamic(part);
     float from_s[3] = {}, to_s[3] = {};
     float f = 1;
-    {
+    const auto track = [&]() {
         Held held(scales_lock);
-        ParticleScale* entry = scale_of(at_part, true);
-        if (!entry) return next_particle_dynamic(part);
+        // A nonempty bucket can belong to another component. Only a real change needs a new slot.
+        ParticleScale* entry = scale_of(at_part, !unit);
+        if (!entry) return;
         const uint64_t step = m.steps;
         if (!entry->to) {
             memcpy(entry->b, now, sizeof now), entry->to = step, entry->pair = false, entry->measured = false;
@@ -806,7 +808,8 @@ void particle_dynamic_data(void* part) {
         f = entry->pair ? place_between(entry->from, entry->to, at_of(m)) : 1;
         if (f < 1) memcpy(from_s, entry->a, sizeof from_s), memcpy(to_s, entry->b, sizeof to_s);
         entry->sent = f, entry->sent_frame = m.frame;
-    }
+    };
+    track();
     if (f < 1) {
         float shown[3];
         for (unsigned i = 0; i < 3; ++i) shown[i] = from_s[i] + (to_s[i] - from_s[i]) * f;
