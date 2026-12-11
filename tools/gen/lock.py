@@ -6,9 +6,8 @@ those places: the services in the order the host table lists them, and the membe
 service's table in order. The generators lay the tables out in that order, whatever order the
 schema files have.
 
-Until the framework is released the lock follows the schema: `python tools/lock.py` writes it
-anew. Once `released` is true it only grows. A new service or member goes at the end of its
-list, nothing moves, and what the schema no longer has keeps its place as a gap.
+Every existing lock grows by appending services and members. Even prerelease mods use these
+positions. After release a removed member or service keeps its place as a gap.
 
 The lock also records, under `marks`, the version that added a service or a member and the
 version that deprecated it, for those that say so. Once released, the version that added a thing
@@ -75,9 +74,9 @@ def grown(schema, lock):
 
 
 def growing(schema, lock):
-    if not lock or not lock.get('released'):
+    if lock is None:
         return fresh(schema)
-    out = {'released': True, 'api_version': schema.api_version, 'services': list(lock['services']),
+    out = {'released': lock.get('released', False), 'api_version': schema.api_version, 'services': list(lock['services']),
            'tables': {name: list(members) for name, members in lock['tables'].items()}}
     for service in sorted(schema.services, key=lambda s: s.name):
         if service.name not in out['tables']:
@@ -87,7 +86,7 @@ def growing(schema, lock):
     # What was released keeps the version it was released as added in, and the version it was deprecated in.
     before, now, have = lock.get('marks', {}), marks(schema), marks_possible(schema)
     released = set(lock['services']) | {f'{name}.{member}' for name, members in lock['tables'].items() for member in members}
-    for name in sorted(released & have):
+    for name in sorted(released & have) if out['released'] else ():
         was, said = before.get(name, {}), now.get(name, {})
         if was.get('since') != said.get('since'):
             raise SchemaError(f'{name}: released as {added(was)}, and the schema says {added(said)}; that does not change')

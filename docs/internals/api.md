@@ -8,10 +8,8 @@ generator in `tools/gen/`, never a generated file.
 Compiled mods call functions by their position, not their name. `schema/abi.lock` records those
 positions, so a function that moves makes an existing mod **call the wrong one**.
 
-> **Don't run `tools/lock.py` to add to the API while `abi.lock` says `released: false`.** The tool
-> rebuilds the file with the services in name order. They're no longer in that order, so existing
-> ones would move. Some generator errors still tell you to run it. Instead, add new services and
-> members to the end of their lists by hand.
+Run `python tools/lock.py` to append new services and members. Keep the existing lock in place.
+Starting over without it assigns services in name order, which differs from the order mods use.
 
 Compiled mods made for API version 0 still pass the version check, so it won't catch a moved
 function. `tests/test_academy_abi.py` and `tests/test_proof_abi.py` do.

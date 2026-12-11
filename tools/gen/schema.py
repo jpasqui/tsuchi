@@ -647,7 +647,7 @@ def waited_field(fn, event):
 RESULT_NAMES = set()
 
 
-def load(root):
+def load(root, *, use_lock=True):
     """Reads every file under `root` (the schema folder) and returns a checked Schema."""
     root = Path(root)
     core = yaml.safe_load((root / 'core.yaml').read_text(encoding='utf-8'))
@@ -681,7 +681,7 @@ def load(root):
         _check_references(service, names, shared)
     _check_marks(services)
     from . import lock  # here: the lock module reads this one
-    return lock.apply(Schema(version, results, handles, services, object_handles=object_handles), lock.read(root))
+    return lock.apply(Schema(version, results, handles, services, object_handles=object_handles), lock.read(root) if use_lock else None)
 
 
 def pascal(name):

@@ -73,7 +73,9 @@ TSUCHI_Result fetch(const Record& record, Copy& copy) {
     if (result != TSUCHI_OK) return result;
     copy.there = true;
     // A copy is an object. Its counter is a whole number, and 0 for one written before copies were counted.
-    copy.root = read_json(copy.text, size_t(copy.bytes));
+    JsonError error{};
+    copy.root = read_json(copy.text, size_t(copy.bytes), &error);
+    if (error.allocation_failure) return TSUCHI_NO_MEMORY;
     const Json* counter = copy.root && copy.root->kind == Json::Kind::object ? copy.root->find(kCounter) : nullptr;
     const bool sound = copy.root && copy.root->kind == Json::Kind::object && (!counter || (counter->kind == Json::Kind::number && counter->whole && counter->integer >= 0));
     if (sound) copy.counter = counter ? uint64_t(counter->integer) : 0;
@@ -182,11 +184,16 @@ TSUCHI_Result read_record(Record& record) {
             if (copy.root && (!newest || copy.counter > newest->counter)) newest = &copy;
         if (!newest) break;
         record.clear();
-        if (record.take(*newest->root, newest->text)) {
+        result = record.take(*newest->root, newest->text);
+        if (result == TSUCHI_OK) {
             chosen = newest;
             break;
         }
         record.clear();
+        if (result != TSUCHI_INVALID) {
+            for (Copy& copy : copies) drop(copy);
+            return result;
+        }
         ++record.damaged;
         release_json(newest->root), newest->root = nullptr;
     }

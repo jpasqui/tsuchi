@@ -357,9 +357,9 @@ void clear_kept() {
     for (Written &other : slot_others) other.clear();
     kept_dirty = false, write_wait = 0;
 }
-bool read_kept_from(const Json &root, const char *text) {
+TSUCHI_Result read_kept_from(const Json &root, const char *text) {
     const Json *areas = root.find("areas");
-    if (!areas || areas->kind != Json::Kind::object) return false;
+    if (!areas || areas->kind != Json::Kind::object) return TSUCHI_INVALID;
     Members top(root, text);
     const char *at = nullptr;
     while (top.next())
@@ -372,20 +372,21 @@ bool read_kept_from(const Json &root, const char *text) {
         const int32_t slot = entry.name[0] ? slot_of(area) : -1;
         if (slot < 0) {
             area_others.add(", ").add(entries.text, entries.bytes);
+            if (!area_others.whole) return TSUCHI_NO_MEMORY;
             continue;
         }
         const Json *map = entry.kind == Json::Kind::object ? entry.find("map") : nullptr;
         const Json *used = entry.find("used");
-        if (!whole_text(map) || id_form(map->text) != IdForm::added || !used || used->kind != Json::Kind::boolean || kept[slot].id[0]) return false;
+        if (!whole_text(map) || id_form(map->text) != IdForm::added || !used || used->kind != Json::Kind::boolean || kept[slot].id[0]) return TSUCHI_INVALID;
         for (uint32_t i = 0; i < kAreas; ++i)
-            if (!strcmp(kept[i].id, map->text)) return false;
+            if (!strcmp(kept[i].id, map->text)) return TSUCHI_INVALID;
         memcpy(kept[slot].id, map->text, strlen(map->text) + 1), kept[slot].used = used->boolean;
         Members fields(entry, entries.value_text);
         while (fields.next())
             if (strcmp(fields.value->name, "map") && strcmp(fields.value->name, "used")) slot_others[slot].add(", ").add(fields.text, fields.bytes);
-        if (!slot_others[slot].whole) return false;
+        if (!slot_others[slot].whole) return TSUCHI_NO_MEMORY;
     }
-    return area_others.whole;
+    return TSUCHI_OK;
 }
 void put_kept(Written &out) {
     out.add(", \"areas\": {");

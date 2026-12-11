@@ -381,26 +381,26 @@ ContentEntryCounts entry_counts{};
 CreatureCounts creature_tally{};
 uint32_t left = 0; // rows in the Piklopedia's table of creatures that belong to no running mod's creature now
 
-// One group of the record: IDs, each with its number. False when it is not that.
-bool take_group(const Json *group, List<Given> &out, uint32_t least) {
-    if (!group) return true;
-    if (group->kind != Json::Kind::object) return false;
+// One group of the record: IDs, each with its number.
+TSUCHI_Result take_group(const Json *group, List<Given> &out, uint32_t least) {
+    if (!group) return TSUCHI_OK;
+    if (group->kind != Json::Kind::object) return TSUCHI_INVALID;
     for (const Json *each = group->first; each; each = each->next) {
         if (id_form(each->name) != IdForm::added || each->kind != Json::Kind::number || !each->whole || each->integer < int64_t(least) ||
             each->integer > int64_t(kMostNumber))
-            return false;
+            return TSUCHI_INVALID;
         Given given{};
         memcpy(given.id, each->name, strlen(each->name) + 1);
         given.number = uint32_t(each->integer);
         for (uint32_t i = 0; i < out.count; ++i)
-            if (out[i].number == given.number || !strcmp(out[i].id, given.id)) return false;
-        if (!out.add(given)) return false;
+            if (out[i].number == given.number || !strcmp(out[i].id, given.id)) return TSUCHI_INVALID;
+        if (!out.add(given)) return TSUCHI_NO_MEMORY;
     }
-    return true;
+    return TSUCHI_OK;
 }
 
 Numbers treasure_cache = treasure_numbers(), creature_cache = creature_numbers();
-bool take_numbers(Numbers &out, const Json &root) {
+TSUCHI_Result take_numbers(Numbers &out, const Json &root) {
     // Every counted copy was written with all its groups. A missing one must not erase saved IDs.
     // Older, uncounted records could omit an empty group, but must identify at least one known group.
     const bool counted = root.find("counter") != nullptr;
@@ -408,9 +408,11 @@ bool take_numbers(Numbers &out, const Json &root) {
     for (uint32_t g = 0; g < out.count; ++g) {
         const Json *group = root.find(out.groups[g].word);
         known = known || group;
-        if ((!group && counted) || !take_group(group, out.groups[g].given, out.groups[g].first)) return false;
+        if (!group && counted) return TSUCHI_INVALID;
+        const auto result = take_group(group, out.groups[g].given, out.groups[g].first);
+        if (result != TSUCHI_OK) return result;
     }
-    return known;
+    return known ? TSUCHI_OK : TSUCHI_INVALID;
 }
 void put_numbers(Written &out, const Numbers &numbers) {
     for (uint32_t g = 0; g < numbers.count; ++g) {
@@ -422,8 +424,8 @@ void put_numbers(Written &out, const Numbers &numbers) {
         out.add("}");
     }
 }
-bool take_treasures(const Json &root, const char *) { return take_numbers(treasure_cache, root); }
-bool take_creatures(const Json &root, const char *) { return take_numbers(creature_cache, root); }
+TSUCHI_Result take_treasures(const Json &root, const char *) { return take_numbers(treasure_cache, root); }
+TSUCHI_Result take_creatures(const Json &root, const char *) { return take_numbers(creature_cache, root); }
 void put_treasures(Written &out) { put_numbers(out, treasure_cache); }
 void put_creatures(Written &out) { put_numbers(out, creature_cache); }
 void clear_treasures() {

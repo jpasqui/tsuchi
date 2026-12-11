@@ -9,8 +9,7 @@ exists, read it for this computer's setup. Start new branches from `origin/main`
 - Never commit game code, assets, saves, private research or local paths. Keep them in `private/`,
   which Git ignores.
 - Change `schema/` or its generators, never a generated file. **Read
-  [API design](docs/internals/api.md) before adding to the API: `tools/lock.py` isn't safe to use
-  for that yet.**
+  [API design](docs/internals/api.md) before adding to the API.**
 - Put game addresses and offsets in `game/table.yaml`, and other builds' values in `game/builds/`.
 - Save a number or name before the game can use it, and never give a used one to something else.
 - Run `python tools/check.py` before a commit, and add new checks to it.
