@@ -12,6 +12,7 @@
 
 #include <string.h>
 
+#include "actors.h"
 #include "game.h"
 #include "hooks.h"
 #include "native_routes.h"
@@ -19,6 +20,7 @@
 #include "presenter_logic.h"
 #include "presenter_markers.h"
 #include "registry.h"
+#include "thread_slots.h"
 
 namespace tsuchi {
 namespace {
@@ -34,21 +36,13 @@ constexpr float kSmallRoot = 0;        // a part this small on the screen is not
 constexpr float kLeastPixels = 0;      // nor one that would move less than this many pixels from where it was sent (0: off)
 constexpr float kHalfWidth = 960;      // pixels across half the picture
 
-PresentedMoment moment{};
+MomentSlot moment_slot{};
 // The first player's view of the last picture: where it is, and the tangent of half its field of view; 0 while
 // none. The parts are sent before the drawing asks for this picture's view.
 float view_at[3] = {}, view_tangent = 0;
 uint64_t view_frame = 0;
 
-struct Lock {
-    int held = 0;
-    void take() {
-        uint32_t tries = 0;
-        while (__atomic_exchange_n(&held, 1, __ATOMIC_ACQUIRE))
-            while (__atomic_load_n(&held, __ATOMIC_RELAXED)) lock_wait(tries);
-    }
-    void give() { __atomic_store_n(&held, 0, __ATOMIC_RELEASE); }
-};
+using Lock = PresenterLock;
 Lock roots_lock, poses_lock, lends_lock;
 struct Held {
     Lock& lock;
@@ -72,30 +66,13 @@ void count(uint32_t& counter) { __atomic_fetch_add(&counter, 1, __ATOMIC_RELAXED
 // What each thread is doing inside the game's calls: the part whose place or pose is being sent, and a buffer
 // for the pose it is shown with.
 struct ThreadPart {
-    uint64_t thread, place_part, pose_part;
+    uint64_t place_part, pose_part;
     int32_t lod;
     BonePose* scratch;
     uint32_t room;
 };
-constexpr unsigned kThreads = 128; // power of two; Switch 2 runs 64+ threads
-ThreadPart threads[kThreads] = {};
-ThreadPart* this_thread() {
-    const uint64_t me = current_thread_token();
-    const unsigned start = unsigned((me >> 9) ^ (me >> 16)) & (kThreads - 1);
-    ThreadPart& first = threads[start];
-    if (__atomic_load_n(&first.thread, __ATOMIC_RELAXED) == me) return &first;
-    for (unsigned step = 0; step < kThreads; ++step) {
-        ThreadPart& slot = threads[(start + step) & (kThreads - 1)];
-        uint64_t owner = __atomic_load_n(&slot.thread, __ATOMIC_ACQUIRE);
-        if (owner == me) return &slot;
-        if (!owner) {
-            if (__atomic_compare_exchange_n(&slot.thread, &owner, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-                return &slot;
-            if (owner == me) return &slot;
-        }
-    }
-    return nullptr;
-}
+ThreadSlots<ThreadPart, 128> threads{}; // Switch 2 runs 64+ threads
+ThreadPart* this_thread() { return threads.get(current_thread_token()); }
 
 // The place of a part as the renderer is given it.
 struct Place {
@@ -133,8 +110,24 @@ constexpr unsigned kPoseBuckets = 512;
 bool smooth_poses = false;
 uint64_t pose_epoch = 1;
 
-void reuse(Root&) {}
+// A moving light or decal in FScene: bypasses UpdatePrimitiveTransform, so tracked at UpdateLightTransform /
+// UpdateDecalTransform and sent between steps with its ComponentToWorld temporarily blended and restored.
+struct ProxyTransform {
+    uint64_t part, weak, proxy, scene, from, to, sent_frame;
+    float move, sent, turn, size;
+    bool used, pair, cut, measured;
+    Trs a, b;
+    float size_a[3], size_b[3]; // DecalSize for decals; unused for lights
+};
+constexpr unsigned kLights = 128;
+constexpr unsigned kLightBuckets = 256;
+constexpr unsigned kDecals = 128;
+constexpr unsigned kDecalBuckets = 256;
+
+void reuse(Root& root) { root.drawn_frame = 0, root.drawn = 0; }
+void reuse(ProxyTransform& p) { p.proxy = p.scene = 0, p.move = p.turn = p.size = 0, p.measured = false; }
 void reuse(Pose& pose) {
+    pose.drawn_frame = 0, pose.drawn = 0;
     pose.native_known = pose.endpoint_due = false;
     ++pose.submission;
 }
@@ -179,7 +172,7 @@ struct PartTable {
         __atomic_fetch_add(&bucket_counts[b], uint16_t(1), __ATOMIC_RELEASE);
         T& entry = entries[slot];
         entry.used = true, entry.part = part, entry.weak = game::to_weak_value(part), entry.pair = entry.cut = false;
-        entry.from = entry.to = entry.sent_frame = entry.drawn_frame = 0, entry.sent = 1, entry.drawn = 0;
+        entry.from = entry.to = entry.sent_frame = 0, entry.sent = 1;
         reuse(entry);
         return &entry;
     }
@@ -212,15 +205,18 @@ struct PartTable {
 
 PartTable<Root, kRoots, kRootBuckets> roots{};
 PartTable<Pose, kPoses, kPoseBuckets> poses{};
+PartTable<ProxyTransform, kLights, kLightBuckets> lights{};
+PartTable<ProxyTransform, kDecals, kDecalBuckets> decals{};
+bool sending_proxy = false; // GameThread-only reentrancy guard for our own light/decal sends
 
 // Whether the renderer drew the part in the last few frames. It notes the view's time in the part each time it
 // draws it, in a view or a shadow, so a change since the last look is a drawing. A part not drawn is not sent
 // between steps: nobody sees it, and sending it costs the game's thread and the renderer.
 template <class T>
-bool drawn_lately(T& entry) {
+bool drawn_lately(T& entry, uint64_t frame) {
     const uint32_t now = game::read_or<uint32_t>(entry.part + t::primitive::last_drawn);
-    if (now != entry.drawn) entry.drawn = now, entry.drawn_frame = moment.frame;
-    return entry.drawn_frame && moment.frame - entry.drawn_frame < kDrawnWithin;
+    if (now != entry.drawn) entry.drawn = now, entry.drawn_frame = frame;
+    return entry.drawn_frame && frame - entry.drawn_frame < kDrawnWithin;
 }
 
 // The part is still the object it was when it was first kept.
@@ -229,7 +225,7 @@ bool same_part(const T& entry) {
     return entry.weak && game::from_weak_value(entry.weak) == entry.part;
 }
 
-double at() { return double(moment.steps) - 1 + moment.fraction; }
+double at_of(const PresentedMoment& m) { return double(m.steps) - 1 + m.fraction; }
 
 // ---- Places -----------------------------------------------------------------------------------------
 
@@ -237,9 +233,195 @@ using SceneUpdate = decltype(t::slot::scene_update)::Function;
 using SceneRemove = decltype(t::slot::scene_remove)::Function;
 SceneUpdate next_update = nullptr;
 SceneRemove next_remove = nullptr;
+SceneUpdate next_light_update = nullptr;
+SceneRemove next_light_remove = nullptr;
+SceneUpdate next_decal_update = nullptr;
+SceneRemove next_decal_remove = nullptr;
+
+bool finite_trs(const Trs& trs) {
+    for (float v : trs.q) if (!finite(v)) return false;
+    for (float v : trs.t) if (!finite(v)) return false;
+    for (float v : trs.s) if (!finite(v)) return false;
+    const float qlen = trs.q[0] * trs.q[0] + trs.q[1] * trs.q[1] + trs.q[2] * trs.q[2] + trs.q[3] * trs.q[3];
+    return qlen > 0.25f && qlen < 4.0f;
+}
+
+bool read_component_trs(uint64_t comp, Trs& out) {
+    return game::read(comp + t::scene_component::rotation, out.q) &&
+           game::read(comp + t::scene_component::location, out.t) &&
+           game::read(comp + t::scene_component::scale, out.s) && finite_trs(out);
+}
+
+void write_component_trs(uint64_t comp, const Trs& in) {
+    game::write(comp + t::scene_component::rotation, in.q);
+    game::write(comp + t::scene_component::location, in.t);
+    game::write(comp + t::scene_component::scale, in.s);
+}
+
+template <unsigned N, unsigned B>
+void proxy_update(void* scene, void* comp, bool is_decal, PartTable<ProxyTransform, N, B>& table, SceneUpdate next_fn) {
+    const PresentedMoment m = moment_slot.load();
+    if (sending_proxy || !m.active || !(m.parts & kPartRoots) || !on_game_thread() || !scene || !comp)
+        return next_fn(scene, comp);
+    const uint64_t at_scene = reinterpret_cast<uint64_t>(scene);
+    const uint64_t at_comp = reinterpret_cast<uint64_t>(comp);
+    const uint64_t proxy_off = is_decal ? t::decal_component::proxy : t::light_component::proxy;
+    const uint64_t proxy = game::read_or<uint64_t>(at_comp + proxy_off);
+    if (!proxy || game::read_or<uint64_t>(at_scene + t::scene_world::world) != game::global<uint64_t>(t::data::world))
+        return next_fn(scene, comp);
+    Trs now{};
+    float now_size[3] = {};
+    if (!read_component_trs(at_comp, now)) return next_fn(scene, comp);
+    if (is_decal) {
+        if (!game::read(at_comp + t::decal_component::decal_size, now_size)) return next_fn(scene, comp);
+        for (float v : now_size) if (!finite(v)) return next_fn(scene, comp);
+    }
+    ProxyTransform* entry = table.find(at_comp, true);
+    if (!entry) {
+        count(counts.overflows);
+        return next_fn(scene, comp);
+    }
+    if (entry->proxy != proxy || entry->scene != at_scene)
+        entry->proxy = proxy, entry->scene = at_scene, entry->pair = false, entry->to = 0;
+    const uint64_t step = m.steps;
+    const bool same = entry->to && !memcmp(&entry->b, &now, sizeof now) &&
+                      (!is_decal || !memcmp(entry->size_b, now_size, sizeof now_size));
+    if (!entry->to) {
+        entry->b = now;
+        if (is_decal) memcpy(entry->size_b, now_size, sizeof now_size);
+        entry->to = step, entry->move = entry->turn = entry->size = 0, entry->measured = false;
+    } else if (!same) {
+        if (step == entry->to) {
+            entry->b = now;
+            if (is_decal) memcpy(entry->size_b, now_size, sizeof now_size);
+        } else {
+            float move = 0;
+            const bool jump = jumped(entry->b.t, now.t, entry->move, move);
+            if (jump) count(counts.jumps);
+            const Change change = change_between(entry->b.q, entry->b.t, entry->b.s, now.q, now.t, now.s, step - entry->to);
+            const bool snap = entry->measured && (beyond(change.turn, entry->turn, kSnapTurn) || beyond(change.size, entry->size, kSnapSize));
+            if (snap && !jump) count(counts.snaps);
+            entry->turn = change.turn, entry->size = change.size, entry->measured = true;
+            entry->pair = !entry->cut && !jump && !snap && step - entry->to <= kGap && (entry->b.s[0] < 0) == (now.s[0] < 0);
+            entry->a = entry->b, entry->from = entry->to, entry->b = now, entry->to = step, entry->move = entry->pair ? move : 0;
+            if (is_decal) memcpy(entry->size_a, entry->size_b, sizeof entry->size_a), memcpy(entry->size_b, now_size, sizeof now_size);
+        }
+        entry->cut = false;
+    }
+    const float f = entry->pair ? place_between(entry->from, entry->to, at_of(m)) : 1;
+    entry->sent = f, entry->sent_frame = m.frame;
+    if (f < 1) {
+        Trs shown{};
+        blend(entry->a, entry->b, f, shown);
+        write_component_trs(at_comp, shown);
+        if (is_decal) {
+            float shown_size[3] = {entry->size_a[0] + (entry->size_b[0] - entry->size_a[0]) * f,
+                                   entry->size_a[1] + (entry->size_b[1] - entry->size_a[1]) * f,
+                                   entry->size_a[2] + (entry->size_b[2] - entry->size_a[2]) * f};
+            game::write(at_comp + t::decal_component::decal_size, shown_size);
+        }
+        sending_proxy = true;
+        next_fn(scene, comp);
+        sending_proxy = false;
+        write_component_trs(at_comp, now);
+        if (is_decal) game::write(at_comp + t::decal_component::decal_size, now_size);
+        count(is_decal ? counts.decal_blends : counts.light_blends);
+        return;
+    }
+    next_fn(scene, comp);
+}
+
+void scene_update_light(void* scene, void* light) { proxy_update(scene, light, false, lights, next_light_update); }
+void scene_remove_light(void* scene, void* light) {
+    if (light && on_game_thread()) {
+        if (ProxyTransform* entry = lights.find(reinterpret_cast<uint64_t>(light), false))
+            lights.remove_index(lights.index_of(entry));
+    }
+    next_light_remove(scene, light);
+}
+void scene_update_decal(void* scene, void* decal) { proxy_update(scene, decal, true, decals, next_decal_update); }
+void scene_remove_decal(void* scene, void* decal) {
+    if (decal && on_game_thread()) {
+        if (ProxyTransform* entry = decals.find(reinterpret_cast<uint64_t>(decal), false))
+            decals.remove_index(decals.index_of(entry));
+    }
+    next_decal_remove(scene, decal);
+}
+
+template <unsigned N, unsigned B>
+void proxy_present(const PresentedMoment& m, double place, bool is_decal, PartTable<ProxyTransform, N, B>& table, SceneUpdate next_fn) {
+    if (!next_fn) return;
+    const uint64_t world = game::global<uint64_t>(t::data::world);
+    const uint64_t proxy_off = is_decal ? t::decal_component::proxy : t::light_component::proxy;
+    for (unsigned w = 0; w < N / 64; ++w) {
+        uint64_t mask = table.used_bits[w];
+        while (mask) {
+            const unsigned idx = w * 64 + first_bit(mask);
+            mask &= mask - 1;
+            ProxyTransform& entry = table.entries[idx];
+            const float f = entry.pair ? place_between(entry.from, entry.to, place) : 1;
+            if ((f >= 1 && entry.sent >= 1) || entry.sent_frame == m.frame) {
+                if (entry.to + 300 < m.steps) table.remove_index(idx);
+                continue;
+            }
+            if (!same_part(entry) || game::read_or<uint64_t>(entry.part + proxy_off) != entry.proxy ||
+                game::read_or<uint64_t>(entry.scene + t::scene_world::world) != world) {
+                table.remove_index(idx);
+                continue;
+            }
+            Trs now{};
+            float now_size[3] = {};
+            if (!read_component_trs(entry.part, now)) continue;
+            if (is_decal && !game::read(entry.part + t::decal_component::decal_size, now_size)) continue;
+            if (f < 1) {
+                Trs shown{};
+                blend(entry.a, entry.b, f, shown);
+                write_component_trs(entry.part, shown);
+                if (is_decal) {
+                    float shown_size[3] = {entry.size_a[0] + (entry.size_b[0] - entry.size_a[0]) * f,
+                                           entry.size_a[1] + (entry.size_b[1] - entry.size_a[1]) * f,
+                                           entry.size_a[2] + (entry.size_b[2] - entry.size_a[2]) * f};
+                    game::write(entry.part + t::decal_component::decal_size, shown_size);
+                }
+            }
+            sending_proxy = true;
+            next_fn(reinterpret_cast<void*>(entry.scene), reinterpret_cast<void*>(entry.part));
+            sending_proxy = false;
+            if (f < 1) {
+                write_component_trs(entry.part, now);
+                if (is_decal) game::write(entry.part + t::decal_component::decal_size, now_size);
+            }
+            entry.sent = f, entry.sent_frame = m.frame;
+            count(is_decal ? counts.decal_sends : counts.light_sends);
+        }
+    }
+}
+
+template <unsigned N, unsigned B>
+void proxy_forget(bool is_decal, PartTable<ProxyTransform, N, B>& table, SceneUpdate next_fn) {
+    const uint64_t world = game::global<uint64_t>(t::data::world);
+    const uint64_t proxy_off = is_decal ? t::decal_component::proxy : t::light_component::proxy;
+    for (unsigned w = 0; w < N / 64; ++w) {
+        uint64_t mask = table.used_bits[w];
+        while (mask) {
+            const unsigned idx = w * 64 + first_bit(mask);
+            mask &= mask - 1;
+            ProxyTransform& entry = table.entries[idx];
+            if (next_fn && entry.used && entry.sent < 1 && same_part(entry) &&
+                game::read_or<uint64_t>(entry.part + proxy_off) == entry.proxy &&
+                game::read_or<uint64_t>(entry.scene + t::scene_world::world) == world) {
+                sending_proxy = true;
+                next_fn(reinterpret_cast<void*>(entry.scene), reinterpret_cast<void*>(entry.part));
+                sending_proxy = false;
+            }
+            table.remove_index(idx);
+        }
+    }
+}
 
 void scene_update(void* scene, void* part) {
-    ThreadPart* slot = moment.active ? this_thread() : nullptr;
+    const PresentedMoment m = moment_slot.load();
+    ThreadPart* slot = m.active ? this_thread() : nullptr;
     const uint64_t outer = slot ? slot->place_part : 0;
     if (slot) slot->place_part = reinterpret_cast<uint64_t>(part);
     next_update(scene, part);
@@ -266,7 +448,8 @@ void scene_remove(void* scene, void* part) {
 
 // The task UpdatePrimitiveTransform has filled in, just before it publishes it: x20.
 void on_publish(NativeFrame& frame) {
-    if (!moment.active) return;
+    const PresentedMoment m = moment_slot.load();
+    if (!m.active) return;
     ThreadPart* slot = this_thread();
     const uint64_t task = frame.x[t::route_frame::scene_publish::task], part = slot ? slot->place_part : 0;
     if (!part) return;
@@ -284,9 +467,9 @@ void on_publish(NativeFrame& frame) {
     {
         Held held(roots_lock);
         Root* root = roots.find(part, true);
-        if (!root) return;
+        if (!root) return count(counts.overflows);
         if (root->proxy != proxy || root->scene != scene) root->proxy = proxy, root->scene = scene, root->pair = false, root->to = 0;
-        const uint64_t step = moment.steps;
+        const uint64_t step = m.steps;
         const bool same = root->to && !memcmp(&root->b, &now, offsetof(Place, trs));
         if (!root->to) {
             root->b = now, root->to = step, root->move = root->turn = root->size = 0, root->measured = false;
@@ -308,9 +491,9 @@ void on_publish(NativeFrame& frame) {
             root->cut = false;
         }
         // A part's place is kept with roots left out too: a pose small on the screen is told by it.
-        f = root->pair && (moment.parts & kPartRoots) ? place_between(root->from, root->to, at()) : 1;
+        f = root->pair && (m.parts & kPartRoots) ? place_between(root->from, root->to, at_of(m)) : 1;
         if (f < 1) from_place = root->a, to_place = root->b;
-        root->sent = f, root->sent_frame = moment.frame;
+        root->sent = f, root->sent_frame = m.frame;
     }
     if (f < 1) {
         Place shown;
@@ -344,14 +527,15 @@ MeshUpdate next_mesh = nullptr;
 BoneKernel next_kernel = nullptr;
 
 bool kernel_present() { return t::present(t::code_sites[t::code_site::bone_kernel.number].address); }
-bool lent_pose(ThreadPart* slot, uint64_t part, void* mesh, int32_t lod, void* morphs, void* weights, uint32_t previous);
+bool lent_pose(const PresentedMoment& m, ThreadPart* slot, uint64_t part, void* mesh, int32_t lod, void* morphs, void* weights, uint32_t previous);
 
 void mesh_update(void* mesh, int32_t lod, void* part, void* morphs, void* weights, uint32_t previous) {
-    ThreadPart* slot = moment.active ? this_thread() : nullptr;
+    const PresentedMoment m = moment_slot.load();
+    ThreadPart* slot = m.active ? this_thread() : nullptr;
     const uint64_t outer = slot ? slot->pose_part : 0;
     const int32_t outer_lod = slot ? slot->lod : 0;
     if (slot) slot->pose_part = reinterpret_cast<uint64_t>(part), slot->lod = lod;
-    if (!lent_pose(slot, reinterpret_cast<uint64_t>(part), mesh, lod, morphs, weights, previous))
+    if (!lent_pose(m, slot, reinterpret_cast<uint64_t>(part), mesh, lod, morphs, weights, previous))
         next_mesh(mesh, lod, part, morphs, weights, previous);
     if (slot) slot->pose_part = outer, slot->lod = outer_lod;
 }
@@ -396,6 +580,7 @@ struct NativePose {
 struct Lend {
     uint64_t array, own;
     BonePose* blend;
+    uint32_t room;
     uint32_t users;
 };
 constexpr unsigned kLends = 64;
@@ -481,7 +666,7 @@ struct ShownArray {
 };
 
 // False for an array this leaves as it is.
-bool choose_pose(ThreadPart* slot, uint64_t part, uint64_t array, PoseChoice& c, ShownArray& shown) {
+bool choose_pose(const PresentedMoment& m, ThreadPart* slot, uint64_t part, uint64_t array, PoseChoice& c, ShownArray& shown) {
     const uint64_t data = part ? own_data(array) : 0;
     const uint32_t bones = data ? game::read_or<uint32_t>(array + 8) : 0;
     if (!bones || bones > kMostBones || !game::readable(data, uint64_t(bones) * sizeof(BonePose))) return false;
@@ -496,6 +681,7 @@ bool choose_pose(ThreadPart* slot, uint64_t part, uint64_t array, PoseChoice& c,
         c.epoch = __atomic_load_n(&pose_epoch, __ATOMIC_ACQUIRE);
         pose = poses.find(part, true);
         if (pose) pose->entry_lock.take();
+        else count(counts.overflows);
     }
     if (pose) {
         c.submission = ++pose->submission;
@@ -504,7 +690,7 @@ bool choose_pose(ThreadPart* slot, uint64_t part, uint64_t array, PoseChoice& c,
             (qualified && (!pose->native_known || pose->weak != before.part_weak || pose->owner_weak != before.owner_weak)))
             pose->to = 0, pose->pair = false;
         if (make_halves(*pose, bones)) {
-            const uint64_t step = moment.steps;
+            const uint64_t step = m.steps;
             const bool fresh = qualified && (!pose->native_known || pose->owner_weak != before.owner_weak || pose->revision != before.revision);
             const bool changed = pose->to && memcmp(pose->b, now, sizeof(BonePose) * bones);
             const bool advancing = pose->to && step != pose->to;
@@ -536,10 +722,10 @@ bool choose_pose(ThreadPart* slot, uint64_t part, uint64_t array, PoseChoice& c,
             // Keep cadence history across a held pose without scheduling redundant intermediate kernels.
             if (fresh && advancing && !changed) pose->pair = false;
             if (pose_cadence(*pose) != PoseCadence::interpolated) pose->pair = false;
-            f = pose->pair && !pose->endpoint_due ? place_between(pose->from, pose->to, at()) : 1;
+            f = pose->pair && !pose->endpoint_due ? place_between(pose->from, pose->to, at_of(m)) : 1;
             if (f < 1 && make_room(slot->scratch, slot->room, bones)) blend_bones(pose->a, pose->b, bones, f, slot->scratch, pose->motion);
             else f = 1;
-            pose->sent = f, pose->sent_frame = moment.frame;
+            pose->sent = f, pose->sent_frame = m.frame;
         }
         c.weak = pose->weak;
         pose->entry_lock.give();
@@ -583,12 +769,13 @@ void pose_done(uint64_t part, const PoseChoice& c, bool native_valid, bool redo)
 // array with the pose at the picture's place.
 void bone_kernel(void* out, const void* given, void* visible, void* mapping, void* inverse, void* extra, void* lods, int32_t lod,
                  uint64_t required) {
-    ThreadPart* slot = moment.active && (moment.parts & kPartBones) ? this_thread() : nullptr;
+    const PresentedMoment m = moment_slot.load();
+    ThreadPart* slot = m.active && (m.parts & kPartBones) ? this_thread() : nullptr;
     const uint64_t part = slot ? slot->pose_part : 0;
     const uint64_t array = reinterpret_cast<uint64_t>(given);
     PoseChoice choice;
     ShownArray shown{};
-    if (!choose_pose(slot, part, array, choice, shown))
+    if (!choose_pose(m, slot, part, array, choice, shown))
         return next_kernel(out, given, visible, mapping, inverse, extra, lods, lod, required);
     next_kernel(out, choice.f < 1 ? &shown : given, visible, mapping, inverse, extra, lods, lod, required);
     bool native_valid = true;
@@ -603,19 +790,46 @@ void bone_kernel(void* out, const void* given, void* visible, void* mapping, voi
     pose_done(part, choice, native_valid, redo);
 }
 
+// Recycled bone-blend buffers for builds without bone_kernel (Switch 2), avoiding
+// per-mesh heap allocations every intermediate frame. Guarded by lends_lock.
+struct PooledBones {
+    BonePose* blend;
+    uint32_t room;
+};
+constexpr unsigned kBonePool = 64;
+PooledBones bone_pool[kBonePool] = {};
+unsigned bone_pool_count = 0;
+
 unsigned retired_count = 0;
 
 bool lend(uint64_t array, const ShownArray& shown) {
+    const uint32_t need = uint32_t(shown.count);
+    BonePose* blend = nullptr;
+    uint32_t room = 0;
     {
         Held held(lends_lock);
         for (uint64_t m = lends_mask; m; m &= m - 1) {
             Lend& entry = lends[first_bit(m)];
             if (entry.array == array) return ++entry.users, true;
         }
+        // Pop the smallest recycled buffer that fits `need` bones.
+        unsigned best = kBonePool;
+        for (unsigned i = 0; i < bone_pool_count; ++i) {
+            if (bone_pool[i].room >= need && (best >= kBonePool || bone_pool[i].room < bone_pool[best].room))
+                best = i;
+        }
+        if (best < bone_pool_count) {
+            blend = bone_pool[best].blend;
+            room = bone_pool[best].room;
+            bone_pool[best] = bone_pool[--bone_pool_count];
+        }
     }
-    const uint64_t bytes = uint64_t(shown.count) * sizeof(BonePose);
-    auto* blend = static_cast<BonePose*>(allocate(bytes));
-    if (!blend) return false;
+    const uint64_t bytes = uint64_t(need) * sizeof(BonePose);
+    if (!blend) {
+        blend = static_cast<BonePose*>(allocate(bytes));
+        if (!blend) return false;
+        room = need;
+    }
     memcpy(blend, reinterpret_cast<const void*>(shown.data), bytes);
     bool keep = false;
     bool ok = false;
@@ -633,21 +847,26 @@ bool lend(uint64_t array, const ShownArray& shown) {
         if (!ok && ~lends_mask && retired_count + active_lends < kRetired &&
             game::writable(array, sizeof(uint64_t))) {
             const unsigned slot = first_bit(~lends_mask);
-            lends[slot] = {array, game::read_or<uint64_t>(array), blend, 1};
+            lends[slot] = {array, game::read_or<uint64_t>(array), blend, room, 1};
             lends_mask |= uint64_t(1) << slot;
             ++active_lends;
             game::write(array, reinterpret_cast<uint64_t>(blend));
             keep = true;
             ok = true;
         }
+        if (!keep && bone_pool_count < kBonePool) {
+            bone_pool[bone_pool_count++] = {blend, room};
+            keep = true;
+        }
     }
     if (!keep) release(blend);
     return ok;
 }
 // A blend given back may still be read by an update the hooks do not see, which took the array while it was lent:
-// it is freed two frames later, when every update of its frame is over.
+// it is recycled or freed two frames later, when every update of its frame is over.
 struct Retired {
     BonePose* blend;
+    uint32_t room;
     uint64_t frame;
 };
 static_assert((kRetired & (kRetired - 1)) == 0, "retired ring size must be a power of two");
@@ -660,6 +879,7 @@ void give_back(uint64_t array) {
     {
         Held held(lends_lock);
         BonePose* given = nullptr;
+        uint32_t given_room = 0;
         for (uint64_t m = lends_mask; m; m &= m - 1) {
             const unsigned slot = first_bit(m);
             Lend& entry = lends[slot];
@@ -667,13 +887,14 @@ void give_back(uint64_t array) {
             if (--entry.users) break;
             if (game::read_or<uint64_t>(array) == reinterpret_cast<uint64_t>(entry.blend)) game::write(array, entry.own);
             given = entry.blend;
+            given_room = entry.room;
             entry = {};
             lends_mask &= ~(uint64_t(1) << slot);
             --active_lends;
             break;
         }
         if (given) {
-            retired[retired_tail] = {given, loan_frame};
+            retired[retired_tail] = {given, given_room, loan_frame};
             retired_tail = (retired_tail + 1) & (kRetired - 1);
             ++retired_count;
         }
@@ -693,7 +914,8 @@ void advance_loans(uint64_t picture) {
         while (retired_count) {
             const Retired& head = retired[retired_head];
             if (loan_frame - head.frame <= kRetiredFrames) break;
-            done[freeing++] = head.blend;
+            if (bone_pool_count < kBonePool) bone_pool[bone_pool_count++] = {head.blend, head.room};
+            else done[freeing++] = head.blend;
             retired_head = (retired_head + 1) & (kRetired - 1);
             --retired_count;
         }
@@ -704,8 +926,8 @@ void advance_loans(uint64_t picture) {
 // A build whose mesh object builds the bones inline, with no kernel of its own to give another array to: for the
 // update, the component's array lends its data to the blend, and gets its own back right after. False when the
 // update was not made here.
-bool lent_pose(ThreadPart* slot, uint64_t part, void* mesh, int32_t lod, void* morphs, void* weights, uint32_t previous) {
-    if (kernel_present() || !slot || !part || !(moment.parts & kPartBones)) return false;
+bool lent_pose(const PresentedMoment& m, ThreadPart* slot, uint64_t part, void* mesh, int32_t lod, void* morphs, void* weights, uint32_t previous) {
+    if (kernel_present() || !slot || !part || !(m.parts & kPartBones)) return false;
     uint64_t master = 0, owner = part;
     int32_t index = -1;
     if (!game::read(part + t::skinned_pose::master, master)) return false;
@@ -714,7 +936,7 @@ bool lent_pose(ThreadPart* slot, uint64_t part, void* mesh, int32_t lod, void* m
     const uint64_t array = owner + t::skinned_pose::arrays + uint64_t(index) * sizeof(PoseArray);
     PoseChoice choice;
     ShownArray shown{};
-    if (!choose_pose(slot, part, array, choice, shown)) return false;
+    if (!choose_pose(m, slot, part, array, choice, shown)) return false;
     const bool lent = choice.f < 1 && lend(array, shown);
     if (choice.f < 1 && !lent) choice.f = 1; // nowhere to lend it: the game's own pose, as an endpoint
     next_mesh(mesh, lod, reinterpret_cast<void*>(part), morphs, weights, previous);
@@ -736,14 +958,15 @@ using ActorWarp = decltype(t::code_site::actor_warp)::Function;
 ActorWarp next_warp = nullptr;
 
 void actor_warp(void* actor, void* place, void* angles, bool turn, bool ground, bool height) {
+    const bool tracking = on_game_thread() && game::track_warp.take(actor, place);
     next_warp(actor, place, angles, turn, ground, height);
-    presenter_cut(reinterpret_cast<uint64_t>(actor));
+    if (!tracking) presenter_cut(reinterpret_cast<uint64_t>(actor));
 }
 
 } // namespace
 
 void presenter_cut(uint64_t actor) {
-    if (!actor || !moment.active) return;
+    if (!actor || !moment_slot.load().active) return;
     count(counts.cuts);
     presenter_cut_camera(actor);
     markers_cut(actor);
@@ -775,6 +998,12 @@ void presenter_cut(uint64_t actor) {
             }
         }
     }
+    if (on_game_thread()) {
+        for (unsigned i = 0; i < collected; ++i) {
+            if (ProxyTransform* entry = lights.find(found[i], false)) entry->pair = false, entry->cut = true;
+            if (ProxyTransform* entry = decals.find(found[i], false)) entry->pair = false, entry->cut = true;
+        }
+    }
 }
 
 bool scene_start(TSUCHI_Mod* self) {
@@ -782,6 +1011,10 @@ bool scene_start(TSUCHI_Mod* self) {
     uint64_t id = 0;
     if (!next_update) hook_slot(self, t::slot::scene_update, &scene_update, &next_update, kHookFast, &id);
     if (!next_remove) hook_slot(self, t::slot::scene_remove, &scene_remove, &next_remove, kHookFast, &id);
+    if (!next_light_update) hook_slot(self, t::slot::scene_update_light, &scene_update_light, &next_light_update, kHookFast, &id);
+    if (!next_light_remove) hook_slot(self, t::slot::scene_remove_light, &scene_remove_light, &next_light_remove, kHookFast, &id);
+    if (!next_decal_update) hook_slot(self, t::slot::scene_update_decal, &scene_update_decal, &next_decal_update, kHookFast, &id);
+    if (!next_decal_remove) hook_slot(self, t::slot::scene_remove_decal, &scene_remove_decal, &next_decal_remove, kHookFast, &id);
     if (!next_mesh) hook_slot(self, t::slot::mesh_update, &mesh_update, &next_mesh, kHookFast, &id);
     // Without a kernel of its own the mesh update lends its array the blend (lent_pose).
     const bool kernel = kernel_present();
@@ -815,12 +1048,13 @@ void scene_pose_policy(bool smooth) {
 
 void scene_moment(const PresentedMoment& now) {
     advance_loans(now.frame);
-    moment = now;
+    moment_slot.store(now);
 }
 
 void scene_view(const float location[3], float field_of_view) {
-    if (view_frame == moment.frame || !(field_of_view > 1 && field_of_view < 170)) return; // the first view of the picture
-    view_frame = moment.frame;
+    const uint64_t frame = moment_slot.load().frame;
+    if (view_frame == frame || !(field_of_view > 1 && field_of_view < 170)) return; // the first view of the picture
+    view_frame = frame;
     memcpy(view_at, location, sizeof view_at);
     const float half = field_of_view * 0.5f * math::kPi / 180;
     view_tangent = math::sine(half) / math::cosine(half);
@@ -851,28 +1085,29 @@ void send(const uint64_t* send_places, unsigned places, const uint64_t* send_pos
 }
 
 void scene_present() {
-    if (!moment.active) return;
-    const double place = at();
+    const PresentedMoment m = moment_slot.load();
+    if (!m.active) return;
+    const double place = at_of(m);
     uint64_t send_places[kDue], send_poses[kDue];
     unsigned places = 0, poses_due = 0;
-    if (moment.parts & kPartRoots) {
+    if (m.parts & kPartRoots) {
         Held held(roots_lock);
         for (unsigned w = 0; w < kRoots / 64; ++w) {
-            uint64_t m = roots.used_bits[w];
-            while (m) {
-                const unsigned idx = w * 64 + first_bit(m);
-                m &= m - 1;
+            uint64_t mask = roots.used_bits[w];
+            while (mask) {
+                const unsigned idx = w * 64 + first_bit(mask);
+                mask &= mask - 1;
                 Root& root = roots.entries[idx];
                 const float f = root.pair ? place_between(root.from, root.to, place) : 1;
-                if ((f >= 1 && root.sent >= 1) || root.sent_frame == moment.frame) {
-                    if (root.to + 300 < moment.steps) roots.remove_index(idx); // still for ten seconds: forgotten
+                if ((f >= 1 && root.sent >= 1) || root.sent_frame == m.frame) {
+                    if (root.to + 300 < m.steps) roots.remove_index(idx); // still for ten seconds: forgotten
                     continue;
                 }
                 if (!same_part(root)) {
                     roots.remove_index(idx);
                     continue;
                 }
-                if (!drawn_lately(root)) {
+                if (!drawn_lately(root, m.frame)) {
                     count(counts.unseen);
                     continue;
                 }
@@ -901,22 +1136,27 @@ void scene_present() {
                     }
                 }
                 if (places < kDue) send_places[places++] = root.part;
+                else count(counts.overflows);
             }
         }
     }
-    if (moment.parts & kPartBones) {
+    if (m.parts & kPartRoots) {
+        proxy_present(m, place, false, lights, next_light_update);
+        proxy_present(m, place, true, decals, next_decal_update);
+    }
+    if (m.parts & kPartBones) {
         Held held(poses_lock);
         for (unsigned w = 0; w < kPoses / 64; ++w) {
-            uint64_t m = poses.used_bits[w];
-            while (m) {
-                const unsigned idx = w * 64 + first_bit(m);
-                m &= m - 1;
+            uint64_t mask = poses.used_bits[w];
+            while (mask) {
+                const unsigned idx = w * 64 + first_bit(mask);
+                mask &= mask - 1;
                 Pose& pose = poses.entries[idx];
                 Held item(pose.entry_lock);
                 if (!pose.used) continue;
                 const float f = pose.pair ? place_between(pose.from, pose.to, place) : 1;
-                if ((!pose.endpoint_due && f >= 1 && pose.sent >= 1) || pose.sent_frame == moment.frame) {
-                    if (!pose.endpoint_due && pose.to + 300 < moment.steps) poses.remove_index(idx);
+                if ((!pose.endpoint_due && f >= 1 && pose.sent >= 1) || pose.sent_frame == m.frame) {
+                    if (!pose.endpoint_due && pose.to + 300 < m.steps) poses.remove_index(idx);
                     continue;
                 }
                 if (!same_part(pose)) {
@@ -935,11 +1175,12 @@ void scene_present() {
                     count(counts.small);
                     continue;
                 }
-                if (!drawn_lately(pose)) {
+                if (!drawn_lately(pose, m.frame)) {
                     count(counts.unseen);
                     continue;
                 }
                 if (poses_due < kDue) send_poses[poses_due++] = pose.part;
+                else count(counts.overflows);
             }
         }
     }
@@ -955,23 +1196,25 @@ void scene_forget() {
         Held held(roots_lock);
         view_tangent = 0;
         for (unsigned w = 0; w < kRoots / 64; ++w) {
-            uint64_t m = roots.used_bits[w];
-            while (m) {
-                const unsigned idx = w * 64 + first_bit(m);
-                m &= m - 1;
+            uint64_t mask = roots.used_bits[w];
+            while (mask) {
+                const unsigned idx = w * 64 + first_bit(mask);
+                mask &= mask - 1;
                 Root& root = roots.entries[idx];
                 if (root.used && root.sent < 1 && places < kDue && same_part(root)) send_places[places++] = root.part;
                 roots.remove_index(idx);
             }
         }
     }
+    proxy_forget(false, lights, next_light_update);
+    proxy_forget(true, decals, next_decal_update);
     {
         Held held(poses_lock);
         for (unsigned w = 0; w < kPoses / 64; ++w) {
-            uint64_t m = poses.used_bits[w];
-            while (m) {
-                const unsigned idx = w * 64 + first_bit(m);
-                m &= m - 1;
+            uint64_t mask = poses.used_bits[w];
+            while (mask) {
+                const unsigned idx = w * 64 + first_bit(mask);
+                mask &= mask - 1;
                 Pose& pose = poses.entries[idx];
                 Held item(pose.entry_lock);
                 if (pose.used && (pose.sent < 1 || pose.endpoint_due) && poses_due < kDue && same_part(pose))
@@ -980,6 +1223,13 @@ void scene_forget() {
             }
         }
     }
+    BonePose* pooled[kBonePool];
+    unsigned draining = 0;
+    {
+        Held held(lends_lock);
+        while (bone_pool_count) pooled[draining++] = bone_pool[--bone_pool_count].blend;
+    }
+    for (unsigned i = 0; i < draining; ++i) release(pooled[i]);
     send(send_places, places, send_poses, poses_due);
 }
 
@@ -993,6 +1243,8 @@ SceneCounts scene_counts(bool clear) {
         Held held(poses_lock);
         out.bones = poses.count_used();
     }
+    out.lights = lights.count_used();
+    out.decals = decals.count_used();
     if (clear) counts = {};
     return out;
 }

@@ -102,7 +102,8 @@ inline PlacementMode map_mode_before_play(uint64_t world) {
             if (!game::is_a(actor, rule_class)) continue;
             game::Place place;
             game::Value value;
-            if (game::find_place(game::type_of(actor), actor, "GameRule", place) == TSUCHI_OK &&
+            if ((game::find_place(game::type_of(actor), actor, "GameSettings.GameRule", place) == TSUCHI_OK ||
+                 game::find_place(game::type_of(actor), actor, "GameRule", place) == TSUCHI_OK) &&
                 game::read_value(place, value) == TSUCHI_OK && value.kind == game::ValueKind::integer) rule = value.integer;
         }
     }

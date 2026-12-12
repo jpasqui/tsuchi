@@ -198,7 +198,7 @@ bool place(uint64_t actor, const float location[3], const float rotation[3]) {
     game::Transform to{};
     memcpy(to.location, location, sizeof to.location);
     memcpy(to.angles, rotation, sizeof to.angles);
-    return game::set_transform(actor, to) == TSUCHI_OK;
+    return game::set_transform(actor, to, true) == TSUCHI_OK;
 }
 
 } // namespace

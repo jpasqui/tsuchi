@@ -217,9 +217,10 @@ public:
     // Whether the widget `key` ticks now through its entry `entry`; when it does, `seconds` becomes what it let pass
     // and this frame together.
     bool admit(uint64_t key, uint32_t entry, uint64_t step, float& seconds) {
+        const unsigned start = unsigned((((key >> 4) * 0x9E3779B97F4A7C15ull) >> 32) ^ entry) & (kRoom - 1);
         Pace* room = nullptr;
         for (unsigned probe = 0; probe < kRoom; ++probe) {
-            Pace& pace = paces_[(key * 0x9E3779B97F4A7C15ull + entry + probe) % kRoom];
+            Pace& pace = paces_[(start + probe) & (kRoom - 1)];
             if (pace.key == key && pace.entry == entry) {
                 if (pace.step == step) {
                     pace.waited += seconds;
@@ -230,7 +231,11 @@ public:
                 pace.step = step;
                 return true;
             }
-            if (!room && (!pace.key || pace.step + 30 < step)) room = &pace;
+            if (!pace.key) {
+                if (!room) room = &pace;
+                break;
+            }
+            if (!room && pace.step + 30 < step) room = &pace;
         }
         if (room) *room = {key, entry, step, 0};
         return true; // with no room it ticks as it would without the presenter

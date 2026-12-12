@@ -413,6 +413,7 @@ struct Hung {
 constexpr unsigned kHungRoom = 64;
 constexpr uint32_t kCollapsed = 1, kHidden = 2; // the engine's visibilities: not laid out, and laid out but not drawn
 Hung hung_marks[kHungRoom] = {};
+uint32_t hung_active = 0;
 
 Hung* hung_of(uint64_t slot) {
     for (Hung& entry : hung_marks)
@@ -452,6 +453,7 @@ void show_hung(Hung& entry, bool shown) {
 }
 
 void drop_hung(Hung& entry) {
+    if (entry.used) --hung_active;
     if (entry.hidden && alive(entry.slot, entry.slot_weak)) show_hung(entry, true);
     entry = {};
 }
@@ -468,6 +470,7 @@ bool hung_point(const Hung& entry, float out[3]) {
 }
 
 void hung_present() {
+    if (!hung_active) return;
     const bool between = moment.active && (moment.parts & kPartMarkers);
     const double place = at();
     const auto projection = next_project ? next_project : site_function<WorldToScreen>(t::code_site::world_to_screen.number);
@@ -535,6 +538,7 @@ constexpr unsigned kPromptRoom = 64, kHideRoom = 32;
 constexpr uint64_t kPromptForget = 60; // frames without a placement before a prompt is forgotten
 Prompt prompts[kPromptRoom] = {};
 PromptHide hides[kHideRoom] = {};
+uint32_t prompts_active = 0;
 
 bool prompt_shown(uint8_t visibility) { return visibility == 0 || visibility == 3 || visibility == 4; }
 
@@ -580,7 +584,7 @@ void note_prompt(uint64_t widget, const Projection& seen) {
     for (unsigned i = 0; i < kPromptRoom && !prompt; ++i)
         if (prompts[i].used && prompts[i].widget == widget) prompt = &prompts[i];
     for (unsigned i = 0; i < kPromptRoom && !prompt; ++i)
-        if (!prompts[i].used) prompt = &prompts[i], *prompt = {}, prompt->used = true, prompt->widget = widget;
+        if (!prompts[i].used) prompt = &prompts[i], *prompt = {}, prompt->used = true, prompt->widget = widget, ++prompts_active;
     if (!prompt) return;
     const uint64_t actor = game::read_or<uint64_t>(widget + t::action_marker::actor);
     if (actor != prompt->actor) give_back(*prompt);
@@ -592,15 +596,18 @@ void note_prompt(uint64_t widget, const Projection& seen) {
 
 // Before each picture: a prompt the game showed again since it was placed is hidden again.
 void prompts_present() {
+    if (!prompts_active) return;
     for (Prompt& prompt : prompts) {
         if (!prompt.used) continue;
         if (!alive(prompt.widget, prompt.weak)) {
             prompt = {};
+            --prompts_active;
             continue;
         }
         if (prompt.frame + kPromptForget < moment.frame) {
             give_back(prompt);
             prompt = {};
+            --prompts_active;
             continue;
         }
         // Pointed at another actor since its placement: what a hold did to it ends, and the new actor's holds apply.
@@ -663,7 +670,7 @@ bool markers_hang(uint64_t slot, uint64_t actor, uint64_t controller, const floa
     Hung* entry = hung_of(slot);
     if (entry && (entry->actor != actor || memcmp(entry->offset, offset, sizeof entry->offset))) entry->to = 0, entry->pair = false;
     for (unsigned i = 0; !entry && i < kHungRoom; ++i)
-        if (!hung_marks[i].used) entry = &hung_marks[i], *entry = {}, entry->used = true;
+        if (!hung_marks[i].used) entry = &hung_marks[i], *entry = {}, entry->used = true, ++hung_active;
     if (!entry) return false;
     entry->slot = slot, entry->slot_weak = game::to_weak_value(slot);
     entry->actor = actor, entry->actor_weak = game::to_weak_value(actor);

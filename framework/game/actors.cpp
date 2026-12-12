@@ -129,7 +129,7 @@ bool get_transform(uint64_t actor, Transform& out) {
     return true;
 }
 
-TSUCHI_Result set_transform(uint64_t actor, const Transform& to) {
+TSUCHI_Result set_transform(uint64_t actor, const Transform& to, bool tracking) {
     const uint64_t root = read_or<uint64_t>(actor + t::game_actor::root);
     if (!root || !t::bound(t::fn::set_actor_location_and_rotation) || !t::bound(t::fn::set_component_world_rotation)) return TSUCHI_NOT_READY;
     alignas(8) unsigned char hit[t::most::sweep_result_bytes] = {}; // where a sweep would report what it hit; nothing is swept
@@ -142,7 +142,10 @@ TSUCHI_Result set_transform(uint64_t actor, const Transform& to) {
     if (can_warp_body(actor, root)) {
         float location[3] = {to.location[0], to.location[1], to.location[2]};
         float angles[3] = {root_angles[0], root_angles[1], root_angles[2]};
+        const TrackWarp previous = track_warp;
+        if (tracking) track_warp = {reinterpret_cast<void*>(actor), location};
         t::fn::warp_actor(reinterpret_cast<void*>(actor), location, angles, false, false, false);
+        track_warp = previous;
     }
     t::fn::set_actor_location_and_rotation(reinterpret_cast<void*>(actor), false, hit, true, to.location[0], to.location[1], to.location[2],
                                            root_angles[0], root_angles[1], root_angles[2]);

@@ -1,5 +1,6 @@
 // Exercise the actual loan table with a shared master and an out-of-order return.
 #include <cassert>
+#include <atomic>
 #include <thread>
 #include "../../framework/game/presenter_scene.cpp"
 #include "../../framework/game/rhi_optimizations.cpp"
@@ -37,6 +38,22 @@ static void check_uniform_update() {
 void check_pose_loans() {
     check_uniform_update();
     using namespace tsuchi;
+    MomentSlot slot{};
+    std::atomic<unsigned> ready{0};
+    auto read = [&] {
+        ++ready;
+        for (;;) {
+            const PresentedMoment m = slot.load();
+            assert(m.steps == m.frame * 3);
+            if (m.frame == 20000) break;
+        }
+    };
+    std::thread one(read), two(read);
+    while (ready.load() < 2) std::this_thread::yield();
+    for (uint64_t n = 1; n <= 20000; ++n) slot.store({true, n * 3, 0.5f, n, kAllParts});
+    one.join();
+    two.join();
+
     presenter::BonePose bone{};
     const auto native = reinterpret_cast<uint64_t>(&bone);
     PoseArray master{native, 1, 1}, other{native, 1, 1};

@@ -1259,6 +1259,7 @@ structs:
     fields: {state: 0x5C}
   world:
     fields: {levels: 0x138, persistent_level: 0x30, level_name: 0x18,
+             parameter_collections: 0x188, # TArray<UMaterialParameterCollectionInstance*>
              seconds: 0x598, real_seconds: 0x5A0, delta_seconds: 0x5A8}  # its clocks, as floats
   world_settings:
     fields: {fix_delta: 0x668,        # the entry of its function table that clamps a frame's length; see fix_delta
@@ -1569,7 +1570,17 @@ structs:
     fields: {start_cull_distance: 0x59C, end_cull_distance: 0x5A0}
   scene_component:                  # a part of an actor that has a place in the world
     fields: {owner: 0xA0, attach_parent: 0xC0, attach_children: 0xD0, velocity: 0x140,
-             rotation: 0x1C0, location: 0x1D0}  # a quaternion, then a place
+             rotation: 0x1C0, location: 0x1D0, scale: 0x1DC}  # ComponentToWorld: quaternion, location, scale
+  light_component:                  # ULightComponent: scene proxy for moving lights and shadows
+    fields: {proxy: 0x2B0}
+  decal_component:                  # UDecalComponent: projected size and scene proxy for moving/scaling decals
+    fields: {decal_size: 0x21C, proxy: 0x228}
+  particle_component:               # UParticleSystemComponent: BaseScale for scaled emitters (e.g. whistle circle)
+    fields: {base_scale: 0x6C8}
+  mpc_instance:                     # UMaterialParameterCollectionInstance: asset pointer and render resource
+    fields: {collection: 0x30, resource: 0xE0}
+  mpc_asset:                        # UMaterialParameterCollection: StateId (FGuid) and parameter counts
+    fields: {state_id: 0x28, scalar_count: 0x40, vector_count: 0x50}
   object_vtable:                    # entries in every object's function table
     fields: {process_event: {at: 0x228, args: [pointer, pointer, pointer]}}
   struct_vtable:
@@ -2150,6 +2161,9 @@ functions:
   mark_render_state: {address: 0x52597B0, args: [pointer]}
   # A widget -> the scale of the screen it is on (the viewport's DPI scale).
   widget_scale: {address: 0x4C85290, returns: f32, args: [pointer]}
+  # Material parameter collection read/push: GetParameterData(instance, out_tarray) and GameThread_UpdateContents(resource, guid, tarray, name, recreate).
+  mpc_get_data: {address: 0x567F850, args: [pointer, pointer]}
+  mpc_update_contents: {address: 0x567E540, args: [pointer, const_pointer, const_pointer, const_pointer, bool]}
 
   # net
   socket_socket: {address: 0x62EE750, returns: i32, args: [i32, i32, i32]}
@@ -2350,6 +2364,13 @@ slots:
   # The renderer's scene: (scene, part) sends a part's place to it; (scene, part) takes a part out of it.
   scene_update: {table: 0x8E45098, offset: 0x20, stock: 0x4570050, args: [pointer, pointer]}
   scene_remove: {table: 0x8E45098, offset: 0x8, stock: 0x45720F0, args: [pointer, pointer]}
+  # Moving lights and decals in FScene: (scene, component).
+  scene_update_light: {table: 0x8E45098, offset: 0x178, stock: 0x457A1C0, args: [pointer, pointer]}
+  scene_remove_light: {table: 0x8E45098, offset: 0x58, stock: 0x457B710, args: [pointer, pointer]}
+  scene_update_decal: {table: 0x8E45098, offset: 0x98, stock: 0x4575F90, args: [pointer, pointer]}
+  scene_remove_decal: {table: 0x8E45098, offset: 0x90, stock: 0x4575AD0, args: [pointer, pointer]}
+  # UParticleSystemComponent::UpdateDynamicData: pushes particle data including BaseScale to the scene proxy.
+  particle_dynamic_data: {table: 0x91A7100, offset: 0xA20, stock: 0x5716150, args: [pointer]}
   # A skinned part's mesh object builds the renderer's bones: (mesh object, level of detail, part, morphs, weights, previous bones).
   mesh_update: {table: 0x9033510, offset: 0x28, stock: 0x59A6C60, args: [pointer, i32, pointer, pointer, pointer, u32]}
   # A creature's life gauge is placed on the screen once a step: (gauge, the frame's length). It projects its anchor

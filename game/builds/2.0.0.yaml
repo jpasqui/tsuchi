@@ -1216,6 +1216,7 @@ structs:
       levels: 312
       persistent_level: 48
       level_name: 24
+      parameter_collections: 392
       seconds: 1432
       real_seconds: 1440
       delta_seconds: 1448
@@ -1697,6 +1698,26 @@ structs:
       velocity: 320
       rotation: 448
       location: 464
+      scale: 476
+  light_component:
+    fields:
+      proxy: 688
+  decal_component:
+    fields:
+      decal_size: 540
+      proxy: 552
+  particle_component:
+    fields:
+      base_scale: 1736
+  mpc_instance:
+    fields:
+      collection: 48
+      resource: 224
+  mpc_asset:
+    fields:
+      state_id: 40
+      scalar_count: 64
+      vector_count: 80
   object_vtable:
     fields:
       process_event: 552
@@ -2375,6 +2396,8 @@ functions:
   mark_pose_dirty: 86731696
   mark_render_state: 86729680
   widget_scale: 80617680
+  mpc_get_data: 91079824
+  mpc_update_contents: 91074944
   socket_socket: 104117744
   socket_set_sock_opt: 104117920
   socket_close: 104117888
@@ -2548,6 +2571,26 @@ slots:
     table: 149699640
     offset: 8
     stock: 73199936
+  scene_update_light:
+    table: 149699640
+    offset: 376
+    stock: 73232912
+  scene_remove_light:
+    table: 149699640
+    offset: 88
+    stock: 73238368
+  scene_update_decal:
+    table: 149699640
+    offset: 152
+    stock: 73215968
+  scene_remove_decal:
+    table: 149699640
+    offset: 144
+    stock: 73214752
+  particle_dynamic_data:
+    table: 153246880
+    offset: 2592
+    stock: 91696528
   mesh_update:
     table: 151724208
     offset: 40
