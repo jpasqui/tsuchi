@@ -12,6 +12,7 @@
 
 #include <string.h>
 
+#include "actors.h"
 #include "game.h"
 #include "hooks.h"
 #include "native_routes.h"
@@ -957,8 +958,9 @@ using ActorWarp = decltype(t::code_site::actor_warp)::Function;
 ActorWarp next_warp = nullptr;
 
 void actor_warp(void* actor, void* place, void* angles, bool turn, bool ground, bool height) {
+    const bool tracking = on_game_thread() && game::track_warp.take(actor, place);
     next_warp(actor, place, angles, turn, ground, height);
-    presenter_cut(reinterpret_cast<uint64_t>(actor));
+    if (!tracking) presenter_cut(reinterpret_cast<uint64_t>(actor));
 }
 
 } // namespace

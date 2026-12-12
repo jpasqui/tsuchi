@@ -97,7 +97,8 @@ bool request_ground_velocity(uint64_t actor, const float velocity[3]) {
     ++b->requests;
     return true;
 }
-TSUCHI_Result set_transform(uint64_t actor, const Transform& to) {
+TSUCHI_Result set_transform(uint64_t actor, const Transform& to, bool tracking) {
+    if (!tracking) return TSUCHI_INVALID;
     Body* b = body(actor);
     if (!b) return TSUCHI_NOT_FOUND;
     memcpy(b->location, to.location, sizeof b->location);

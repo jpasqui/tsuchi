@@ -33,7 +33,21 @@ struct Transform {
 bool get_transform(uint64_t actor, Transform& out);
 // Moves the actor there at once, through nothing, as a teleport. TSUCHI_NOT_READY
 // when the actor has nothing to move or the game's own functions are missing.
-TSUCHI_Result set_transform(uint64_t actor, const Transform& to);
+TSUCHI_Result set_transform(uint64_t actor, const Transform& to, bool tracking = false);
+
+// A track uses the game's warp to refresh the body's cached position. Only this exact call on
+// the game thread is continuous motion. Consume it before the game can issue a nested warp.
+struct TrackWarp {
+    void* actor;
+    void* location;
+
+    bool take(void* who, void* where) {
+        if (!location || actor != who || location != where) return false;
+        *this = {};
+        return true;
+    }
+};
+inline TrackWarp track_warp{};
 
 // How fast the actor is moving, in centimeters per second: its physics body's
 // velocity while that is awake, else its root's own.

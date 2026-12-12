@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "actors.h"
 #include "engine_call.h"
 #include "files.h"
 #include "frame.h"
@@ -1622,6 +1623,20 @@ static void scene_in_game() {
     const size_t settled = renderer_x.size();
     for (int i = 0; i < 4; ++i) engine_frame(1.0f / 60);
     CHECK(renderer_x.size() == settled);
+    // Only the track's own body update keeps history. Unrelated and subsequent warps still cut.
+    {
+        auto warp = hook_of<void (*)(void*, void*, void*, bool, bool, bool)>(site_key(t::code_site::actor_warp));
+        void* who = reinterpret_cast<void*>(actor);
+        float location[3]{}, other[3]{};
+        const auto cuts = scene_counts(false).cuts;
+        game::track_warp = {who, location};
+        warp(who, other, nullptr, false, false, false);
+        CHECK(scene_counts(false).cuts == cuts + 1);
+        warp(who, location, nullptr, false, false, false);
+        CHECK(scene_counts(false).cuts == cuts + 1);
+        warp(who, location, nullptr, false, false, false);
+        CHECK(scene_counts(false).cuts == cuts + 2);
+    }
     // A warp is shown at once: no picture between where it was and where it went.
     part_speed = 30;
     for (int i = 0; i < 4; ++i) engine_frame(1.0f / 60);
