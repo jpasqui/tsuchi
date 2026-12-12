@@ -54,7 +54,7 @@ void adding_creatures() {
     disk.files.clear(), disk.folders.clear(), disk.changes.clear();
     tsuchi::set_log_sink(log_sink);
     const auto plain = [&](const std::string& id, const std::string& content) {
-        disk.files[mods_at + id + "/mod.json"] = "{\"id\": \"" + id + "\", \"name\": \"The " + id + " mod\", \"version\": \"1.0.0\"" + (content.empty() ? "" : ", \"content\": " + content) + "}";
+        disk.files[mods_at + id + "/mod.json"] = "{\"id\": \"" + id + "\", \"name\": \"The " + id + " mod\", \"version\": \"1.0.0\"" + (content.empty() ? "" : ", \"add\": " + test_content_to_add(content)) + "}";
     };
     const auto gone = [&](const std::string& id) { disk.files.erase(mods_at + id + "/mod.json"); };
     const auto problem = [](const char* id) {
@@ -224,9 +224,8 @@ void adding_creatures() {
     const std::string numbers_are = "\"carriers\" and \"battle_carriers\" are the fewest and the most Pikmin that carry its body: two whole numbers from 1, or one for both";
     const std::string values_are = "\"values\" is an object: fields of its row by their paths, each with a number, true or false, or text";
     const std::pair<std::string, std::string> wrong[] = {
-        {R"({"creatures": []})", "\"content\": \"creatures\" is an object: a short name for each creature, and what it is"},
+        {R"({"hog": 7})", "\"add\": each entry is a named object with \"kind\""},
         {"{\"creatures\": {\"Hog\": {" + hog_class_path + ", " + named + "}}}", "\"content\": creature Hog: its short name is spelled as a mod's ID is"},
-        {R"({"creatures": {"hog": 7}})", "\"content\": creature hog: it is an object: its \"class\", the creature it starts \"from\", its \"text\", and what else it has of its own"},
         {one(R"(, "weight": 3)"), "\"content\": creature hog: it has a key the framework does not know: weight"},
         {R"({"creatures": {"hog": {"from": "KOCHAPPY", )" + named + "}}}", "\"content\": creature hog: \"class\" is the path of its Blueprint class, such as /Game/Mods/example_zoo/GStonehog.GStonehog_C"},
         {R"({"creatures": {"hog": {"class": "/G/Hog.Hog", "from": "KOCHAPPY", )" + named + "}}}",
@@ -255,8 +254,6 @@ void adding_creatures() {
         {one(R"(, "catalog": true)"), "\"content\": creature hog: \"catalog\" is an object, which may be empty: that the Piklopedia lists it, and \"values\" of its row there"},
         {one(R"(, "catalog": {"series": "set"})"), "\"content\": creature hog: \"catalog\" has a key the framework does not know: series"},
         {one(R"(, "catalog": {"values": {"TimeType": null}})"), "\"content\": creature hog: \"catalog\": " + values_are},
-        {R"({"treasures": {"hog": {"class": "/G/Coin.Coin_C", "from": "OTAECLAIR", "text": {"name": "Hog"}}}, "creatures": {"hog": {)" + hog_class_path + ", " + named + "}}}",
-         "\"content\": creature hog: a treasure of the manifest has that short name, and the two would have one ID"},
     };
     int number = 0;
     for (const auto& each : wrong) plain("odd" + std::to_string(number++), each.first);

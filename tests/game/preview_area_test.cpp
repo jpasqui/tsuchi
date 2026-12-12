@@ -164,6 +164,7 @@ void setup() {
 namespace tsuchi {
 ModRecord* find_mod(const char*) { return nullptr; }
 bool add_manifest_section(const ManifestSection&) { std::abort(); }
+void register_manifest_backend(ManifestDomain, ManifestBackend) { std::abort(); }
 bool each_frame(void (*)()) { std::abort(); }
 TSUCHI_Result hook_wrap(TSUCHI_Mod*, uint64_t, uint64_t, void*, uint32_t, uint64_t*, void**) { std::abort(); }
 Patch patch_found() { return Patch::right; }

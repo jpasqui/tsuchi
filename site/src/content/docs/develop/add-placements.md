@@ -16,20 +16,31 @@ includes the assets your level needs and leaves game assets out of the mod.
 
 ## Lists
 
-Add your list to a `maps` entry, using the list's package path without an object name
+Declare your list under `add`, using the list's package path without an object name
 after a dot. For example:
 
 ```json
-"maps": [{
-  "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P",
-  "placements": ["/Game/Mods/terrain_course/Cave_Objects"],
-  "ai": "maps/cave.ai"
-}]
+"add": {
+  "placements": {
+    "kind": "placements",
+    "to": {
+      "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P"
+    },
+    "package": "/Game/Mods/terrain_course/Cave_Objects"
+  },
+  "ai": {
+    "kind": "ai",
+    "to": {
+      "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P"
+    },
+    "file": "maps/cave.ai"
+  }
+}
 ```
 
 The game keeps its rows in an `ActorPlacementInfoAsset`, and its maps name an
 `ActorPlacementInfoListAsset`, which holds one or more of those in `AssetList`. You can
-name either one in `placements`. When you name an `ActorPlacementInfoListAsset`, Tsuchi
+name either one in `package`. When you name an `ActorPlacementInfoListAsset`, Tsuchi
 gives each list in its `AssetList` in turn. Kadan exports both.
 
 Keep the first row of each `ActorPlacementInfoAsset` as the mark row, and leave its actor
@@ -57,7 +68,7 @@ keeps its progress if you switch between naming that asset and naming the
 `ActorPlacementInfoListAsset` that holds it.
 
 To add more objects in an update, make another list at a new path and add it to
-`placements` or to your `ActorPlacementInfoListAsset`'s `AssetList`. Test with a save that
+a `placements` entry or to your `ActorPlacementInfoListAsset`'s `AssetList`. Test with a save that
 visited the previous version, then with one that hasn't visited the modded map.
 
 **Warning:** Removing a placement mod doesn't erase its saved generators. The game
@@ -70,14 +81,14 @@ generator with that number, Tsuchi skips the row and reports it in the log.
 
 ## Modes
 
-If you omit `mode`, your placement lists and AI apply to daytime story play. Add
+If you omit `mode` from `to`, your placement lists and AI apply to daytime story play. Add
 `"mode": "night"` or `"mode": "olimar"` for the other modes. If a mode entry only adds
 placements or AI, it uses the shared ground. See
 [Change a map](/develop/change-a-map/) for shared ground and ground overrides.
 
 ## AI
 
-Put your binary AI file in your mod's folder, then give its relative path in `ai`.
+Put your binary AI file in your mod's folder, then give its relative path in the `file` field of an `ai` entry.
 Make sure its entries match the placements, as each entry names a generator by its
 placement number and actor class. The file holds groups of AI values as bytes written
 by the game's serializer. Tsuchi applies those values each time the creature's AI

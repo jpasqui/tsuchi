@@ -2,10 +2,22 @@
   "id": "check.declared",
   "name": "Check declared",
   "version": "1.0.0",
-  "tables": {
-    "/Game/Carrot4/Core/GActor/DT_TekiParameter.DT_TekiParameter": {"KOCHAPPY": {"MaxLife": 77}}
-  },
-  "text": {
-    "GenseiName": {"TsuchiDeclared": "Declared by a manifest"}
-  }
+  "change": [
+    {
+      "target": {
+        "table": "/Game/Carrot4/Core/GActor/DT_TekiParameter.DT_TekiParameter",
+        "row": "KOCHAPPY"
+      },
+      "set": {
+        "MaxLife": 77
+      }
+    },
+    {
+      "target": {
+        "text": "GenseiName",
+        "key": "TsuchiDeclared"
+      },
+      "value": "Declared by a manifest"
+    }
+  ]
 }

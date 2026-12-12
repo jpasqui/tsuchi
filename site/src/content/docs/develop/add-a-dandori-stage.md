@@ -11,7 +11,7 @@ the stage's parent scene, floor scene, and placement counts in your mod's
 [container](/develop/publish/#container). Give the two scenes a unique key based on
 the menu you want to use.
 
-| Menu | `kind` | Example key | Inherit from |
+| Menu | `stage_kind` | Example key | Inherit from |
 | --- | --- | --- | --- |
 | Title screen Dandori Battle | `local_battle` | `CaveLVS_Riverbank` | `SD_CaveLVS` |
 | Corgwin's Dandori Battle | `battle` | `CaveVS_Riverbank` | `SD_Cave` |
@@ -26,12 +26,13 @@ Each sublevel's name must contain the world's name without the `_P` suffix. For
 Kadan exports already follow this convention. If you copy and rename a world, rename
 its sublevels too. The game hides sublevels whose names do not match.
 
-This `new_stages` declaration in `mod.json` adds a title-screen battle.
+This `stage` declaration in `mod.json` adds a title-screen battle.
 
 ```json
-"new_stages": {
+"add": {
   "riverbank": {
-    "kind": "local_battle",
+    "kind": "stage",
+    "stage_kind": "local_battle",
     "name": "Riverbank",
     "scene": "/Game/Mods/riverbank/SD_CaveLVS_Riverbank.SD_CaveLVS_Riverbank",
     "floor": "/Game/Mods/riverbank/SD_CaveLVS_Riverbank_F00.SD_CaveLVS_Riverbank_F00",
@@ -62,15 +63,22 @@ areas have, so the record can't go in another area. You can leave `area` out, or
 `"Area500_P"`.
 
 ```json
-"new_stages": {
+"add": {
   "quarry": {
-    "kind": "battle",
+    "kind": "stage",
+    "stage_kind": "battle",
     "name": "Quarry",
     "scene": "/Game/Mods/quarry/SD_CaveVS_Quarry.SD_CaveVS_Quarry",
     "floor": "/Game/Mods/quarry/SD_CaveVS_Quarry_F00.SD_CaveVS_Quarry_F00",
     "world": "/Game/Mods/quarry/Quarry_P",
-    "preset": {"table": "/Game/Mods/quarry/DT_Quarry.DT_Quarry", "row": "StartingPikmin"},
-    "ui": {"table": "/Game/Mods/quarry/DT_QuarryInfo.DT_QuarryInfo", "row": "CaveVS_Quarry"}
+    "preset": {
+      "table": "/Game/Mods/quarry/DT_Quarry.DT_Quarry",
+      "row": "StartingPikmin"
+    },
+    "ui": {
+      "table": "/Game/Mods/quarry/DT_QuarryInfo.DT_QuarryInfo",
+      "row": "CaveVS_Quarry"
+    }
   }
 }
 ```

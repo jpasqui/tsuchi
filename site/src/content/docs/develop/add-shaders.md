@@ -21,10 +21,15 @@ it needs and its compiled shader set, and leaves game assets out of the package.
 ## Manifest
 
 Put your *shader set*, the binary file of compiled shaders, in your mod's folder and
-give its relative path in `shaders`. For example:
+declare its relative path in a `shaders` entry under `add`.
 
 ```json
-"shaders": "shaders.bin"
+"add": {
+  "effects": {
+    "kind": "shaders",
+    "file": "shaders.bin"
+  }
+}
 ```
 
 Keep that file with the material it was made for. Make your material instance with a

@@ -33,6 +33,7 @@
 #include "ids.h"
 #include "json.h"
 #include "list.h"
+#include "manifest_backends.h"
 #include "mods.h"
 #include "objects.h"
 #include "reflect.h"
@@ -1361,7 +1362,7 @@ TSUCHI_Result add_name(TSUCHI_Mod *mod, const char *id, Name name) {
 } // namespace game
 
 void content_start() {
-    add_manifest_section({"content", well_formed, begin});
+    register_manifest_backend(ManifestDomain::content, {well_formed, begin});
     each_frame(step);
 }
 

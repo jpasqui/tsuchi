@@ -19,17 +19,18 @@ exporting it, and include the rebuilt data in your mod.
 
 Use Unreal's actor tools for scenery and gameplay objects. Kadan's editor export attaches
 creator levels to an imported game map. For an independent destination, cook your world and
-scene as separate assets and declare them in `new_maps`. Put the cooked files in your
+scene as separate assets and declare them in `add`. Put the cooked files in your
 mod's [container](/develop/publish/#container), next to `mod.json`.
 
 ## Manifest
 
-Add your area under `new_maps`, using a short name of your own. Your area gets its own
+Add your area under `add`, using a short name of your own. Your area gets its own
 progress and travel destination. For example:
 
 ```json
-"new_maps": {
+"add": {
   "course": {
+    "kind": "map",
     "name": "Terrain Course",
     "world": "/Game/Mods/terrain_course/Area005_P",
     "scene": "/Game/Mods/terrain_course/SD_Area005.SD_Area005",
@@ -38,8 +39,15 @@ progress and travel destination. For example:
       "texture": "/Game/Mods/terrain_course/UI/T_CourseRadar.T_CourseRadar",
       "size": 12000
     },
-    "pikmin": ["red", "ice"],
-    "totals": {"treasures": 3, "castaways": 0, "flarlic": 1}
+    "pikmin": [
+      "red",
+      "ice"
+    ],
+    "totals": {
+      "treasures": 3,
+      "castaways": 0,
+      "flarlic": 1
+    }
   }
 }
 ```
@@ -139,7 +147,7 @@ keeps the area out of daytime Explore and `story.travel`.
 Set `"olimar": true` to include the area in Olimar's Shipwreck Tale once his story
 opens its first base. The stock `DT_QuestHeroStory` table's
 `Hero_UnlockArea002_Child_01` row shows how a ship-part goal runs `UnlockArea` in
-Olimar's story. Supply a first base and Hero placements in the cooked world or through a `maps`
+Olimar's story. Supply a first base and Hero placements in the cooked world or through a `placements`
 entry with `"mode": "olimar"`. Use Hero placement counts for the scene the game loads.
 Check that the player can take off, land, and deliver a ship part while the native
 Olimar campaign is running.
@@ -159,7 +167,7 @@ Cook `DT_CourseNights` with the same row type as `DT_PresetPikmin`. Set
 `NightStartCampId` to `0`, give the expedition a point maximum in `MaxNightPoint`,
 and include all ten stock color keys in both starting Pikmin maps. Set `difficulty`
 from 0 to 5 for the menu. Supply Lumiknolls and the rest of the night's placements in
-the world or through a `maps` entry with `"mode": "night"`. Check the correct camp,
+the world or through a `placements` entry with `"mode": "night"`. Check the correct camp,
 starting Pikmin, timer, objective, and result for each night.
 Set `camp_name` to name the first camp in the picker. The default is the area's name.
 The game unlocks the expeditions through its normal night progression after the

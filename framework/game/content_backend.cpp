@@ -39,8 +39,7 @@ void end_declaration(void* context, uint64_t) {
     if (!declaration->active) discard(declaration);
 }
 bool allowed(const char* key) {
-    return !strcmp(key, "content") || !strcmp(key, "new_maps") || !strcmp(key, "maps") ||
-           !strcmp(key, "tables") || !strcmp(key, "text");
+    return !strcmp(key, "add") || !strcmp(key, "change");
 }
 const char* reason(TSUCHI_Result result) {
     switch (result) {
@@ -100,11 +99,16 @@ void step() {
         const uint64_t previous_floor = isolate_ownership(mod, declaration->first);
         Text problem;
         TSUCHI_Result result = TSUCHI_OK;
-        for (const Json* part = declaration->tree->first; part; part = part->next) {
+        set_active_declaration_tree(declaration->tree);
+        const char* const order[] = {"add", "change"};
+        for (const char* key : order) {
+            const Json* part = declaration->tree->find(key);
+            if (!part) continue;
             if (!mod_usable(mod)) { result = TSUCHI_NOT_READY; break; }
-            result = manifest_part(part->name, mod, *part, problem, true);
+            result = manifest_part(key, mod, *part, problem, true);
             if (result != TSUCHI_OK) break;
         }
+        set_active_declaration_tree(nullptr);
         problem.clear();
         declaration->last = ownership_mark(mod);
         isolate_ownership(mod, previous_floor);

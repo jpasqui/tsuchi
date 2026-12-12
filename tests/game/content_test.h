@@ -68,7 +68,7 @@ void adding_content() {
     disk.files.clear(), disk.folders.clear(), disk.changes.clear();
     tsuchi::set_log_sink(log_sink);
     const auto plain = [&](const std::string& id, const std::string& content, const std::string& more = "") {
-        disk.files[mods_at + id + "/mod.json"] = "{\"id\": \"" + id + "\", \"name\": \"The " + id + " mod\", \"version\": \"1.0.0\"" + more + (content.empty() ? "" : ", \"content\": " + content) + "}";
+        disk.files[mods_at + id + "/mod.json"] = "{\"id\": \"" + id + "\", \"name\": \"The " + id + " mod\", \"version\": \"1.0.0\"" + more + (content.empty() ? "" : ", \"add\": " + test_content_to_add(content)) + "}";
     };
     const auto gone = [&](const std::string& id) { disk.files.erase(mods_at + id + "/mod.json"), disk.files.erase(mods_at + id + "/main.lua"); };
     const auto problem = [](const char* id) {
@@ -268,7 +268,7 @@ void adding_content() {
     // ---- How it is written: judged as the manifest is read, with the treasure and what is wrong ----
     const std::string ruby_class_path = R"("class": "/G/Ruby.Ruby_C", "from": "OTAECLAIR")", named = R"("text": {"name": "Ruby"})";
     const std::pair<std::string, std::string> wrong[] = {
-        {R"({"pikmin": []})", "\"content\": \"pikmin\" is an object: a short name for each type"},
+        {R"({"amber": {"kind": "pikmins"}})", "\"add\": amber has an unknown kind: pikmins"},
         {R"({"pikmin": {"Amber": {"from":"red"}}})", "\"content\": Pikmin Amber: it needs a short name and an object"},
         {R"({"pikmin": {"amber": {}}})", "\"content\": Pikmin amber: \"from\" names a stock type from red through ice"},
         {R"({"pikmin": {"amber": {"from":"glow"}}})", "\"content\": Pikmin amber: \"from\" names a stock type from red through ice"},
@@ -279,15 +279,13 @@ void adding_content() {
         {R"({"pikmin": {"amber": {"from":"red", "values":{"PikminColor":8}}}})", "\"content\": Pikmin field cannot be set: PikminColor"},
         {R"({"pikmin": {"amber": {"from":"red", "values":{"pikmincolor[0]":8}}}})", "\"content\": Pikmin field cannot be set: pikmincolor[0]"},
         {R"({"pikmin": {"amber": {"from":"red", "values":{"LeafSpeed":[1]}}}})", "\"content\": Pikmin field cannot be set: LeafSpeed"},
-        {R"([])", "\"content\" is an object: \"treasures\" and \"creatures\", each by a short name, and the treasures' \"treasure_series\""},
-        {R"({"pikmins": {}})", "\"content\" has a key the framework does not know: pikmins"},
-        {R"({"treasures": []})", "\"content\": \"treasures\" is an object: a short name for each treasure, and what it is"},
-        {R"({"treasure_series": 5})", "\"content\": \"treasure_series\" is an object: a short name for each series, and what it is"},
+        {R"([])", "\"add\" is an object mapping entry names to declarations"},
+        {R"({"bad": {}})", "\"add\": bad needs a \"kind\" text field"},
+        {R"({"ruby": 7})", "\"add\": each entry is a named object with \"kind\""},
         {R"({"treasure_series": {"Set": {"name": "A"}}})", "\"content\": series Set: its short name is spelled as a mod's ID is"},
         {R"({"treasure_series": {"set": {}}})", "\"content\": series set: it is an object with its \"name\", the name people see"},
         {R"({"treasure_series": {"set": {"name": "A", "bonus": 2}}})", "content: series bonus is a fraction from 0 to 1"},
         {"{\"treasures\": {\"Ruby\": {" + ruby_class_path + ", " + named + "}}}", "\"content\": treasure Ruby: its short name is spelled as a mod's ID is"},
-        {R"({"treasures": {"ruby": 7}})", "\"content\": treasure ruby: it is an object: its \"class\", the treasure it starts \"from\", its \"text\", and what else it has of its own"},
         {"{\"treasures\": {\"ruby\": {" + ruby_class_path + ", " + named + ", \"weight\": 3}}}", "\"content\": treasure ruby: it has a key the framework does not know: weight"},
         {"{\"treasures\": {\"ruby\": {\"from\": \"OTAECLAIR\", " + named + "}}}", "\"content\": treasure ruby: \"class\" is the path of its Blueprint class, such as /Game/Mods/example_gems/GOtaRuby.GOtaRuby_C"},
         {"{\"treasures\": {\"ruby\": {\"class\": \"/G/Ruby.Ruby\", \"from\": \"OTAECLAIR\", " + named + "}}}",
@@ -633,7 +631,7 @@ void adding_content() {
 
     // A dotted package folder cannot be a Blueprint class package.
     const std::string bad_path=mods_at+"dot/mod.json";
-    disk.files[bad_path]=R"({"id":"dot", "name":"Dot", "version":"1.0.0", "content":{"treasures":{"gift":{"class":"/G/with.dot/T.T_C","from":"OTAECLAIR","text":{"name":"Gift"}}}}})";
+    disk.files[bad_path]=R"({"id":"dot", "name":"Dot", "version":"1.0.0", "add":{"gift":{"kind":"treasure","class":"/G/with.dot/T.T_C","from":"OTAECLAIR","text":{"name":"Gift"}}}})";
     tsuchi::forget_records();
     CHECK(tsuchi::find_mods()==TSUCHI_OK && problem("dot").find("no content path")!=std::string::npos);
     disk.files.erase(bad_path);

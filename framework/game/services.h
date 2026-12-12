@@ -60,6 +60,7 @@ MapCounts map_counts();
 // `mods_start`.
 void content_start();
 void content_service_start();
+void changes_start();
 void content_squad_start(TSUCHI_Mod* self);
 // What has become of them: the treasures of the mods that run now, and since the framework started, treasures
 // made, rows added to the game's tables, rows entered in a loaded world's lists and lists that could not be

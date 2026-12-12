@@ -32,38 +32,56 @@ same asset, the game uses the one from the mod that loads later.
 
 ## Manifest
 
-Add a `maps` entry to `mod.json` and name the original world by its package path.
+Use `add` in `mod.json` and name the original world by its package path.
 For example, you can add ground to a cave with this entry:
 
 ```json
-"maps": [{
-  "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P",
-  "levels": ["/Game/Mods/terrain_course/Cave000_F00_Mine"],
-  "changes": "maps/cave.json",
-  "navigation": "maps/cave.nav"
-}]
+"add": {
+  "levels": {
+    "kind": "level",
+    "to": {
+      "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P"
+    },
+    "package": "/Game/Mods/terrain_course/Cave000_F00_Mine"
+  },
+  "navigation": {
+    "kind": "navigation",
+    "to": {
+      "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P"
+    },
+    "file": "maps/cave.nav"
+  }
+}
 ```
 
-Write package paths for `map` and `levels`, without an object name after a dot.
-For `changes` and `navigation`, write paths relative to your mod's folder. Pack only
-your own assets, as Tsuchi loads the game's map and applies your changes.
+Use package paths for `map` and `package`, without an object name after a dot.
+Give the navigation file's path relative to the mod folder.
 
 ## Scenery
 
-Keep the original actor and sublevel names in your changes file. In `maps/cave.json`, give positions
-in centimeters, rotation as pitch, yaw, and roll in degrees, and scale as three factors.
-For example:
+Use the original actor and sublevel names in `change`. Give positions in centimeters,
+rotation as pitch, yaw and roll in degrees, and scale as three factors.
 
 ```json
-{"levels": {"Cave000_F00_GameArea": {
-  "move": {"CMA_T02_CP_1x1_3": {
-    "location": [120, -40, 0], "rotation": [0, 90, 0], "scale": [1, 1, 1]
-  }}
-}}}
+"change": [{
+  "target": {
+    "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P",
+    "level": "Cave000_F00_GameArea",
+    "actor": "CMA_T02_CP_1x1_3"
+  },
+  "set": {
+    "RelativeLocation": [120, -40, 0],
+    "RelativeRotation": [0, 90, 0],
+    "RelativeScale3D": [1, 1, 1]
+  }
+}]
 ```
 
-A sublevel entry can also contain `remove`, a list of actor names, and `set`, an object of
-actor names and property values. A `set` path follows the same rules as
+Use `"remove": true` instead of `set` to remove the actor. You can target a component
+for property edits. Removing an individual component is unsupported. When several
+entries set the same property of the same actor, the last value wins.
+
+A `set` path follows the same rules as
 [`reflection`](/reference/reflection/). Supply numbers, booleans, or text of the
 property's type. For an object property, supply an asset's path, or write
 `{"asset": "/Game/Mods/terrain_course/SM_Block.SM_Block"}`. Tsuchi loads the asset
@@ -75,11 +93,11 @@ those fields by their full reflection paths, so `"Scale": {"X": 2}` and `"Scale.
 change the same field. For example, a mesh actor can use:
 
 ```json
-"set": {"CMA_T02_CP_1x1_3": {
+"set": {
   "RootComponent.StaticMesh": "/Game/Mods/terrain_course/SM_Block.SM_Block",
   "RootComponent.BodyInstance.CollisionEnabled": "QueryAndPhysics",
   "RootComponent.RelativeScale3D": {"X": 2, "Y": 1, "Z": 1}
-}}
+}
 ```
 
 Use the component names and property paths from your export. Tsuchi refuses arrays,
@@ -101,27 +119,54 @@ If any named actor is absent, Tsuchi refuses the whole sublevel entry and report
 ## Game objects
 
 The game makes its pots, gates, creatures, and treasures from its placement lists, not
-from the map's levels, so a `move`, `remove` or `set` in your changes file doesn't reach
-them. To move or remove one of them, or to change its options, change the row of the list
-that places it with `placement_changes`:
+from the map's levels. Target the placement package and row along with the map.
 
 ```json
-"maps": [{
-  "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P",
-  "placement_changes": {
-    "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/ActorPlacementInfo/AP_Cave000_F00_P_Objects": {
-      "move": {"17179869271": {"location": [121, -49.9, 0], "rotation": [0, 28.6, 0]}},
-      "remove": ["17179869268"],
-      "set": {"17179869300": {"AI.Static": "0300000000004843"}}
+"change": [
+  {
+    "target": {
+      "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P",
+      "placements": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/ActorPlacementInfo/AP_Cave000_F00_P_Objects",
+      "row": "17179869271"
+    },
+    "set": {
+      "RelativeLocation": [
+        121,
+        -49.9,
+        0
+      ],
+      "RelativeRotation": [
+        0,
+        28.6,
+        0
+      ]
+    }
+  },
+  {
+    "target": {
+      "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P",
+      "placements": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/ActorPlacementInfo/AP_Cave000_F00_P_Objects",
+      "row": "17179869268"
+    },
+    "remove": true
+  },
+  {
+    "target": {
+      "map": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P",
+      "placements": "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/ActorPlacementInfo/AP_Cave000_F00_P_Objects",
+      "row": "17179869300"
+    },
+    "set": {
+      "AI.Static": "0300000000004843"
     }
   }
-}]
+]
 ```
 
 Name each list by the package path of its `ActorPlacementInfoAsset`. Name each row by its
 placement number, which is the `GenerateInfo.DebugUniqueId` of the object's actor in the
-game's level, written as text in decimal digits. A move takes `location`, `rotation`, and
-an optional `scale`, as in your changes file.
+game's level, written as text in decimal digits. A move takes `RelativeLocation`, `RelativeRotation` and
+an optional `RelativeScale3D`.
 
 An object's options, such as the color of a Pikmin sprout or the number of gold nuggets in a
 pile, are in its row as blobs: the fields of the row's `ActorSerializeParameter`, each with a
@@ -176,14 +221,14 @@ the other mods' logs. If added ground fails, actor edits already made stay in pl
 
 ## Modes
 
-Omit `mode` to use the ground in story play, night expeditions, and Olimar's Shipwreck
+Omit `mode` in `to` or `target` to use the ground in story play, night expeditions, and Olimar's Shipwreck
 Tale. Placements, placement changes, and AI in the same entry still apply only to story.
 
 Write `"mode": "story"`, `"night"`, or `"olimar"` to limit the whole entry. If the same
 mod also has shared ground, a matching mode entry replaces it when that entry declares any
-of `levels`, `changes`, or `navigation`. Include every ground field you need for that
+levels, scenery edits or navigation. Include every ground field you need for that
 mode, as omitted fields aren't inherited. A mode entry with only placements or AI keeps
-the shared ground. An empty `levels` list can select no mod ground in one mode.
+the shared ground. A `level` entry with an empty `packages` list can select no mod ground in one mode.
 If Tsuchi cannot read the mode yet, it retries before applying ground or marking
 placement lists as given.
 

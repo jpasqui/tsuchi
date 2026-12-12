@@ -29,22 +29,35 @@ your cave's scene, use fixed level selection to open the floor's world, and give
 Place the entrance in an area's level the way the game does: a `GMadoriRuins_C` actor whose
 `PortalTrigger.ToLevelName` is your first floor's key, such as `Cave_Hollow_F00`. On each floor but the
 last, place a `GDownPortal` whose `ToLevelName` is the next floor's key, such as `Cave_Hollow_F01`. To put
-the entrance in one of the game's areas, add it with a [`maps`](/develop/add-placements/) entry. An
+the entrance in one of the game's areas, add it with a [`placements`](/develop/add-placements/) entry. An
 entrance added that way hasn't been checked in the game yet.
 
 ## Manifest
 
 ```json
-"new_caves": {
+"add": {
   "hollow": {
+    "kind": "cave",
     "name": "Riverbank Hollow",
     "scene": "/Game/Mods/riverbank/SD_Cave_Hollow.SD_Cave_Hollow",
     "floors": [
-      {"scene": "/Game/Mods/riverbank/SD_Cave_Hollow_F00.SD_Cave_Hollow_F00", "world": "/Game/Mods/riverbank/Hollow_F00_P"},
-      {"scene": "/Game/Mods/riverbank/SD_Cave_Hollow_F01.SD_Cave_Hollow_F01", "world": "/Game/Mods/riverbank/Hollow_F01_P"}
+      {
+        "scene": "/Game/Mods/riverbank/SD_Cave_Hollow_F00.SD_Cave_Hollow_F00",
+        "world": "/Game/Mods/riverbank/Hollow_F00_P"
+      },
+      {
+        "scene": "/Game/Mods/riverbank/SD_Cave_Hollow_F01.SD_Cave_Hollow_F01",
+        "world": "/Game/Mods/riverbank/Hollow_F01_P"
+      }
     ],
-    "ui": {"table": "/Game/Mods/riverbank/DT_HollowInfo.DT_HollowInfo", "row": "Cave_Hollow"},
-    "pictures": ["/Game/Mods/riverbank/T_Hollow_0.T_Hollow_0", "/Game/Mods/riverbank/T_Hollow_1.T_Hollow_1"]
+    "ui": {
+      "table": "/Game/Mods/riverbank/DT_HollowInfo.DT_HollowInfo",
+      "row": "Cave_Hollow"
+    },
+    "pictures": [
+      "/Game/Mods/riverbank/T_Hollow_0.T_Hollow_0",
+      "/Game/Mods/riverbank/T_Hollow_1.T_Hollow_1"
+    ]
   }
 }
 ```

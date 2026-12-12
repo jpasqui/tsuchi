@@ -10,7 +10,7 @@ Use the target game's project metadata and an output bus present in its Init ban
 A matching format version alone is insufficient: placeholder project or bus IDs
 can pass the format checks and still be refused or produce no sound.
 
-Declare a bank in the manifest's `content.sound_banks` object. The short name
+Declare a bank in a `sound_bank` entry under `add`. The short name
 becomes an ID with your mod's prefix. Use `content.bank(id)` to find its handle.
 The manifest can load before the sound engine starts. The framework retains the
 file path, then reads, validates, and loads the bank once the engine is ready;
@@ -21,7 +21,12 @@ Stopping the mod cancels a bank that has not loaded yet.
 read. A temporary `no_memory` result retries on a later world step.
 
 ```json
-"content": {"sound_banks": {"sounds": "groink.bnk"}}
+"add": {
+  "sounds": {
+    "kind": "sound_bank",
+    "file": "groink.bnk"
+  }
+}
 ```
 
 You can also read the file with `file.read` and pass the bytes to

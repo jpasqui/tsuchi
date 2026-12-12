@@ -15,8 +15,8 @@ namespace tsuchi {
 namespace {
 namespace t = game::table;
 constexpr Kind kBundle{"asset.bundle"};
-constexpr uint32_t kChunk = 32768, kOwnedLimit = 8, kMountedLimit = 32, kRecordsLimit = 64;
-constexpr uint64_t kIssuedLimit = 1024;
+constexpr uint32_t kChunk = 32768, kOwnedLimit = 8, kMountedLimit = 256, kRecordsLimit = 512;
+constexpr uint64_t kIssuedLimit = 4096;
 constexpr uint64_t kDiskLimit = 1ull << 30;
 constexpr uint64_t kLimits[] = {16ull << 20, 16ull << 20, 256ull << 20, 64ull << 20};
 constexpr const char* kExtensions[] = {".pak", ".utoc", ".ucas", ".shaders"};

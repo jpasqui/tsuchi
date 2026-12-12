@@ -65,26 +65,24 @@
 
     // A new row is a copy of the row named by "from", then its fields are set. A length is set before the fields of
     // its row, so the new elements are there to change, and a shorter list keeps its first elements.
-    const std::string rows_one = R"(, "tables": {"/G/Listed.Listed": {)"
-                                 R"("rows.one:big": {"Numbers[4]": 50, "from": "FIRST", "Kind": 7, "Numbers": {"length": 5}},)"
-                                 R"("FIRST": {"Numbers": {"length": 2}, "Words": {"length": 2}, "Words[1]": "Two"}}})";
+    const std::string rows_one = R"(, "add": {"rows.one:big": {"kind": "table_row", "to": {"table": "/G/Listed.Listed"}, "from": "FIRST", "set": {"Numbers[4]": 50, "Kind": 7, "Numbers": {"length": 5}}}},)"
+                                 R"("change": [{"target": {"table": "/G/Listed.Listed", "row": "FIRST"}, "set": {"Numbers": {"length": 2}, "Words": {"length": 2}, "Words[1]": "Two"}}])";
     plain("rows.one", "1.0.0", rows_one);
     // Started later: its lengths are the ones the game uses.
-    plain("rows.two", "1.0.0", R"(, "requires": {"rows.one": "*"}, "tables": {"/G/Listed.Listed": {)"
-                               R"("FIRST": {"Numbers": {"length": 4}}, "rows.one:big": {"Numbers": {"length": 1}}}})");
-    plain("rows.nodonor", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"rows.nodonor:x": {"from": "NOBODY"}}})");
-    plain("rows.empty", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"rows.empty:x": {}}})");
-    plain("rows.asset", "1.0.0", R"(, "tables": {"/G/NotTable.NotTable": {"rows.asset:x": {"from": "FIRST"}}})");
-    plain("rows.missingfrom", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"rows.missingfrom:x": {"Kind": 7}}})");
-    plain("rows.other", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"rows.one:mine": {"from": "FIRST"}}})");
-    plain("rows.taken", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"rows.taken:x": {"from": "FIRST"}}})");
-    plain("rows.content", "1.0.0", R"(, "tables": {"/G/Beasts.Beasts": {"rows.content:x": {"from": "KOCHAPPY"}}})");
-    plain("rows.again", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"FIRST": {"from": "FIRST"}}})");
-    plain("rows.nofrom", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"rows.nofrom:x": {"from": 3}}})");
-    plain("rows.badlength", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"FIRST": {"Numbers": {"length": -1}}}})");
-    plain("rows.structs", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"FIRST": {"Points": {"length": 2}}}})");
-    plain("rows.notlist", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"FIRST": {"Kind": {"length": 2}}}})");
-    plain("rows.past", "1.0.0", R"(, "tables": {"/G/Listed.Listed": {"FIRST": {"Numbers[7]": 1}}})");
+    plain("rows.two", "1.0.0", R"(, "requires": {"rows.one": "*"}, "change": [{"target": {"table": "/G/Listed.Listed", "row": "FIRST"}, "set": {"Numbers": {"length": 4}}}, {"target": {"table": "/G/Listed.Listed", "row": "rows.one:big"}, "set": {"Numbers": {"length": 1}}}])");
+    plain("rows.nodonor", "1.0.0", R"(, "add": {"rows.nodonor:x": {"kind": "table_row", "to": {"table": "/G/Listed.Listed"}, "from": "NOBODY"}})");
+    plain("rows.empty", "1.0.0", R"(, "add": {"rows.empty:x": {"kind": "table_row", "to": {"table": "/G/Listed.Listed"}}})");
+    plain("rows.asset", "1.0.0", R"(, "add": {"rows.asset:x": {"kind": "table_row", "to": {"table": "/G/NotTable.NotTable"}, "from": "FIRST"}})");
+    plain("rows.missingfrom", "1.0.0", R"(, "add": {"rows.missingfrom:x": {"kind": "table_row", "to": {"table": "/G/Listed.Listed"}, "set": {"Kind": 7}}})");
+    plain("rows.other", "1.0.0", R"(, "add": {"rows.one:mine": {"kind": "table_row", "to": {"table": "/G/Listed.Listed"}, "from": "FIRST"}})");
+    plain("rows.taken", "1.0.0", R"(, "add": {"rows.taken:x": {"kind": "table_row", "to": {"table": "/G/Listed.Listed"}, "from": "FIRST"}})");
+    plain("rows.content", "1.0.0", R"(, "add": {"rows.content:x": {"kind": "table_row", "to": {"table": "/G/Beasts.Beasts"}, "from": "KOCHAPPY"}})");
+    plain("rows.again", "1.0.0", R"(, "add": {"FIRST": {"kind": "table_row", "to": {"table": "/G/Listed.Listed"}, "from": "FIRST"}})");
+    plain("rows.nofrom", "1.0.0", R"(, "add": {"rows.nofrom:x": {"kind": "table_row", "to": {"table": "/G/Listed.Listed"}, "from": 3}})");
+    plain("rows.badlength", "1.0.0", R"(, "change": [{"target": {"table": "/G/Listed.Listed", "row": "FIRST"}, "set": {"Numbers": {"length": -1}}}])");
+    plain("rows.structs", "1.0.0", R"(, "change": [{"target": {"table": "/G/Listed.Listed", "row": "FIRST"}, "set": {"Points": {"length": 2}}}])");
+    plain("rows.notlist", "1.0.0", R"(, "change": [{"target": {"table": "/G/Listed.Listed", "row": "FIRST"}, "set": {"Kind": {"length": 2}}}])");
+    plain("rows.past", "1.0.0", R"(, "change": [{"target": {"table": "/G/Listed.Listed", "row": "FIRST"}, "set": {"Numbers[7]": 1}}])");
     const char* const made[] = {"rows.one", "rows.two", "rows.nodonor", "rows.other", "rows.taken", "rows.content", "rows.again",
                                 "rows.nofrom", "rows.badlength", "rows.structs", "rows.notlist", "rows.past", "rows.empty", "rows.missingfrom", "rows.asset"};
     CHECK(sheet.add_row(mod, lists_of, "rows.taken:x", "FIRST") == TSUCHI_OK && sheets.added == added_before + 1); // made by code, not by the manifest

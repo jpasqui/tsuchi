@@ -52,8 +52,8 @@
         plain(id, "1.0.0");
         disk.files[mods_at + id + "/main.lua"] = "content.add([==[{" + more.substr(1) + "}]==])\n";
     };
-    late_plain("mind.guarded", R"(, "maps": [{"map": "/G/Guard_P", "levels": ["/G/Mods/AiWaiting"], "ai": "maps/den.ai"}])");
-    late_plain("mind.failed", R"(, "maps": [{"map": "/G/Guard_P", "levels": ["/G/Mods/AiRefused"], "ai": "maps/den.ai"}])");
+    late_plain("mind.guarded", R"(, "add": {"lvl": {"kind": "level", "to": {"map": "/G/Guard_P"}, "package": "/G/Mods/AiWaiting"}, "ai": {"kind": "ai", "to": {"map": "/G/Guard_P"}, "file": "maps/den.ai"}})");
+    late_plain("mind.failed", R"(, "add": {"lvl": {"kind": "level", "to": {"map": "/G/Guard_P"}, "package": "/G/Mods/AiRefused"}, "ai": {"kind": "ai", "to": {"map": "/G/Guard_P"}, "file": "maps/den.ai"}})");
     disk.files[mods_at + "mind.guarded/maps/den.ai"] = guarded_file;
     disk.files[mods_at + "mind.failed/maps/den.ai"] = file_of("/G/Guard_P", {{0x7101, "/G/Baby.Baby_C", 3, {{tsuchi::ai::kTerritory, ai_territory(900)}}},
                                                                          {0x7104, "/G/Baby.Baby_C", 3, {{tsuchi::ai::kTerritory, ai_territory(900)}}}});

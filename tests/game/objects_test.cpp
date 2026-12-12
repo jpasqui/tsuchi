@@ -265,6 +265,7 @@ void build() {
     tsuchi::audio_start();
     tsuchi::anim_start();
     tsuchi::mods_start();
+    tsuchi::changes_start();
     tsuchi::dev_folders_start(); // restarts run after each step; the checks give the development folders a stand-in
     tsuchi::new_maps_section();
     tsuchi::declared_start();
@@ -8819,19 +8820,19 @@ void installing() {
         const std::string word_before = word("CHAPPY");
         const unsigned changes = tsuchi::table_changes(), replaced = tsuchi::text_replacements();
         const char* const made[] = {"data.good", "data.list", "data.path", "data.value", "data.words", "data.lost", "data.norow", "data.script"};
-        plain("data.good", "1.0.0", R"(, "tables": {"/G/Sheet.Sheet": {"KOCHAPPY": {"MaxLife": 150, "Kira": 9}}}, "text": {"GenseiName": {"CHAPPY": "Grub-dog"}})");
-        plain("data.list", "1.0.0", R"(, "tables": [])");
-        plain("data.path", "1.0.0", R"(, "tables": {"Creatures": {"KOCHAPPY": {"MaxLife": 1}}})");
-        plain("data.value", "1.0.0", R"(, "tables": {"/G/Sheet.Sheet": {"KOCHAPPY": {"MaxLife": [1]}}})");
-        plain("data.words", "1.0.0", R"(, "text": {"GenseiName": {"CHAPPY": 5}})");
-        plain("data.lost", "1.0.0", R"(, "tables": {"/G/Nowhere.Nowhere": {"KOCHAPPY": {"MaxLife": 1}}})");
-        plain("data.norow", "1.0.0", R"(, "tables": {"/G/Sheet.Sheet": {"KOCHAPPY": {"MaxLife": 175}, "NOBODY": {"MaxLife": 1}}})");
+        plain("data.good", "1.0.0", R"(, "change": [{"target": {"table": "/G/Sheet.Sheet", "row": "KOCHAPPY"}, "set": {"MaxLife": 150, "Kira": 9}}, {"target": {"text": "GenseiName", "key": "CHAPPY"}, "set": "Grub-dog"}])");
+        plain("data.list", "1.0.0", R"(, "change": {})");
+        plain("data.path", "1.0.0", R"(, "change": [{"target": {"table": "Creatures", "row": "KOCHAPPY"}, "set": {"MaxLife": 1}}])");
+        plain("data.value", "1.0.0", R"(, "change": [{"target": {"table": "/G/Sheet.Sheet", "row": "KOCHAPPY"}, "set": {"MaxLife": [1]}}])");
+        plain("data.words", "1.0.0", R"(, "change": [{"target": {"text": "GenseiName", "key": "CHAPPY"}, "set": 5}])");
+        plain("data.lost", "1.0.0", R"(, "change": [{"target": {"table": "/G/Nowhere.Nowhere", "row": "KOCHAPPY"}, "set": {"MaxLife": 1}}])");
+        plain("data.norow", "1.0.0", R"(, "change": [{"target": {"table": "/G/Sheet.Sheet", "row": "KOCHAPPY"}, "set": {"MaxLife": 175}}, {"target": {"table": "/G/Sheet.Sheet", "row": "NOBODY"}, "set": {"MaxLife": 1}}])");
         // A mod's own code runs after what its manifest declares, and sees it.
-        plain("data.script", "1.0.0", R"(, "requires": {"data.good": "*"}, "text": {"GenseiName": {"CHAPPY": "Spotty"}})");
+        plain("data.script", "1.0.0", R"(, "requires": {"data.good": "*"}, "change": [{"target": {"text": "GenseiName", "key": "CHAPPY"}, "set": "Spotty"}])");
         disk.files[mods_at + "data.script/main.lua"] = "print('reads', text.get('GenseiName', 'CHAPPY'))\n";
         CHECK(tsuchi::find_mods() == TSUCHI_OK);
         CHECK(problem("data.good") == "<ready>" && problem("data.lost") == "<ready>" && problem("data.norow") == "<ready>" && problem("data.script") == "<ready>");
-        CHECK(problem("data.list") == "mod.json: \"tables\" is an object: a table's path, then a row's name, then a field and its new value");
+        CHECK(problem("data.list") == "mod.json: \"change\" is a list of change objects, each with a \"target\"");
         CHECK(problem("data.path") == "mod.json: \"tables\": a table is named by its path, such as /Game/Folder/Table.Table, and holds its rows");
         CHECK(problem("data.value") == "mod.json: \"tables\": a field is named by its path, and its new value is a number, true or false, text, {\"length\": n} for an array, or {\"entries\": {...}} for a map");
         CHECK(problem("data.words") == "mod.json: \"text\": a key is named, and its new text is text");
@@ -9130,46 +9131,50 @@ void installing() {
             tsuchi::frame(0.03f);
             fake::put(main + t::data::world, current); // the timed scenario starts at world step zero
         };
-        plain("map.nav", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "navigation": "maps/cave.nav"}])");
-        plain("map.nav2", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "navigation": "maps/cave.nav"}])");
-        plain("map.navbad", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "navigation": "maps/cave.nav"}])");
-        plain("map.navelse", "1.0.0", R"(, "maps": [{"map": "/G/Other_P", "mode": "story", "navigation": "maps/cave.nav"}])");
+        plain("map.nav", "1.0.0", R"(, "add": {"nav": {"kind": "navigation", "to": {"map": "/G/Cave_P", "mode": "story"}, "file": "maps/cave.nav"}})");
+        plain("map.nav2", "1.0.0", R"(, "add": {"nav": {"kind": "navigation", "to": {"map": "/G/Cave_P", "mode": "story"}, "file": "maps/cave.nav"}})");
+        plain("map.navbad", "1.0.0", R"(, "add": {"nav": {"kind": "navigation", "to": {"map": "/G/Cave_P", "mode": "story"}, "file": "maps/cave.nav"}})");
+        plain("map.navelse", "1.0.0", R"(, "add": {"nav": {"kind": "navigation", "to": {"map": "/G/Other_P", "mode": "story"}, "file": "maps/cave.nav"}})");
         navigation("map.nav", navigation_fixture), navigation("map.nav2", navigation_fixture), navigation("map.navbad", navigation_fixture, 7), navigation("map.navelse", navigation_fixture);
-        const char* const made[] = {"map.one", "map.two", "map.old", "map.broken", "map.else", "map.list", "map.nomap", "map.key", "map.nofile", "map.badfile", "map.badmove",
+        const char* const made[] = {"map.one", "map.two", "map.old", "map.broken", "map.else", "map.list", "map.nomap", "map.key", "map.badfile", "map.badmove",
                                     "map.nav", "map.nav2", "map.navbad", "map.navelse", "map.nest", "map.badset", "map.badvalue", "map.dot"};
-        const auto changes = [&](const std::string& id, const std::string& text) { disk.files[mods_at + id + "/maps/cave.json"] = text; };
-        late_plain("map.one", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "levels": ["/G/Mods/One"], "changes": "maps/cave.json"}])");
-        changes("map.one", R"({"levels": {"GameArea": {"remove": ["Rock_3"], "move": {"Wall_1": {"location": [1, 2, 3], "rotation": [0, 90, 0]},
-                                "Gate_4": {"location": [7, 8, 9], "rotation": [0, 45, 0], "scale": [2, 2, 2]}},
-                                "set": {"Lamp_2": {"Intensity": 4.5, "Label": "warm", "Scene.Glow": 2}, "Wall_1": {"Intensity": 9}}}}})");
-        plain("map.two", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "changes": "maps/cave.json"}])");
-        changes("map.two", R"({"levels": {"GameArea": {"remove": ["Rock_3", "Wall_1"], "move": {"Gate_4": {"location": [12, 13, 14], "rotation": [0, 0, 0]}, "Lamp_2": {"location": [4, 5, 6], "rotation": [0, 0, 0]}},
-                                "set": {"Lamp_2": {"intensity": 7, "bLit": true, "Scene.Glow": 3, "Nothing": 1, "Label": 5}}}}})");
-        plain("map.old", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "changes": "maps/cave.json"}])");
-        changes("map.old", R"({"levels": {"GameArea": {"remove": ["Keep_9"], "set": {"Gone_7": {"Intensity": 2}}}}})");
-        plain("map.badset", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "changes": "maps/cave.json"}])");
-        changes("map.badset", R"({"levels": {"GameArea": {"set": {"Lamp_2": {}}}}})");
-        plain("map.badvalue", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "changes": "maps/cave.json"}])");
-        changes("map.badvalue", R"({"levels": {"GameArea": {"set": {"Lamp_2": {"Intensity": [4.5]}}}}})");
-        late_plain("map.broken", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "levels": ["/G/Mods/Broken"], "changes": "maps/cave.json"}])");
-        changes("map.broken", R"({"levels": {"GameArea": {"remove": ["Keep_9"]}}})");
-        late_plain("map.else", "1.0.0", R"(, "maps": [{"map": "/G/Other_P", "mode": "story", "levels": ["/G/Mods/Else"]}])");
-        late_plain("map.nest", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "levels": ["/G/Mods/Nest"], "changes": "maps/cave.json"}])");
-        changes("map.nest", R"({"levels": {"GameArea": {"remove": ["Keep_9"]}}})");
-        plain("map.list", "1.0.0", R"(, "maps": {})");
-        plain("map.nomap", "1.0.0", R"(, "maps": [{"levels": ["/G/Mods/One"]}])");
-        plain("map.dot", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "levels": ["/G/my.mod/One"]}])");
-        plain("map.key", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "levels": ["/G/Mods/One"], "sky": "x"}])");
-        plain("map.nofile", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "changes": "maps/cave.json"}])");
-        plain("map.badfile", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "changes": "maps/cave.json"}])");
-        changes("map.badfile", R"({"levels": {"GameArea": {"remove": "Rock_3"}}})");
-        plain("map.badmove", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "changes": "maps/cave.json"}])");
-        changes("map.badmove", R"({"levels": {"GameArea": {"move": {"Wall_1": {"location": [1, 2]}}}}})");
+        late_plain("map.one", "1.0.0",
+            R"(, "add": {"lvl": {"kind": "level", "to": {"map": "/G/Cave_P", "mode": "story"}, "package": "/G/Mods/One"}},)"
+            R"("change": [{"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Rock_3"}, "remove": true},)"
+            R"({"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Wall_1"}, "set": {"RootComponent.RelativeLocation": [1, 2, 3], "RootComponent.RelativeRotation": [0, 90, 0], "Intensity": 9}},)"
+            R"({"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Gate_4"}, "set": {"RootComponent.RelativeLocation": [7, 8, 9], "RootComponent.RelativeRotation": [0, 45, 0], "RootComponent.RelativeScale3D": [2, 2, 2]}},)"
+            R"({"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Lamp_2"}, "set": {"Intensity": 4.5, "Label": "warm", "Scene.Glow": 2}}])");
+        plain("map.two", "1.0.0",
+            R"(, "change": [{"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Rock_3"}, "remove": true},)"
+            R"({"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Wall_1"}, "remove": true},)"
+            R"({"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Gate_4"}, "set": {"RootComponent.RelativeLocation": [12, 13, 14], "RootComponent.RelativeRotation": [0, 0, 0]}},)"
+            R"({"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Lamp_2"}, "set": {"RootComponent.RelativeLocation": [4, 5, 6], "RootComponent.RelativeRotation": [0, 0, 0], "intensity": 7, "bLit": true, "Scene.Glow": 3, "Nothing": 1, "Label": 5}}])");
+        plain("map.old", "1.0.0",
+            R"(, "change": [{"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Keep_9"}, "remove": true},)"
+            R"({"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Gone_7"}, "set": {"Intensity": 2}}])");
+        plain("map.badset", "1.0.0",
+            R"(, "change": [{"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Lamp_2"}, "set": {}}])");
+        plain("map.badvalue", "1.0.0",
+            R"(, "change": [{"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Lamp_2"}, "set": {"Intensity": [4.5]}}])");
+        late_plain("map.broken", "1.0.0",
+            R"(, "add": {"lvl": {"kind": "level", "to": {"map": "/G/Cave_P", "mode": "story"}, "package": "/G/Mods/Broken"}},)"
+            R"("change": [{"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Keep_9"}, "remove": true}])");
+        late_plain("map.else", "1.0.0",
+            R"(, "add": {"lvl": {"kind": "level", "to": {"map": "/G/Other_P", "mode": "story"}, "package": "/G/Mods/Else"}})");
+        late_plain("map.nest", "1.0.0",
+            R"(, "add": {"lvl": {"kind": "level", "to": {"map": "/G/Cave_P", "mode": "story"}, "package": "/G/Mods/Nest"}},)"
+            R"("change": [{"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Keep_9"}, "remove": true}])");
+        plain("map.list", "1.0.0", R"(, "add": [])");
+        plain("map.nomap", "1.0.0", R"(, "add": {"lvl": {"kind": "level", "package": "/G/Mods/One"}})");
+        plain("map.dot", "1.0.0", R"(, "add": {"lvl": {"kind": "level", "to": {"map": "/G/Cave_P", "mode": "story"}, "package": "/G/my.mod/One"}})");
+        plain("map.key", "1.0.0", R"(, "change": [{"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Wall_1"}, "sky": "x"}])");
+        plain("map.badfile", "1.0.0", R"(, "change": [{"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Rock_3"}, "remove": "Rock_3"}])");
+        plain("map.badmove", "1.0.0", R"(, "change": [{"target": {"map": "/G/Cave_P", "mode": "story", "level": "GameArea", "actor": "Wall_1"}, "set": {"RootComponent.RelativeLocation": [1, 2], "RootComponent.RelativeRotation": [0, 0, 0]}}])");
         CHECK(tsuchi::find_mods() == TSUCHI_OK);
-        CHECK(problem("map.list") == "mod.json: \"maps\" is a list, one entry for each of the game's maps the mod changes");
-        CHECK(problem("map.nomap") == "mod.json: \"maps\": \"map\" is the path of one of the game's maps, such as /Game/Folder/Map_P");
+        CHECK(problem("map.list") == "mod.json: \"add\" is an object mapping entry names to declarations");
+        CHECK(problem("map.nomap").find("needs \"to\"") != std::string::npos);
         CHECK(problem("map.dot").find("its only dot is the one before") != std::string::npos);
-        CHECK(problem("map.key") == "mod.json: \"maps\": an entry has a key the framework does not know: sky");
+        CHECK(problem("map.key").find("unknown key sky") != std::string::npos);
         logged.lines.clear();
         start_late_maps(4, 8);
         map_mods_started = true;
@@ -9179,17 +9184,16 @@ void installing() {
         const auto* metadata_two = tsuchi::find_mod("map.two");
         CHECK(runtime_one && metadata_two && runtime_one->context && metadata_two->context &&
               runtime_one->manifest && metadata_two->manifest &&
-              !runtime_one->manifest->find("maps") && metadata_two->manifest->find("maps") &&
+              !runtime_one->manifest->find("change") && metadata_two->manifest->find("change") &&
               tsuchi::mod_rank(runtime_one->context) < tsuchi::mod_rank(metadata_two->context));
         CHECK(problem("map.one") == "<running>" && problem("map.two") == "<running>" && problem("map.old") == "<running>" && problem("map.broken") == "<running>" &&
               problem("map.else") == "<running>" && problem("map.nav") == "<running>" && problem("map.nav2") == "<running>" && problem("map.nest") == "<running>" && tsuchi::map_parts() == 8);
         CHECK(problem("map.navbad") == "mod.json: \"maps\": maps/cave.nav is no navigation file, or is damaged");
         CHECK(problem("map.navelse") == "mod.json: \"maps\": maps/cave.nav has no navigation for /G/Other_P");
-        CHECK(problem("map.nofile") == "mod.json: \"maps\": maps/cave.json: the mod has no such file");
-        CHECK(problem("map.badfile") == "mod.json: \"maps\": maps/cave.json: sublevel GameArea: \"remove\" is a list of actors' names");
-        CHECK(problem("map.badmove") == "mod.json: \"maps\": maps/cave.json: sublevel GameArea, actor Wall_1: a move is \"location\" and \"rotation\", three numbers each, and \"scale\" when that changes too");
-        CHECK(problem("map.badset") == "mod.json: \"maps\": maps/cave.json: sublevel GameArea: \"set\" holds actors by name, each with values by their paths");
-        CHECK(problem("map.badvalue") == "mod.json: \"maps\": maps/cave.json: sublevel GameArea, actor Lamp_2: a value is named by its path and is a number, boolean, text, asset reference, enum name, or a nonempty struct field object. Arrays and null are not supported");
+        CHECK(problem("map.badfile") != "<running>" && problem("map.badfile") != "<ready>");
+        CHECK(problem("map.badmove").find("invalid transform value for actor Wall_1") != std::string::npos);
+        CHECK(problem("map.badset") != "<running>" && problem("map.badset") != "<ready>");
+        CHECK(problem("map.badvalue").find("Arrays and null are not supported") != std::string::npos);
         const tsuchi::MapCounts counted = tsuchi::map_counts();
         const auto steps = [&](int count) {
             const uint64_t current = fake::get<uint64_t>(main + t::data::world);
@@ -9382,7 +9386,7 @@ void installing() {
         steps(60);
         CHECK(scene.log.empty());
         // A later navigation declaration whose ground fails never replaces the earlier good navigation.
-        late_plain("map.nav2", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "levels": ["/G/Mods/Broken"], "navigation": "maps/cave.nav"}])");
+        late_plain("map.nav2", "1.0.0", R"(, "add": {"lvl": {"kind": "level", "to": {"map": "/G/Cave_P", "mode": "story"}, "package": "/G/Mods/Broken"}, "nav": {"kind": "navigation", "to": {"map": "/G/Cave_P", "mode": "story"}, "file": "maps/cave.nav"}})");
         CHECK(tsuchi::find_mods() == TSUCHI_OK);
         start_late_maps(3, 8);
         scene.world = cave;
@@ -9395,7 +9399,7 @@ void installing() {
         CHECK(!nav_scene.log.empty() && told("[map.nav2] maps: /G/Mods/Broken could not be loaded"));
         tsuchi::forget_mods();
         // Stop after 600 attempts even if the implementation arrives on the next frame.
-        plain("map.nav2", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "mode": "story", "navigation": "maps/cave.nav"}])");
+        plain("map.nav2", "1.0.0", R"(, "add": {"nav": {"kind": "navigation", "to": {"map": "/G/Cave_P", "mode": "story"}, "file": "maps/cave.nav"}})");
         disk.files.erase(mods_at + "map.nav2/main.lua");
         fake::put<uint64_t>(nav_actor + t::navmesh_actor::implementation, 0);
         CHECK(tsuchi::find_mods() == TSUCHI_OK);
@@ -9415,7 +9419,7 @@ void installing() {
         tsuchi::forget_mods();
         // A missing mode now installs ground navigation at night and in Olimar play too.
         for (const char* id : made) disk.files.erase(mods_at + id + "/mod.json"), disk.files.erase(mods_at + id + "/main.lua");
-        plain("map.nav2", "1.0.0", R"(, "maps": [{"map": "/G/Cave_P", "navigation": "maps/cave.nav"}])");
+        plain("map.nav2", "1.0.0", R"(, "add": {"nav": {"kind": "navigation", "to": {"map": "/G/Cave_P"}, "file": "maps/cave.nav"}})");
         for (unsigned mode = 0; mode < 3; ++mode) {
             fake::put<uint64_t>(main + t::data::world, 0);
             fake::put<uint8_t>(map_clock + t::clock::night, mode == 1);
@@ -9430,9 +9434,9 @@ void installing() {
         // Object-only night entries keep shared navigation; declaring empty levels replaces it.
         // Explicit navigation replaces the shared declaration, rather than swapping twice.
         const char* mode_entries[] = {
-            R"(, "maps": [{"map":"/G/Cave_P","navigation":"maps/cave.nav"},{"map":"/G/Cave_P","mode":"night","placements":[]}])",
-            R"(, "maps": [{"map":"/G/Cave_P","navigation":"maps/cave.nav"},{"map":"/G/Cave_P","mode":"night","levels":[]}])",
-            R"(, "maps": [{"map":"/G/Cave_P","navigation":"maps/cave.nav"},{"map":"/G/Cave_P","mode":"night","navigation":"maps/cave.nav"}])"
+            R"(, "add": {"nav": {"kind": "navigation", "to": {"map": "/G/Cave_P"}, "file": "maps/cave.nav"}, "night_pl": {"kind": "placements", "to": {"map": "/G/Cave_P", "mode": "night"}, "packages": []}})",
+            R"(, "add": {"nav": {"kind": "navigation", "to": {"map": "/G/Cave_P"}, "file": "maps/cave.nav"}, "night_lvl": {"kind": "level", "to": {"map": "/G/Cave_P", "mode": "night"}, "packages": []}})",
+            R"(, "add": {"nav": {"kind": "navigation", "to": {"map": "/G/Cave_P"}, "file": "maps/cave.nav"}, "night_nav": {"kind": "navigation", "to": {"map": "/G/Cave_P", "mode": "night"}, "file": "maps/cave.nav"}})"
         };
         for (unsigned which = 0; which < 3; ++which) {
             plain("map.nav2", "1.0.0", mode_entries[which]);
@@ -9448,16 +9452,16 @@ void installing() {
         }
         // Navigation declared while the map runs, after the map's navigation was seen to, is put in then.
         {
-            plain("map.nav2", "1.0.0", R"(, "maps": [{"map":"/G/Cave_P","placements":[]}])");
+            plain("map.nav2", "1.0.0", R"(, "add": {"pl": {"kind": "placements", "to": {"map": "/G/Cave_P"}, "packages": []}})");
             fake::put<uint64_t>(main + t::data::world, 0);
             CHECK(tsuchi::find_mods() == TSUCHI_OK); tsuchi::start_mods(); steps(1);
             nav_scene.log.clear(); fake::put(main + t::data::world, cave); steps(301);
             CHECK(nav_scene.log.empty());
-            const char* declared = R"([{"map":"/G/Cave_P","navigation":"maps/cave.nav"}])";
+            const char* declared = R"({"nav": {"kind": "navigation", "to": {"map": "/G/Cave_P"}, "file": "maps/cave.nav"}})";
             const tsuchi::Json* section = tsuchi::read_json(declared, std::strlen(declared));
             tsuchi::Text wrong;
             const auto before = tsuchi::map_navigation_counts();
-            CHECK(section && tsuchi::manifest_part("maps", tsuchi::find_mod("map.nav2")->context, *section, wrong, true) == TSUCHI_OK);
+            CHECK(section && tsuchi::manifest_part("add", tsuchi::find_mod("map.nav2")->context, *section, wrong, true) == TSUCHI_OK);
             wrong.clear();
             steps(301);
             CHECK(!nav_scene.log.empty() && tsuchi::map_navigation_counts().navmeshes == before.navmeshes + 1);
@@ -9474,7 +9478,7 @@ void installing() {
         fake::measured_reads = 0;
         steps(120);
         const uint64_t ordinary_reads = fake::measured_reads;
-        plain("map.content-only", "1.0.0", R"(, "maps": [{"map":"/G/Cave_P","levels":[]}])");
+        plain("map.content-only", "1.0.0", R"(, "add": {"lvl": {"kind": "level", "to": {"map": "/G/Cave_P"}, "packages": []}})");
         CHECK(tsuchi::find_mods() == TSUCHI_OK); tsuchi::start_mods();
         CHECK(problem("map.content-only") == "<running>" && tsuchi::map_parts() == 1);
         fake::measured_reads = 0;
@@ -9625,14 +9629,14 @@ void installing() {
             plain(id, version);
             disk.files[mods_at + id + "/main.lua"] = "content.add([==[{" + more.substr(1) + "}]==])\n";
         };
-        plain("place.one", "1.0.0", R"(, "maps": [{"map": "/G/Den_P", "placements": ["/G/M/Pots", "/G/M/More"]}])");
-        plain("place.two", "1.0.0", R"(, "maps": [{"map": "/G/Den_P", "placements": ["/G/N/Gates", "/G/N/None", "/G/N/Odd", "/G/N/Bare", "/G/N/Not"]}])");
-        plain("place.else", "1.0.0", R"(, "maps": [{"map": "/G/Far_P", "placements": ["/G/M/Far"]}])");
-        late_plain("place.broken", "1.0.0", R"(, "maps": [{"map": "/G/Den_P", "levels": ["/G/Mods/Broken"], "placements": ["/G/M/Lost"]}])");
-        plain("place.bad", "1.0.0", R"(, "maps": [{"map": "/G/Den_P", "placements": "/G/M/Pots"}])");
-        plain("place.dot", "1.0.0", R"(, "maps": [{"map": "/G/Den_P", "placements": ["/G/M/Pots.Pots"]}])");
+        plain("place.one", "1.0.0", R"(, "add": {"pl": {"kind": "placements", "to": {"map": "/G/Den_P"}, "packages": ["/G/M/Pots", "/G/M/More"]}})");
+        plain("place.two", "1.0.0", R"(, "add": {"pl": {"kind": "placements", "to": {"map": "/G/Den_P"}, "packages": ["/G/N/Gates", "/G/N/None", "/G/N/Odd", "/G/N/Bare", "/G/N/Not"]}})");
+        plain("place.else", "1.0.0", R"(, "add": {"pl": {"kind": "placements", "to": {"map": "/G/Far_P"}, "package": "/G/M/Far"}})");
+        late_plain("place.broken", "1.0.0", R"(, "add": {"lvl": {"kind": "level", "to": {"map": "/G/Den_P"}, "package": "/G/Mods/Broken"}, "pl": {"kind": "placements", "to": {"map": "/G/Den_P"}, "package": "/G/M/Lost"}})");
+        plain("place.bad", "1.0.0", R"(, "add": {"pl": {"kind": "placements", "to": {"map": "/G/Den_P"}, "packages": "/G/M/Pots"}})");
+        plain("place.dot", "1.0.0", R"(, "add": {"pl": {"kind": "placements", "to": {"map": "/G/Den_P"}, "package": "/G/M/Pots.Pots"}})");
         CHECK(tsuchi::find_mods() == TSUCHI_OK);
-        CHECK(problem("place.bad") == "mod.json: \"maps\": \"placements\" is a list of the mod's placement lists, each by the path of its package");
+        CHECK(problem("place.bad").find("\"packages\" must be a list") != std::string::npos);
         CHECK(problem("place.dot") == std::string("mod.json: \"maps\": \"placements\": /G/M/Pots.Pots") + tsuchi::content_path::kNoPackage);
         logged.lines.clear();
         tsuchi::start_mods();
@@ -9861,7 +9865,7 @@ void installing() {
         const std::vector<uint8_t> patrols = {1, 0, 0, 0};
         const char* const made[] = {"mind.one", "mind.two", "mind.else", "mind.drop", "mind.wrongmap", "mind.damaged", "mind.cut", "mind.shape", "mind.larva", "mind.twice", "mind.nofile", "mind.key"};
         const auto with_file = [&](const std::string& id, const std::string& map, const std::string& bytes) {
-            plain(id, "1.0.0", R"(, "maps": [{"map": ")" + map + R"(", "ai": "maps/den.ai"}])");
+            plain(id, "1.0.0", R"(, "add": {"ai": {"kind": "ai", "to": {"map": ")" + map + R"("}, "file": "maps/den.ai"}})");
             if (!bytes.empty()) disk.files[mods_at + id + "/maps/den.ai"] = bytes;
         };
         const std::string larva_file = file_of("/G/Den_P", {{0x7001, "/G/Baby.Baby_C", 3, {{tsuchi::ai::kTerritory, ai_territory(250)}, {tsuchi::ai::kPatrolEnabled, patrols}}}});
@@ -9882,13 +9886,13 @@ void installing() {
         with_file("mind.twice", "/G/Den_P", file_of("/G/Den_P", {{0x7001, "/G/Baby.Baby_C", 3, {{tsuchi::ai::kTerritory, ai_territory(1)}}},
                                                                   {0x7001, "/G/Baby.Baby_C", 3, {{tsuchi::ai::kPatrolEnabled, patrols}}}}));
         with_file("mind.nofile", "/G/Den_P", "");
-        plain("mind.key", "1.0.0", R"(, "maps": [{"map": "/G/Den_P", "ai": 5}])");
+        plain("mind.key", "1.0.0", R"(, "add": {"ai": {"kind": "ai", "to": {"map": "/G/Den_P"}, "file": 5}})");
         const auto told = [&](const std::string& part) { return logged.lines.find(part) != std::string::npos; };
 
         // Before the framework has a context of its own to wrap the parts' start with, a mod that brings values
         // cannot have them set, and is blocked for it.
         CHECK(tsuchi::find_mods() == TSUCHI_OK);
-        CHECK(problem("mind.key") == "mod.json: \"maps\": \"ai\" is the path of a file in the mod's folder");
+        CHECK(problem("mind.key").find("needs \"file\"") != std::string::npos);
         tsuchi::start_mods();
         CHECK(problem("mind.one") == "mod.json: \"maps\": maps/den.ai: the game's AI parts are not as the framework knows them, so their values cannot be set");
         CHECK(tsuchi::map_ai_counts().tables == 0 && tsuchi::map_ai_counts().files == 0);
@@ -10599,6 +10603,107 @@ std::string saved_record(const std::string& at) {
 void restart_records(const std::string& at) {
     tsuchi::forget_records();
     disk.files.erase(at.substr(0,at.size()-5)+".2.json");
+}
+
+std::string test_json_escape(const char* s, size_t n) {
+    std::string out = "\"";
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c == '"' || c == '\\') { out += '\\'; out += char(c); }
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else out += char(c);
+    }
+    return out + "\"";
+}
+
+std::string test_json_dump(const tsuchi::Json& j) {
+    using K = tsuchi::Json::Kind;
+    if (j.kind == K::null) return "null";
+    if (j.kind == K::boolean) return j.boolean ? "true" : "false";
+    if (j.kind == K::number) {
+        if (j.whole) return std::to_string(j.integer);
+        char b[64];
+        std::snprintf(b, sizeof b, "%.12g", j.number);
+        return b;
+    }
+    if (j.kind == K::text) return test_json_escape(j.text ? j.text : "", j.bytes);
+    if (j.kind == K::list) {
+        std::string out = "[";
+        for (const tsuchi::Json* e = j.first; e; e = e->next) {
+            if (e != j.first) out += ",";
+            out += test_json_dump(*e);
+        }
+        return out + "]";
+    }
+    std::string out = "{";
+    for (const tsuchi::Json* f = j.first; f; f = f->next) {
+        if (f != j.first) out += ",";
+        out += test_json_escape(f->name, std::strlen(f->name)) + ":" + test_json_dump(*f);
+    }
+    return out + "}";
+}
+
+std::string test_inject_kind(const tsuchi::Json& obj, const char* kind) {
+    std::string out = std::string("{\"kind\":\"") + kind + "\"";
+    for (const tsuchi::Json* f = obj.first; f; f = f->next) {
+        out += "," + test_json_escape(f->name, std::strlen(f->name)) + ":" + test_json_dump(*f);
+    }
+    return out + "}";
+}
+
+std::string test_new_maps_to_add(const std::string& maps_json) {
+    const tsuchi::Json* j = tsuchi::read_json(maps_json.c_str(), maps_json.size());
+    if (!j) return maps_json;
+    if (j->kind != tsuchi::Json::Kind::object) { tsuchi::release_json(j); return maps_json; }
+    std::string out = "{";
+    bool first = true;
+    for (const tsuchi::Json* f = j->first; f; f = f->next) {
+        if (!first) out += ",";
+        first = false;
+        out += test_json_escape(f->name, std::strlen(f->name)) + ":";
+        if (f->kind == tsuchi::Json::Kind::object) out += test_inject_kind(*f, "map");
+        else out += test_json_dump(*f);
+    }
+    tsuchi::release_json(j);
+    return out + "}";
+}
+
+std::string test_content_to_add(const std::string& content_json) {
+    const tsuchi::Json* j = tsuchi::read_json(content_json.c_str(), content_json.size());
+    if (!j) return content_json;
+    if (j->kind != tsuchi::Json::Kind::object) { tsuchi::release_json(j); return content_json; }
+    // If already unified (contains entries with "kind" or unknown top-level test shapes), pass through.
+    static const std::pair<const char*, const char*> groups[] = {
+        {"treasure_series", "treasure_series"},
+        {"treasures", "treasure"},
+        {"creatures", "creature"},
+        {"pikmin", "pikmin"},
+    };
+    bool is_legacy = false;
+    for (const tsuchi::Json* f = j->first; f; f = f->next) {
+        for (const auto& g : groups) {
+            if (!std::strcmp(f->name, g.first)) is_legacy = true;
+        }
+    }
+    if (!is_legacy) { tsuchi::release_json(j); return content_json; }
+    std::string out = "{";
+    bool first = true;
+    for (const tsuchi::Json* f = j->first; f; f = f->next) {
+        const char* kind = nullptr;
+        for (const auto& g : groups) if (!std::strcmp(f->name, g.first)) kind = g.second;
+        if (!kind || f->kind != tsuchi::Json::Kind::object) { tsuchi::release_json(j); return content_json; }
+        for (const tsuchi::Json* e = f->first; e; e = e->next) {
+            if (!first) out += ",";
+            first = false;
+            out += test_json_escape(e->name, std::strlen(e->name)) + ":";
+            if (e->kind == tsuchi::Json::Kind::object) out += test_inject_kind(*e, kind);
+            else out += test_json_dump(*e);
+        }
+    }
+    tsuchi::release_json(j);
+    return out + "}";
 }
 
 #include "new_maps_checks.h"

@@ -38,6 +38,7 @@
 #include "map_tools.h"
 #include "materials.h"
 #include "content_path.h"
+#include "manifest_backends.h"
 #include "mods.h"
 #include "names.h"
 #include "objects.h"
@@ -1212,7 +1213,7 @@ void note_entered(uint64_t, uint64_t handle) {
 } // namespace
 
 void shaders_start() {
-    add_manifest_section({"shaders", shaders_well_formed, shaders_begin});
+    register_manifest_backend(ManifestDomain::shaders, {shaders_well_formed, shaders_begin});
     each_frame(step);
     on_actor_entered(note_entered);
 }

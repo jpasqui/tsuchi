@@ -25,6 +25,10 @@ def rows():
 
 
 class NightFixture(unittest.TestCase):
+    def test_canonical_manifest_passes_validation_before_packing(self):
+        with self.assertRaisesRegex(ValueError, "Supply the retoc executable"):
+            fixture.stage(".", ".", ".", fixture.OUTPUT, pack=True, retoc=None)
+
     def test_foreign_output_is_refused_before_reading_or_changing_inputs(self):
         self.assertEqual(fixture.OUTPUT, ROOT / "build/night-fixture")
         with tempfile.TemporaryDirectory() as temporary:
@@ -110,8 +114,13 @@ class NightFixture(unittest.TestCase):
 
     def test_night_targets_the_actual_surface_world_and_owns_its_save_mark(self):
         manifest = json.loads((ROOT / "tests/fixtures/release_night/release.t3.night/mod.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["maps"], [{"map":"/Game/Carrot4/Maps/Main/Area/Area001/Area001_P",
-            "mode":"night", "placements":[fixture.PACKAGE]}])
+        self.assertEqual(manifest["add"], {
+            "night_creatures": {
+                "kind": "placements",
+                "to": {"map": "/Game/Carrot4/Maps/Main/Area/Area001/Area001_P", "mode": "night"},
+                "package": fixture.PACKAGE,
+            },
+        })
         self.assertNotEqual(fixture.runtime_mark(), 229783852862470387)
         self.assertGreater(fixture.runtime_mark(), 0)
 

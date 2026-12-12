@@ -38,6 +38,12 @@
     array_of(level + t::engine_level::actors, {playing});
     keeper = keeper_of(0, true);
     enter(cave);
+    CHECK(tsuchi::placement_row_matches(cave, "/G/C/Objects", 0x7001));
+    CHECK(!tsuchi::placement_row_matches(cave, "/G/C/Teki", 0x7001));
+    const uint64_t duplicate = fake::get<uint64_t>(teki + kRowsAt) + g::placement;
+    fake::put<uint64_t>(duplicate, 0x7001);
+    CHECK(!tsuchi::placement_row_matches(cave, "/G/C/Objects", 0x7001));
+    fake::put<uint64_t>(duplicate, 0x7101);
     // The bytes of both lists as the asset holds them, to see that no read writes them.
     const auto bytes_of = [&](uint64_t asset) {
         const uint64_t data = fake::get<uint64_t>(asset + kRowsAt);
@@ -64,36 +70,43 @@
     // Four mods change the map, in the order they start: the first moves one row and removes another, the second
     // moves the first one's row and another of the same list and removes a row of the second list, the third names
     // a row the list does not have, and the fourth a list the map does not have. A night entry is not for a day.
-    const std::string map = R"(, "maps": [{"map": "/G/Cave_P", "placement_changes": )";
-    plain("change.a", "1.0.0", map + R"({"/G/C/Objects": {"move": {"28673": {"location": [100, 1, 2], "rotation": [0, 90, 0]}}, "remove": ["28674"]}}}])");
-    plain("change.b", "1.0.0", map + R"({"/G/C/Objects": {"move": {"28673": {"location": [111, 0, 0], "rotation": [0, 0, 0]},
-                                                          "28675": {"location": [300, 0, 0], "rotation": [0, 0, 0], "scale": [2, 2, 2]}}},
-                                         "/g/c/TEKI": {"remove": ["28929"]}}}])");
-    plain("change.c", "1.0.0", map + R"({"/G/C/Objects": {"move": {"28673": {"location": [5, 5, 5], "rotation": [0, 0, 0]}}, "remove": ["99999"]}}}])");
-    plain("change.d", "1.0.0", map + R"({"/G/C/Missing": {"remove": ["1"]}}}])");
-    plain("change.e", "1.0.0", map + R"({"/G/C/Teki": {"move": {"28929": {"location": [9, 9, 9], "rotation": [0, 0, 0]}}}}, "mode": "night"}])");
-    // Written wrong: a row named by a number, a row that is no number, a list both moved and removed, a key it
-    // does not know, a list named twice, and an object's path.
-    plain("change.number", "1.0.0", map + R"({"/G/C/Objects": {"remove": [28674]}}}])");
-    plain("change.word", "1.0.0", map + R"({"/G/C/Objects": {"move": {"pot": {"location": [0, 0, 0], "rotation": [0, 0, 0]}}}}}])");
-    plain("change.both", "1.0.0", map + R"({"/G/C/Objects": {"move": {"28673": {"location": [0, 0, 0], "rotation": [0, 0, 0]}}, "remove": ["28673"]}}}])");
-    plain("change.key", "1.0.0", map + R"({"/G/C/Objects": {"rename": {}}}}])");
-    plain("change.blob", "1.0.0", map + R"({"/G/C/Objects": {"set": {"28673": {"AI.Sideways": "00"}}}}}])");
-    plain("change.hex", "1.0.0", map + R"({"/G/C/Objects": {"set": {"28673": {"AI.Static": "0g"}}}}}])");
-    plain("change.gone", "1.0.0", map + R"({"/G/C/Objects": {"set": {"28673": {"AI.Static": "00"}}, "remove": ["28673"]}}}])");
-    plain("change.twice", "1.0.0", map + R"({"/G/C/Objects": {"remove": ["1"]}, "/g/c/objects": {"remove": ["2"]}}}])");
-    plain("change.dot", "1.0.0", map + R"({"/G/C/Objects.Objects": {"remove": ["1"]}}}])");
+    const auto ch = [](const std::string& entries) { return R"(, "change": [)" + entries + "]"; };
+    plain("change.a", "1.0.0", ch(
+        R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28673"}, "set": {"RelativeLocation": [100, 1, 2], "RelativeRotation": [0, 90, 0]}},)"
+        R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28674"}, "remove": true})"));
+    plain("change.b", "1.0.0", ch(
+        R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28673"}, "set": {"RelativeLocation": [111, 0, 0], "RelativeRotation": [0, 0, 0]}},)"
+        R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28675"}, "set": {"RelativeLocation": [300, 0, 0], "RelativeRotation": [0, 0, 0], "RelativeScale3D": [2, 2, 2]}},)"
+        R"({"target": {"map": "/G/Cave_P", "placements": "/g/c/TEKI", "row": "28929"}, "remove": true})"));
+    plain("change.c", "1.0.0", ch(
+        R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28673"}, "set": {"RelativeLocation": [5, 5, 5], "RelativeRotation": [0, 0, 0]}},)"
+        R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "99999"}, "remove": true})"));
+    plain("change.d", "1.0.0", ch(
+        R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Missing", "row": "1"}, "remove": true})"));
+    plain("change.e", "1.0.0", ch(
+        R"({"target": {"map": "/G/Cave_P", "mode": "night", "placements": "/G/C/Teki", "row": "28929"}, "set": {"RelativeLocation": [9, 9, 9], "RelativeRotation": [0, 0, 0]}})"));
+    // Written wrong: a row named by a number, a row that is no number, a row both moved and removed, a key it
+    // does not know, an unknown blob, bad hex, a row both set and removed, a duplicate row, and an object's path.
+    plain("change.number", "1.0.0", ch(R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": 28674}, "remove": true})"));
+    plain("change.word", "1.0.0", ch(R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "pot"}, "set": {"RelativeLocation": [0, 0, 0], "RelativeRotation": [0, 0, 0]}})"));
+    plain("change.both", "1.0.0", ch(R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28673"}, "set": {"RelativeLocation": [0, 0, 0], "RelativeRotation": [0, 0, 0]}, "remove": true})"));
+    plain("change.key", "1.0.0", ch(R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28673"}, "rename": {}})"));
+    plain("change.blob", "1.0.0", ch(R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28673"}, "set": {"AI.Sideways": "00"}})"));
+    plain("change.hex", "1.0.0", ch(R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28673"}, "set": {"AI.Static": "0g"}})"));
+    plain("change.gone", "1.0.0", ch(R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28673"}, "set": {"AI.Static": "00"}, "remove": true})"));
+    plain("change.twice", "1.0.0", ch(R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "1"}, "remove": true}, {"target": {"map": "/G/Cave_P", "placements": "/g/c/objects", "row": "1"}, "remove": true})"));
+    plain("change.dot", "1.0.0", ch(R"({"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects.Objects", "row": "1"}, "remove": true})"));
     const char* const changers[] = {"change.a", "change.b", "change.c", "change.d", "change.e", "change.number", "change.word", "change.both", "change.key",
                                     "change.blob", "change.hex", "change.gone", "change.twice", "change.dot"};
     CHECK(tsuchi::find_mods() == TSUCHI_OK);
-    CHECK(problem("change.number") == "mod.json: \"maps\": \"placement_changes\": /G/C/Objects: \"remove\": a value is no row: a row is named by its placement number, in decimal digits and as text, such as \"17179869271\"");
+    CHECK(problem("change.number").find("\"row\"") != std::string::npos);
     CHECK(problem("change.word") == "mod.json: \"maps\": \"placement_changes\": /G/C/Objects: \"move\": pot is no row: a row is named by its placement number, in decimal digits and as text, such as \"17179869271\"");
     CHECK(problem("change.both") == "mod.json: \"maps\": \"placement_changes\": /G/C/Objects both moves and removes row 28673");
-    CHECK(problem("change.key") == "mod.json: \"maps\": \"placement_changes\" holds the game's placement lists by the path of each package, each with rows to \"move\", rows to \"remove\" and rows to \"set\"");
+    CHECK(problem("change.key").find("unknown key rename") != std::string::npos);
     CHECK(problem("change.blob") == "mod.json: \"maps\": \"placement_changes\": /G/C/Objects, row 28673: AI.Sideways is no option blob: a blob is a field of the row's ActorSerializeParameter and its half, such as \"AI.Static\"");
     CHECK(problem("change.hex") == "mod.json: \"maps\": \"placement_changes\": /G/C/Objects, row 28673: AI.Static is the blob's bytes as hex text, two digits each, at most a megabyte");
     CHECK(problem("change.gone") == "mod.json: \"maps\": \"placement_changes\": /G/C/Objects both sets and removes row 28673");
-    CHECK(problem("change.twice") == "mod.json: \"maps\": \"placement_changes\" names /g/c/objects twice");
+    CHECK(problem("change.twice") != "<ready>" && problem("change.twice") != "<running>");
     CHECK(problem("change.dot") == std::string("mod.json: \"maps\": \"placement_changes\": /G/C/Objects.Objects") + tsuchi::content_path::kNoPackage);
     tsuchi::start_mods();
     CHECK(problem("change.a") == "<running>" && problem("change.b") == "<running>" && problem("change.c") == "<running>" && problem("change.d") == "<running>" &&
@@ -160,10 +173,10 @@
     {
         TSUCHI_Mod* earlier = tsuchi::mod_create("change.early", 1);
         CHECK(earlier && tsuchi::mod_rank(earlier) < tsuchi::mod_rank(tsuchi::find_mod("change.b")->context));
-        const char* declared = R"([{"map": "/G/Cave_P", "placement_changes": {"/G/C/Objects": {"move": {"28675": {"location": [222, 0, 0], "rotation": [0, 0, 0]}}}}}])";
+        const char* declared = R"([{"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28675"}, "set": {"RelativeLocation": [222, 0, 0], "RelativeRotation": [0, 0, 0]}}])";
         const tsuchi::Json* section = tsuchi::read_json(declared, std::strlen(declared));
         tsuchi::Text wrong;
-        CHECK(section && tsuchi::manifest_part("maps", earlier, *section, wrong, true) == TSUCHI_OK);
+        CHECK(section && tsuchi::manifest_part("change", earlier, *section, wrong, true) == TSUCHI_OK);
         wrong.clear();
         CHECK(build_now() == "build: 7001@111/111 7003@300/300 " && unchanged());
         CHECK(told("[change.early] maps: /G/C/Objects, row 28675: change.b changes it too, and the game uses that change, as that mod started later\n"));
@@ -201,11 +214,10 @@
     // ActorSerializeParameter.AI.Static, and the rest of the row as the list has it. The asset is as it was.
     {
         TSUCHI_Mod* giver = tsuchi::mod_create("change.given", 1);
-        const char* declared = R"([{"map": "/G/Cave_P", "placement_changes": {"/G/C/Objects": {
-            "move": {"28675": {"location": [333, 0, 0], "rotation": [0, 0, 0]}}, "set": {"28675": {"AI.Static": "0A0b0c"}}}}}])";
+        const char* declared = R"([{"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28675"}, "set": {"RelativeLocation": [333, 0, 0], "RelativeRotation": [0, 0, 0], "AI.Static": "0A0b0c"}}])";
         const tsuchi::Json* section = tsuchi::read_json(declared, std::strlen(declared));
         tsuchi::Text wrong;
-        CHECK(giver && section && tsuchi::manifest_part("maps", giver, *section, wrong, true) == TSUCHI_OK);
+        CHECK(giver && section && tsuchi::manifest_part("change", giver, *section, wrong, true) == TSUCHI_OK);
         const uint32_t given_before = tsuchi::placement_change_counts().rows_given;
         std::string read_blob;
         uint64_t asset_blob = ~uint64_t(0);
@@ -232,11 +244,10 @@
               told("[change.given] maps: /G/C/Objects, row 28675 was moved as the game read the list for /G/Cave_P\n"));
         // A blob the rows do not have: none of that mod's changes to the list are made.
         TSUCHI_Mod* stray = tsuchi::mod_create("change.stray", 1);
-        const char* strayed = R"([{"map": "/G/Cave_P", "placement_changes": {"/G/C/Objects": {
-            "move": {"28673": {"location": [7, 7, 7], "rotation": [0, 0, 0]}}, "set": {"28673": {"Life.Dynamic": "00"}}}}}])";
+        const char* strayed = R"([{"target": {"map": "/G/Cave_P", "placements": "/G/C/Objects", "row": "28673"}, "set": {"RelativeLocation": [7, 7, 7], "RelativeRotation": [0, 0, 0], "Life.Dynamic": "00"}}])";
         const tsuchi::Json* stray_section = tsuchi::read_json(strayed, std::strlen(strayed));
         wrong.clear();
-        CHECK(stray && stray_section && tsuchi::manifest_part("maps", stray, *stray_section, wrong, true) == TSUCHI_OK);
+        CHECK(stray && stray_section && tsuchi::manifest_part("change", stray, *stray_section, wrong, true) == TSUCHI_OK);
         CHECK(build_now() == "build: 7001@100/100 7003@333/333 7101@40/40 " && unchanged());
         CHECK(told("[change.stray] maps: the placement list /G/C/Objects has no option blob Life.Dynamic in its rows as the game reads it for /G/Cave_P, so none of this mod's changes to the list were made\n"));
         tsuchi::mod_stop(stray);

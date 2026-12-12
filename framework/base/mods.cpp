@@ -1259,16 +1259,24 @@ void start_mods() {
 bool add_mod_runtime(const ModRuntime& runtime) { return runtimes.add(runtime) != nullptr; }
 bool add_manifest_section(const ManifestSection& section) { return sections.add(section) != nullptr; }
 bool add_manifest_key_off(const char* key, const char* family) { return keys_off.add({key, family}) != nullptr; }
+static const Json* current_declaration_tree = nullptr;
 bool declaring_from_manifest() { return from_manifest; }
+const Json* active_declaration_tree() { return current_declaration_tree; }
+void set_active_declaration_tree(const Json* tree) { current_declaration_tree = tree; }
 
 TSUCHI_Result manifest_part(const char* key, TSUCHI_Mod* mod, const Json& part, Text& problem, bool apply) {
+    bool matched = false;
     for (uint32_t i = 0; i < sections.count; ++i) {
         const ManifestSection section = sections[i];
         if (strcmp(key, section.key)) continue;
+        matched = true;
         if (!section.well_formed(part, problem)) return TSUCHI_INVALID;
-        return apply ? section.begin(mod, part, problem) : TSUCHI_OK;
+        if (apply) {
+            const TSUCHI_Result r = section.begin(mod, part, problem);
+            if (r != TSUCHI_OK) return r;
+        }
     }
-    return TSUCHI_NOT_READY;
+    return matched ? TSUCHI_OK : TSUCHI_NOT_READY;
 }
 void set_before_start(void (*prepare)(ModRecord&)) { before_start = prepare; }
 void set_setting_override_changed(void (*changed)(ModRecord&, const Setting&)) { override_changed = changed; }
