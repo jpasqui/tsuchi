@@ -17,6 +17,8 @@
 #include "frame.h"
 #include "game.h"
 #include "host.h"
+#include "json.h"
+#include "manifest_backends.h"
 #include "mods.h"
 #include "objects.h"
 #include "object_retention.h"
@@ -196,7 +198,11 @@ bool on_actor_left(void (*fn)(uint64_t, uint64_t, ActorLeft)) { left_cbs.push_ba
 bool retain_game_object(uint64_t) { return true; }
 void release_game_object(uint64_t) {}
 void presenter_cut(uint64_t) { ++presenter_cuts; }
-void changes_manifest_start() {}
+std::vector<ManifestSection> sections;
+bool add_manifest_section(const ManifestSection& section) { sections.push_back(section); return true; }
+const Json* active_declaration_tree() { return nullptr; }
+bool declaring_from_manifest() { return false; }
+ModRecord* find_mod(const char*) { return nullptr; }
 
 namespace game {
 uint64_t loaded_world() { return current_world; }
@@ -737,6 +743,87 @@ int main() {
         CHECK(svc->apply(mod_a, "{\"add\": {\"a\": {\"kind\": \"component\", \"class\": \"PointLightComponent\", \"to\": {\"added\": \"b\"}}, \"b\": {\"kind\": \"component\", \"class\": \"PointLightComponent\", \"to\": {\"added\": \"a\"}}}}", true, &cs) == TSUCHI_INVALID);
         CHECK(svc->apply(mod_a, "{\"change\": [{\"target\": {\"added\": \"missing\"}, \"set\": {\"bHidden\": true}}]}", true, &cs) == TSUCHI_INVALID);
         CHECK(svc->apply(mod_a, "{\"add\": {\"x\": {\"kind\": \"map\"}}}", true, &cs) == TSUCHI_UNSUPPORTED);
+    }
+
+    // Exercise the real manifest and service together. The declaration owns the
+    // source document, and retracting its changes must leave that document intact.
+    {
+        using namespace tsuchi;
+        const char* document = R"({"add":{"glow":{"kind":"component","class":"/Script/Engine.PointLightComponent",
+            "to":{"class":"/Game/Mods/test/BP_Chappy.Chappy_C"},"attach":{"parent":"Mesh"},"set":{"Intensity":1200.0}}}})";
+        const Json* root = read_json(document, strlen(document));
+        CHECK(root && root->find("add"));
+        Text problem;
+        const auto first = ownership_mark(mod_a);
+        for (const auto& section : sections) {
+            if (strcmp(section.key, "add")) continue;
+            CHECK(section.well_formed(*root->find("add"), problem));
+            CHECK(section.begin(mod_a, *root->find("add"), problem) == TSUCHI_OK);
+        }
+        CHECK(changes_stats().active_batches == 1 && changes_stats().created_components == 1);
+        release_owned_between(mod_a, first, ownership_mark(mod_a));
+        CHECK(!changes_stats().active_batches && !changes_stats().created_components);
+        CHECK(root->find("add")->find("glow")->find("set")->find("Intensity")->number == 1200.0);
+        release_json(root);
+
+        const char* bad[] = {
+            R"({"change":[{"target":{"map":"/G/M","actor":"A","class":"C"},"set":{"X":1}}]})",
+            R"({"change":[{"target":{"text":"Names","key":"X"},"set":"A","value":"B"}]})",
+            R"({"add":{"broken":{"kind":"component","class":"C"}}})"
+        };
+        for (const char* definition : bad) {
+            TSUCHI_ChangeSet batch{};
+            CHECK(svc->apply(mod_a, definition, true, &batch) == TSUCHI_INVALID);
+            const Json* parsed = read_json(definition, strlen(definition));
+            CHECK(parsed && parsed->first);
+            bool rejected = false;
+            for (const auto& section : sections)
+                if (!strcmp(section.key, parsed->first->name) && !section.well_formed(*parsed->first, problem)) rejected = true;
+            CHECK(rejected && !changes_stats().active_batches);
+            release_json(parsed);
+            problem.clear();
+        }
+    }
+
+    // The manifest spelling of a row and the existing editor spelling select the same row.
+    {
+        const char* definitions[] = {
+            R"({"add":{"tip":{"kind":"table_row","to":{"table":"/Game/Mods/test/DT_Test.DT_Test"},"row":"example.mod_a:tip","from":"Base","set":{"Power":42}}}})",
+            R"({"add":{"tip":{"kind":"table_row","to":{"table":"/Game/Mods/test/DT_Test.DT_Test","row":"example.mod_a:tip"},"from":"Base","set":{"Power":42}}}})"
+        };
+        for (const char* definition : definitions) {
+            TSUCHI_ChangeSet batch{};
+            CHECK(svc->apply(mod_a, definition, true, &batch) == TSUCHI_OK);
+            CHECK(table_store.size() == 1 && table_store[0].row == "example.mod_a:tip");
+            CHECK(svc->withdraw(mod_a, batch) == TSUCHI_OK && table_store.empty());
+        }
+    }
+
+    // A backend that stops the owner releases the view in the middle of dispatch.
+    {
+        using namespace tsuchi;
+        static unsigned calls = 0;
+        register_manifest_backend(ManifestDomain::shaders, {
+            [](const Json&, Text&) { return true; },
+            [](TSUCHI_Mod* owner, const Json&, Text&) {
+                ++calls;
+                mod_stop(owner);
+                return TSUCHI_OK;
+            }
+        });
+        TSUCHI_Mod* owner = mod_create("example.stop", 3);
+        const char* input = R"({"a":{"kind":"shaders","file":"a.bin"},"b":{"kind":"shaders","file":"b.bin"}})";
+        const Json* add = read_json(input, strlen(input));
+        CHECK(add && owner);
+        Text problem;
+        for (const auto& section : sections) {
+            if (strcmp(section.key, "add")) continue;
+            const auto status = section.begin(owner, *add, problem);
+            CHECK(status == (calls ? TSUCHI_NOT_READY : TSUCHI_OK));
+        }
+        CHECK(calls == 1);
+        problem.clear();
+        release_json(add);
     }
 
     // ---- 2. Set values: scalars, structs, arrays, null, enum, editor-only skip, stacking, refresh --

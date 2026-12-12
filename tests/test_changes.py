@@ -23,7 +23,7 @@ class Changes(unittest.TestCase):
             *[item for directory in dirs for item in ['-I', directory]],
             *[BASE / name for name in ['names.cpp', 'objects.cpp', 'reflect.cpp', 'engine_call.cpp']],
             *[CORE / name for name in ['registry.cpp', 'ids.cpp', 'text.cpp', 'texts.cpp', 'json.cpp', 'reflection.cpp']],
-            GAME / 'change_values.cpp', GAME / 'changes.cpp',
+            GAME / 'change_values.cpp', GAME / 'changes.cpp', GAME / 'changes_manifest.cpp',
             ROOT / 'tests/game/changes_test.cpp', '-o', binary,
         ]
         command += ['-Xlinker', '/OPT:REF'] if sys.platform == 'win32' else ['-Wl,--gc-sections']

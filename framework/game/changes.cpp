@@ -15,6 +15,7 @@
 #include "actor_events.h"
 #include "actors.h"
 #include "angles.h"
+#include "change_format.h"
 #include "change_values.h"
 #include "changes_service.h"
 #include "manifest_backends.h"
@@ -74,20 +75,7 @@ bool same_ci(const char* a, const char* b) {
     }
 }
 
-bool whole_text(const Json& v) { return v.kind == Json::Kind::text && v.bytes > 0 && strlen(v.text) == v.bytes; }
-
-bool parse_u64_decimal(const char* text, size_t bytes, uint64_t& out) {
-    if (!text || !bytes || bytes > 20) return false;
-    uint64_t n = 0;
-    for (size_t i = 0; i < bytes; ++i) {
-        if (text[i] < '0' || text[i] > '9') return false;
-        const uint64_t d = uint64_t(text[i] - '0');
-        if (n > (~uint64_t(0) - d) / 10) return false;
-        n = n * 10 + d;
-    }
-    out = n;
-    return n != 0;
-}
+using namespace change_format;
 
 // ---- Runtime state records -------------------------------------------------------------------------
 
@@ -157,6 +145,7 @@ struct Batch {
     uint64_t id;
     TSUCHI_Mod* mod;
     const Json* root;
+    bool owns_root;
     bool live;
     bool busy;
     uint32_t add_order[kMaxAddsPerBatch];
@@ -193,152 +182,6 @@ Batch* find_batch(uint64_t id) {
 void set_error(Batch& b, const char* msg) {
     if (msg && msg[0]) b.last_error.set(msg);
 }
-
-// ---- Target classification & validation ------------------------------------------------------------
-
-enum class TargetKind : uint8_t {
-    invalid,
-    level_actor, // map, optional level, actor, optional component, optional mode
-    world_map,   // map, optional level, optional mode (for adding an actor)
-    class_rule,  // class, optional component
-    added,       // added, optional component
-    placement,   // placements, row
-    table_row,   // table, row
-    text_entry,  // text, key
-};
-
-TargetKind classify_target(const Json& obj, bool allow_world_only, Text& why) {
-    if (obj.kind != Json::Kind::object || !obj.count) {
-        why.set("target must be a nonempty object");
-        return TargetKind::invalid;
-    }
-    const Json* map = obj.find("map");
-    const Json* level = obj.find("level");
-    const Json* actor = obj.find("actor");
-    const Json* component = obj.find("component");
-    const Json* mode = obj.find("mode");
-    const Json* cls = obj.find("class");
-    const Json* added = obj.find("added");
-    const Json* placements = obj.find("placements");
-    const Json* row = obj.find("row");
-    const Json* table = obj.find("table");
-    const Json* text = obj.find("text");
-    const Json* key = obj.find("key");
-
-    for (const Json* m = obj.first; m; m = m->next) {
-        if (m != map && m != level && m != actor && m != component && m != mode &&
-            m != cls && m != added && m != placements && m != row && m != table && m != text && m != key) {
-            join(why, "unknown target key: ", m->name);
-            return TargetKind::invalid;
-        }
-    }
-
-    if (mode) {
-        if (!whole_text(*mode) || (strcmp(mode->text, "story") && strcmp(mode->text, "night") && strcmp(mode->text, "olimar"))) {
-            why.set("mode must be \"story\", \"night\", or \"olimar\"");
-            return TargetKind::invalid;
-        }
-    }
-    if (component && !whole_text(*component)) {
-        why.set("component must be a nonempty component object name");
-        return TargetKind::invalid;
-    }
-
-    if (map) {
-        if (!whole_text(*map) || cls || added || placements || row || table || text || key) {
-            why.set("map target has invalid or conflicting keys");
-            return TargetKind::invalid;
-        }
-        if (level && level->kind != Json::Kind::text && level->kind != Json::Kind::null) {
-            why.set("level must be a string or null");
-            return TargetKind::invalid;
-        }
-        if (actor) {
-            if (!whole_text(*actor)) { why.set("actor must be a nonempty string"); return TargetKind::invalid; }
-            return TargetKind::level_actor;
-        }
-        if (allow_world_only && !component) return TargetKind::world_map;
-        why.set("map target requires actor");
-        return TargetKind::invalid;
-    }
-    if (cls) {
-        if (!whole_text(*cls) || level || actor || mode || added || placements || row || table || text || key) {
-            why.set("class target has invalid or conflicting keys");
-            return TargetKind::invalid;
-        }
-        return TargetKind::class_rule;
-    }
-    if (added) {
-        if (!whole_text(*added) || level || actor || mode || cls || placements || row || table || text || key) {
-            why.set("added target has invalid or conflicting keys");
-            return TargetKind::invalid;
-        }
-        return TargetKind::added;
-    }
-    if (placements) {
-        uint64_t parsed = 0;
-        if (!whole_text(*placements) || !row || !whole_text(*row) || !parse_u64_decimal(row->text, row->bytes, parsed) ||
-            level || actor || component || mode || cls || added || table || text || key) {
-            why.set("placement target requires placements path and decimal row number");
-            return TargetKind::invalid;
-        }
-        return TargetKind::placement;
-    }
-    if (table) {
-        if (!whole_text(*table) || table->text[0] != '/' || !row || !whole_text(*row) ||
-            level || actor || component || mode || cls || added || placements || text || key) {
-            why.set("table target requires table path and row name");
-            return TargetKind::invalid;
-        }
-        return TargetKind::table_row;
-    }
-    if (text) {
-        if (!whole_text(*text) || !key || !whole_text(*key) ||
-            level || actor || component || mode || cls || added || placements || row || table) {
-            why.set("text target requires text namespace and key");
-            return TargetKind::invalid;
-        }
-        return TargetKind::text_entry;
-    }
-    why.set("unrecognized target");
-    return TargetKind::invalid;
-}
-
-bool validate_attach(const Json& attach, Text& why) {
-    if (attach.kind != Json::Kind::object || !attach.count) {
-        why.set("attach must be an object with parent");
-        return false;
-    }
-    const Json* parent = attach.find("parent");
-    const Json* socket = attach.find("socket");
-    for (const Json* m = attach.first; m; m = m->next) {
-        if (m != parent && m != socket) {
-            join(why, "unknown attach key: ", m->name);
-            return false;
-        }
-    }
-    if (!parent || !whole_text(*parent)) { why.set("attach.parent must be a nonempty string"); return false; }
-    if (socket && (socket->kind != Json::Kind::text || strlen(socket->text) != socket->bytes)) {
-        why.set("attach.socket must be a string");
-        return false;
-    }
-    return true;
-}
-
-bool validate_set_object(const Json& set, Text& why) {
-    if (set.kind != Json::Kind::object || !set.count) {
-        why.set("set must be a nonempty object");
-        return false;
-    }
-    for (const Json* field = set.first; field; field = field->next) {
-        if (!field->name || !field->name[0] || !change_value_well_formed(*field)) {
-            join(why, "invalid value in set for ", field->name ? field->name : "");
-            return false;
-        }
-    }
-    return true;
-}
-
 bool mod_has_added_name(TSUCHI_Mod* mod, const char* name) {
     for (uint32_t i = 0; i < batches.count; ++i) {
         const Batch& b = *batches[i];
@@ -416,8 +259,9 @@ TSUCHI_Result validate_document(TSUCHI_Mod* mod, const Json& root, uint32_t (&ad
             const Json* attach = entry.find("attach");
             const Json* set = entry.find("set");
             const Json* from = entry.find("from");
+            const Json* row = is_row ? entry.find("row") : nullptr;
             for (const Json* m = entry.first; m; m = m->next) {
-                if (m != kind && m != cls && m != to && m != attach && m != set && m != from) {
+                if (m != kind && m != cls && m != to && m != attach && m != set && m != from && m != row) {
                     join(why, "unknown key in add.", entry.name, ": ", m->name);
                     return TSUCHI_INVALID;
                 }
@@ -434,7 +278,7 @@ TSUCHI_Result validate_document(TSUCHI_Mod* mod, const Json& root, uint32_t (&ad
                     const char* ref = to->find("added")->text;
                     const int32_t local = find_local_add(ref);
                     if (local >= 0) dep_index[i] = local;
-                    else if (!mod_has_added_name(mod, ref)) {
+                    else if (mod && !mod_has_added_name(mod, ref)) {
                         join(why, "add.", entry.name, " targets unknown added entry: ", ref);
                         return TSUCHI_INVALID;
                     }
@@ -453,10 +297,7 @@ TSUCHI_Result validate_document(TSUCHI_Mod* mod, const Json& root, uint32_t (&ad
                 if (attach) { why.set("actor add does not accept \"attach\""); return TSUCHI_INVALID; }
                 if (set && !validate_set_object(*set, why)) return TSUCHI_INVALID;
             } else if (is_row) {
-                if (!to || classify_target(*to, false, why) != TargetKind::table_row) {
-                    why.set("table_row add requires \"to\" with table and row");
-                    return TSUCHI_INVALID;
-                }
+                if (!check_row(entry, why)) return TSUCHI_INVALID;
                 if (!from || !whole_text(*from)) { why.set("table_row add requires \"from\" row name"); return TSUCHI_INVALID; }
                 if (set && !validate_set_object(*set, why)) return TSUCHI_INVALID;
             }
@@ -490,46 +331,15 @@ TSUCHI_Result validate_document(TSUCHI_Mod* mod, const Json& root, uint32_t (&ad
     if (change) {
         if (change->kind != Json::Kind::list) { why.set("\"change\" must be an array"); return TSUCHI_INVALID; }
         for (const Json* item = change->first; item; item = item->next) {
-            if (item->kind != Json::Kind::object) { why.set("each \"change\" entry must be an object"); return TSUCHI_INVALID; }
-            const Json* target = item->find("target");
-            const Json* set = item->find("set");
-            const Json* attach = item->find("attach");
-            const Json* remove = item->find("remove");
-            const Json* value = item->find("value");
-            for (const Json* m = item->first; m; m = m->next) {
-                if (m != target && m != set && m != attach && m != remove && m != value) {
-                    join(why, "unknown key in change entry: ", m->name);
-                    return TSUCHI_INVALID;
-                }
-            }
-            if (!target) { why.set("change entry requires \"target\""); return TSUCHI_INVALID; }
-            const TargetKind tk = classify_target(*target, false, why);
+            const TargetKind tk = check_change(*item, false, why);
             if (tk == TargetKind::invalid) return TSUCHI_INVALID;
             if (tk == TargetKind::added) {
-                const char* ref = target->find("added")->text;
+                const char* ref = item->find("target")->find("added")->text;
                 const bool in_local = add && add->find(ref) != nullptr;
-                if (!in_local && !mod_has_added_name(mod, ref)) {
+                if (mod && !in_local && !mod_has_added_name(mod, ref)) {
                     join(why, "change targets unknown added entry: ", ref);
                     return TSUCHI_INVALID;
                 }
-            }
-            if (!set && !attach && !remove && !value) {
-                why.set("change entry must specify \"set\", \"attach\", \"remove\", or \"value\"");
-                return TSUCHI_INVALID;
-            }
-            if (remove && (remove->kind != Json::Kind::boolean || !remove->boolean)) {
-                why.set("\"remove\" must be true");
-                return TSUCHI_INVALID;
-            }
-            if (tk == TargetKind::text_entry) {
-                const Json* txt = value ? value : (set && set->kind == Json::Kind::text ? set : (set && set->kind == Json::Kind::object ? set->find("value") : nullptr));
-                if (!txt || txt->kind != Json::Kind::text || strlen(txt->text) != txt->bytes) {
-                    why.set("text change requires a UTF-8 string value");
-                    return TSUCHI_INVALID;
-                }
-            } else {
-                if (set && !validate_set_object(*set, why)) return TSUCHI_INVALID;
-                if (attach && !validate_attach(*attach, why)) return TSUCHI_INVALID;
             }
         }
     }
@@ -1140,9 +950,10 @@ TSUCHI_Result push_override(PersistentOverride edit) {
     return result;
 }
 
-bool apply_table_set(Batch& batch, const Json& target, const Json& set, const Json* from_row) {
+bool apply_table_set(Batch& batch, const Json& target, const Json& set, const Json* addition) {
     const char* table_path = target.find("table")->text;
-    const char* row_name = target.find("row")->text;
+    const char* row_name = addition ? added_row_name(*addition) : target.find("row")->text;
+    const Json* from_row = addition ? addition->find("from") : nullptr;
     TSUCHI_Object asset{};
     if (!host.asset || !host.datatable || host.asset->load(batch.mod, table_path, &asset) != TSUCHI_OK) {
         set_error(batch, "could not load data table");
@@ -1181,11 +992,7 @@ bool apply_text_change(Batch& batch, const Json& change) {
     const Json* target = change.find("target");
     const char* space = target->find("text")->text;
     const char* key = target->find("key")->text;
-    const Json* val = change.find("value");
-    if (!val) {
-        const Json* set = change.find("set");
-        val = (set && set->kind == Json::Kind::text) ? set : (set ? set->find("value") : nullptr);
-    }
+    const Json* val = text_value(change);
     if (!val || !host.text) { ++batch.failed; return false; }
     if (push_override({batch.id, batch.mod, 0, space, key, val}) != TSUCHI_OK) {
         set_error(batch, "text override refused");
@@ -1311,7 +1118,7 @@ void apply_batch_to_world(Batch& batch, uint64_t world, bool is_reload) {
                     const Json* set = entry->find("set");
                     Json empty{};
                     empty.kind = Json::Kind::object;
-                    apply_table_set(batch, *entry->find("to"), set ? *set : empty, entry->find("from"));
+                    apply_table_set(batch, *entry->find("to"), set ? *set : empty, entry);
                 }
                 continue;
             }
@@ -1536,7 +1343,7 @@ void destroy_batch(uint64_t id) {
     }
     withdraw_world_records_for(id);
     withdraw_persistent_records_for(id);
-    release_json(batch->root);
+    if (batch->owns_root) release_json(batch->root);
     batch->last_error.clear();
     release(batch);
 }
@@ -1630,45 +1437,33 @@ void ensure_hooks() {
 
 // ---- Public `changes` service backend --------------------------------------------------------------
 
-TSUCHI_Result svc_apply(TSUCHI_Mod* mod, const char* definition, bool live, TSUCHI_ChangeSet* out) {
-    *out = {};
-    if (!definition || !definition[0]) return TSUCHI_INVALID;
-    if (resetting_world) return TSUCHI_BUSY;
-    step(); // Replay older batches before this one can publish a new world.
-    if (batches.count >= kMaxBatches) return TSUCHI_CAPACITY;
-    ensure_hooks();
-
-    JsonError err{};
-    const Json* parsed = read_json(definition, strlen(definition), &err);
-    if (!parsed) return err.allocation_failure ? TSUCHI_NO_MEMORY : TSUCHI_INVALID;
-
+// A manifest batch borrows its tree until the mod or content declaration stops.
+// A service call transfers the parsed document to the batch only on success.
+TSUCHI_Result apply_document(TSUCHI_Mod* mod, const Json& root, bool live, TSUCHI_ChangeSet* out, Text& why) {
+    if (mod) {
+        if (resetting_world) return TSUCHI_BUSY;
+        step(); // Replay older batches before this one can publish a new world.
+        if (!mod_usable(mod)) return TSUCHI_NOT_READY;
+        if (batches.count >= kMaxBatches) return TSUCHI_CAPACITY;
+        ensure_hooks();
+    }
     uint32_t add_order[kMaxAddsPerBatch]{};
     uint32_t add_count = 0;
-    Text why;
-    const TSUCHI_Result vr = validate_document(mod, *parsed, add_order, add_count, why);
-    if (vr != TSUCHI_OK) {
-        if (host.mod && why.get()[0]) host.mod->log(mod, why.get());
-        why.clear();
-        release_json(parsed);
-        return vr;
-    }
-    why.clear();
+    const TSUCHI_Result vr = validate_document(mod, root, add_order, add_count, why);
+    if (!mod || vr != TSUCHI_OK) return vr;
 
     auto* batch = static_cast<Batch*>(allocate(sizeof(Batch)));
-    if (!batch) {
-        release_json(parsed);
-        return TSUCHI_NO_MEMORY;
-    }
+    if (!batch) return TSUCHI_NO_MEMORY;
     memset(batch, 0, sizeof(Batch));
     batch->id = next_batch_id++;
     batch->mod = mod;
-    batch->root = parsed;
+    batch->root = &root;
+    batch->owns_root = out != nullptr;
     batch->live = live;
     batch->add_count = add_count;
     memcpy(batch->add_order, add_order, sizeof(uint32_t) * add_count);
 
     if (!batches.add(batch)) {
-        release_json(parsed);
         release(batch);
         return TSUCHI_NO_MEMORY;
     }
@@ -1676,15 +1471,30 @@ TSUCHI_Result svc_apply(TSUCHI_Mod* mod, const char* definition, bool live, TSUC
     if (owned != TSUCHI_OK) {
         for (uint32_t i = 0; i < batches.count; ++i)
             if (batches[i] == batch) { batches.remove(&batches[i]); break; }
-        release_json(parsed);
         release(batch);
         return owned;
     }
 
     const uint64_t world = game::loaded_world();
     apply_batch_to_world(*batch, world, false);
-    out->id = batch->id;
+    if (out) out->id = batch->id;
     return TSUCHI_OK;
+}
+
+TSUCHI_Result svc_apply(TSUCHI_Mod* mod, const char* definition, bool live, TSUCHI_ChangeSet* out) {
+    *out = {};
+    if (!definition || !definition[0]) return TSUCHI_INVALID;
+    JsonError err{};
+    const Json* parsed = read_json(definition, strlen(definition), &err);
+    if (!parsed) return err.allocation_failure ? TSUCHI_NO_MEMORY : TSUCHI_INVALID;
+    Text why;
+    const TSUCHI_Result result = apply_document(mod, *parsed, live, out, why);
+    if (result != TSUCHI_OK) {
+        if (host.mod && why.get()[0]) host.mod->log(mod, why.get());
+        release_json(parsed);
+    }
+    why.clear();
+    return result;
 }
 
 TSUCHI_Result svc_withdraw(TSUCHI_Mod* mod, TSUCHI_ChangeSet handle) {
@@ -1713,6 +1523,10 @@ TSUCHI_Result svc_summary(TSUCHI_Mod* mod, TSUCHI_ChangeSet handle, TSUCHI_Chang
 const changes::Backend service{svc_apply, svc_withdraw, svc_summary};
 
 } // namespace
+
+TSUCHI_Result manifest_runtime_changes(TSUCHI_Mod* mod, const Json& root, Text& why) {
+    return apply_document(mod, root, false, nullptr, why);
+}
 
 void changes_start() {
     changes::set_backend(&service);

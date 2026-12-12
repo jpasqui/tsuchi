@@ -73,7 +73,12 @@ TSUCHI_Result rec_new_stages(TSUCHI_Mod*, const Json& tree, Text&) {
 TSUCHI_Result rec_new_caves(TSUCHI_Mod*, const Json&, Text&) { log_events.push_back("late:new_caves"); return TSUCHI_OK; }
 TSUCHI_Result rec_content(TSUCHI_Mod*, const Json&, Text&) { log_events.push_back("late:content"); return TSUCHI_OK; }
 TSUCHI_Result rec_shaders(TSUCHI_Mod*, const Json&, Text&) { log_events.push_back("late:shaders"); return TSUCHI_OK; }
-TSUCHI_Result rec_tables(TSUCHI_Mod*, const Json&, Text&) { log_events.push_back("late:tables"); return TSUCHI_OK; }
+const Json* captured_row = nullptr;
+TSUCHI_Result rec_tables(TSUCHI_Mod*, const Json& tree, Text&) {
+    if (const Json* table = tree.find("/G/Precision")) captured_row = table->find("Row");
+    log_events.push_back("late:tables");
+    return TSUCHI_OK;
+}
 TSUCHI_Result rec_text(TSUCHI_Mod*, const Json&, Text&) { log_events.push_back("late:text"); return TSUCHI_OK; }
 TSUCHI_Result rec_academy(TSUCHI_Mod*, const Json&, Text&) { log_events.push_back("late:academy"); return TSUCHI_OK; }
 
@@ -87,6 +92,7 @@ const char* problem_of(const char* id) {
 namespace tsuchi {
 const TSUCHI_Host host{};
 bool change_value_well_formed(const Json&, uint32_t) { return true; }
+TSUCHI_Result manifest_runtime_changes(TSUCHI_Mod*, const Json&, Text&) { return TSUCHI_OK; }
 const char* result_name(TSUCHI_Result) { return "err"; }
 namespace mod { void set_backend(const Backend*) {} void emit_restarted(const TSUCHI_ModRestarted&) {} }
 namespace file { void set_backend(const Backend*) {} }
@@ -238,6 +244,32 @@ int main(int argc, char** argv) {
             "late:tables", "late:text", "late:academy"
         };
         CHECK(log_events == expected_order);
+        forget_mods();
+    }
+
+    // The backend can keep this row after startup. Its nested data is the original
+    // parsed value, including numbers too small to survive fixed decimal formatting.
+    {
+        files.clear();
+        install("precision.mod", R"(,"change":[{"target":{"table":"/G/Precision","row":"Row"},"set":{"Tiny":1e-25,"Whole":9223372036854775807}}])");
+        CHECK(find_mods() == TSUCHI_OK);
+        prepare_mods();
+        start_mods();
+        const ModRecord* record = find_mod("precision.mod");
+        CHECK(record && record->state == ModState::running);
+        const Json* source = record->manifest->find("change")->first->find("set");
+        CHECK(captured_row && captured_row->first == source->first);
+        CHECK(captured_row && captured_row->find("Tiny")->number > 0 && captured_row->find("Tiny")->number < 1e-24);
+        CHECK(captured_row && captured_row->find("Whole")->integer == INT64_MAX);
+        forget_mods();
+        captured_row = nullptr;
+
+        files.clear();
+        install("dup.mod", R"(,"change":[{"target":{"text":"N","key":"K"},"set":"A"},{"target":{"text":"N","key":"K"},"set":"B"}])");
+        install("bad.mod", R"(,"change":[{"target":{"map":"/G/M","actor":42},"remove":true}])");
+        CHECK(find_mods() == TSUCHI_OK);
+        CHECK(find_mod("dup.mod")->state == ModState::blocked);
+        CHECK(find_mod("bad.mod")->state == ModState::blocked);
         forget_mods();
     }
 

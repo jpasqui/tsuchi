@@ -30,6 +30,8 @@ enum class ManifestDomain : uint8_t {
 
 void register_manifest_backend(ManifestDomain domain, ManifestBackend backend);
 void disable_manifest_domain(ManifestDomain domain, const char* family);
+// Discovery passes a null owner to validate without applying anything.
+TSUCHI_Result manifest_runtime_changes(TSUCHI_Mod* mod, const Json& root, Text& why);
 void changes_manifest_start();
 void changes_manifest_reset_for_test();
 
